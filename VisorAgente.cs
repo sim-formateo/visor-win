@@ -292,7 +292,9 @@ namespace Visor
             {
                 try
                 {
-                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    string sesionActual = SesionBloqueada() ? "bloqueada" : "abierta";
+                    if (W != null) W.CambiarSesion(sesionActual);
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
@@ -573,7 +575,7 @@ namespace Visor
 
     class Ventana : Form
     {
-        Label titulo, linea, detalle;
+        Label titulo, linea, detalle, sesion;
         Button boton;
 
         public Ventana()
@@ -611,6 +613,13 @@ namespace Visor
             linea.Size = new Size(350, 20);
             Controls.Add(linea);
 
+            sesion = new Label();
+            sesion.Text = "";
+            sesion.ForeColor = Color.FromArgb(255, 180, 120);
+            sesion.Location = new Point(20, 112);
+            sesion.Size = new Size(360, 18);
+            Controls.Add(sesion);
+
             detalle = new Label();
             detalle.Text = "";
             detalle.ForeColor = Color.FromArgb(126, 144, 172);
@@ -637,6 +646,20 @@ namespace Visor
             Controls.Add(cerrar);
 
             detalle.Text = Programa.Equipo + " - " + Programa.Id;
+        }
+
+        public void CambiarSesion(string s)
+        {
+            try
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(new Action<string>(CambiarSesion), new object[] { s });
+                    return;
+                }
+                if (sesion != null) sesion.Text = (s == "bloqueada") ? "sesion de Windows bloqueada" : "";
+            }
+            catch { }
         }
 
         public void CambiarEstado(string t)

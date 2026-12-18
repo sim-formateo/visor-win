@@ -23,6 +23,8 @@ select{appearance:none;font-size:14px;padding-right:34px}
 .acc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border:0;color:var(--txt2);font-size:10px;font-weight:600;padding:8px 4px;border-radius:20px;font-family:inherit}
 .acc svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .acc.act{background:linear-gradient(180deg,rgba(59,120,255,.96),rgba(31,95,224,.96));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 16px rgba(31,95,224,.38)}
+.acc:disabled{opacity:.4}
+.pill.aviso{background:rgba(201,138,0,.18);color:var(--warn)}
 .acc.rec{background:#c0392b;color:#fff}
 button.tema{background:var(--card2);color:var(--txt);border-radius:10px;padding:8px 11px;font-size:14px;flex:0 0 auto;border:0}
 .step{display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--borde);font-size:13px}
