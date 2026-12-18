@@ -1755,7 +1755,8 @@ namespace Visor
                 fondoColor = new Form();
                 fondoColor.FormBorderStyle = FormBorderStyle.None;
                 fondoColor.StartPosition = FormStartPosition.Manual;
-                fondoColor.Bounds = new Rectangle(110, 0, 880, 300);
+                fondoColor.Bounds = new Rectangle(80, 0, 880, 260);
+                fondoColor.TopMost = true;
                 fondoColor.Paint += delegate(object o3, PaintEventArgs e3)
                 {
                     Graphics g3 = e3.Graphics;
@@ -1766,6 +1767,7 @@ namespace Visor
                     using (SolidBrush c3 = new SolidBrush(Color.FromArgb(200, 240, 60, 130))) g3.FillEllipse(c3, 340, 10, 160, 160);
                 };
                 fondoColor.Show();
+                fondoColor.BringToFront();
                 Thread.Sleep(700);
             }
             catch (Exception e) { Escribir("FONDO de color no se pudo abrir: " + e.Message); }
@@ -2300,7 +2302,7 @@ namespace Visor
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 24))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(64, 22, 28, 40))) g.FillPath(fondo, p);
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(54, 22, 28, 40))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
