@@ -67,13 +67,35 @@ jobs:
           & $iscc "visor.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
-          if (!(Test-Path "dist/VisorSetup-2.1.0.exe")) { throw "no se genero dist/VisorSetup-2.1.0.exe" }
+          if (!(Test-Path "dist/VisorSetup-2.1.1.exe")) { throw "no se genero dist/VisorSetup-2.1.1.exe" }
+
+      - name: Instalar el instalador en silencio y comprobar las tareas
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\VisorSetup-2.1.1.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "codigo del instalador: $($p.ExitCode)"
+          $r = Join-Path $env:LOCALAPPDATA 'Visor\resultado.txt'
+          if (Test-Path $r) { Get-Content $r } else { throw "el instalador no escribio resultado.txt" }
+          "### resultado.txt del instalador" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $r | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          schtasks /Query /TN "Visor agente" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada por el instalador" }
+          schtasks /Query /TN "Visor consola" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada por el instalador" }
+          schtasks /Query /TN "Visor consola 2min" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola 2min no quedo registrada por el instalador" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Visor.lnk'
+          if (!(Test-Path $lnk)) { throw "el instalador no creo el acceso de inicio" }
+          Write-Host "acceso de inicio: $lnk"
+          schtasks /Delete /TN "Visor agente" /F
+          schtasks /Delete /TN "Visor consola" /F
+          schtasks /Delete /TN "Visor consola 2min" /F
 
       - name: Guardar el EXE como artefacto
         uses: actions/upload-artifact@v4
         with:
           name: VisorSetup
-          path: dist/VisorSetup-2.1.0.exe
+          path: dist/VisorSetup-2.1.1.exe
 
       - name: Publicar el EXE como release
         uses: softprops/action-gh-release@v2
@@ -82,4 +104,4 @@ jobs:
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
           fail_on_unmatched_files: true
-          files: dist/VisorSetup-2.1.0.exe
+          files: dist/VisorSetup-2.1.1.exe
