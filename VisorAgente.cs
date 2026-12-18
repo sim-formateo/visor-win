@@ -493,12 +493,6 @@ namespace Visor
 
         // ---------- plan: ejecutor de primitivas ----------
 
-        [StructLayout(LayoutKind.Sequential)]
-        struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
-        [StructLayout(LayoutKind.Explicit)]
-        struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public KEYBDINPUT ki; }
-        [DllImport("user32.dll", SetLastError = true)]
-        static extern uint SendInput(uint n, INPUT[] p, int cb);
         [DllImport("user32.dll")]
         static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
@@ -509,11 +503,11 @@ namespace Visor
 
         static void TeclaVirtual(ushort vk, bool arriba)
         {
-            INPUT[] a = new INPUT[1];
+            ENTRADA[] a = new ENTRADA[1];
             a[0].type = 1;
             a[0].ki.wVk = vk;
             a[0].ki.dwFlags = arriba ? TECLA_ARRIBA : 0;
-            SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
+            SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
         }
 
         static void TeclearTexto(string texto)
@@ -521,10 +515,10 @@ namespace Visor
             if (texto == null) return;
             for (int i = 0; i < texto.Length; i++)
             {
-                INPUT[] a = new INPUT[2];
+                ENTRADA[] a = new ENTRADA[2];
                 a[0].type = 1; a[0].ki.wScan = texto[i]; a[0].ki.dwFlags = TECLA_UNICODE;
                 a[1].type = 1; a[1].ki.wScan = texto[i]; a[1].ki.dwFlags = TECLA_UNICODE | TECLA_ARRIBA;
-                SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+                SendInput(2, a, Marshal.SizeOf(typeof(ENTRADA)));
                 Thread.Sleep(8);
             }
         }
@@ -739,7 +733,7 @@ namespace Visor
             return salida;
         }
 
-        static AutomationElement Ventana(string nombre)
+        static AutomationElement BuscarVentana(string nombre)
         {
             AutomationElement raiz = AutomationElement.RootElement;
             AutomationElementCollection todas = raiz.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
@@ -801,12 +795,10 @@ namespace Visor
             int fin = Environment.TickCount + ms;
             while (Environment.TickCount < fin)
             {
-                AutomationElement e = null;
-                try { e = ConTope(delegate() { return Ventana(nombre) == null ? "" : "x"; }, 6000, "uia"); } catch { }
-                if (e != null)
+                AutomationElement w = null;
+                try { w = BuscarVentana(nombre); } catch { }
+                if (w != null)
                 {
-                    AutomationElement w = null;
-                    try { w = Ventana(nombre); } catch { }
                     if (w != null)
                     {
                         IntPtr h = (IntPtr)0;
@@ -835,7 +827,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = Ventana(ventana);
+                AutomationElement w = BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = BuscarControl(w, nombre);
                 if (e == null) throw new Exception("no encontre un control llamado " + nombre);
@@ -857,7 +849,7 @@ namespace Visor
                 AutomationElement destino = null;
                 if (!string.IsNullOrEmpty(campo))
                 {
-                    AutomationElement w = Ventana(ventana);
+                    AutomationElement w = BuscarVentana(ventana);
                     if (w == null) throw new Exception("no encontre la ventana " + ventana);
                     destino = BuscarControl(w, campo);
                     if (destino == null) throw new Exception("no encontre el campo " + campo);
@@ -883,7 +875,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = Ventana(ventana);
+                AutomationElement w = BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 StringBuilder sb = new StringBuilder();
                 Volcar(w, sb, 0, 4);
@@ -920,7 +912,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = Ventana(ventana);
+                AutomationElement w = BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = string.IsNullOrEmpty(elemento) ? w : BuscarControl(w, elemento);
                 if (e == null) throw new Exception("no encontre el area " + elemento);
