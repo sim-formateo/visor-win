@@ -81,6 +81,18 @@ jobs:
           "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Probar la actualizacion (descarga y hash contra un release real)
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-actualizar v2.0.54' -PassThru
+          if (!$p.WaitForExit(180000)) { Write-Host "::warning::la prueba de actualizacion se colgo"; try { $p.Kill() } catch {} }
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\actualizar.txt'
+          if (Test-Path $f) { Write-Host "--- actualizar.txt ---"; Get-Content $f }
+          if ($p.HasExited -and $p.ExitCode -ne 0) { Write-Host "::warning::la prueba de actualizacion no salio limpia (codigo $($p.ExitCode))" }
+
       - name: Probar el overlay (siempre encima, sin robar el foco)
         timeout-minutes: 3
         continue-on-error: true
