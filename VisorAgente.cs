@@ -1073,6 +1073,11 @@ namespace Visor
                 int ay = (int)(r.Top + r.Height * y1 / 100);
                 int bx = (int)(r.Left + r.Width * x2 / 100);
                 int by = (int)(r.Top + r.Height * y2 / 100);
+                IntPtr hv = IntPtr.Zero;
+                try { hv = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                if (hv != IntPtr.Zero) { TraerAlFrente(hv); Thread.Sleep(300); }
+                Clic((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
+                Thread.Sleep(400);
                 Arrastrar(ax, ay, bx, by);
                 return "arrastre de " + ax + "," + ay + " a " + bx + "," + by;
             }, 15000, "la ventana");
