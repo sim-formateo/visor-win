@@ -1044,6 +1044,7 @@ namespace Visor
                 }
                 catch (Exception e) { ok = false; r = Corto(e.Message); }
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r + Environment.NewLine); } catch { }
+                if (id == "local") AnotarConsola("PLAN " + (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r);
                 if (id != "local") Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
                 if (!ok)
                 {
@@ -1098,6 +1099,17 @@ namespace Visor
             }
         }
 
+        static void GuardarFotoPortal(string clave, int n)
+        {
+            try
+            {
+                string b64;
+                byte[] jpg = Foto(out b64);
+                if (jpg != null) Subir(clave, n, jpg);
+            }
+            catch { }
+        }
+
         static void GuardarFoto(string nombre)
         {
             try
@@ -1126,6 +1138,7 @@ namespace Visor
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: bloc de notas\n"); } catch { }
             Plan(orden);
             GuardarFoto("prueba-notepad.jpg");
+            GuardarFotoPortal("prueba", 1);
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1 terminado\n"); } catch { }
             Dictionary<string, object> orden2 = new Dictionary<string, object>();
             orden2["id"] = "local";
@@ -1137,6 +1150,7 @@ namespace Visor
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: paint\n"); } catch { }
             Plan(orden2);
             GuardarFoto("prueba-paint.jpg");
+            GuardarFotoPortal("prueba", 2);
             string todo = "";
             try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
             string uia = "";
