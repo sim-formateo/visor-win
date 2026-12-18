@@ -58,7 +58,7 @@ export default {
       const e = await estado(env);
       const now = Date.now();
       const agents = Object.values(e.agents || {})
-        .filter((a) => now - Number(a.last || 0) < 1800000)
+        .filter((a) => now - Number(a.last || 0) < 600000)
         .map((a) => ({ ...a, online: now - a.last < 180000 }));
       const orders = (e.orders || [])
         .filter((o) => !(o.status === "queued" && now - Number(o.created || 0) > 600000))
