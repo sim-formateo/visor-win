@@ -1072,6 +1072,38 @@ namespace Visor
 
         static int PruebaPlan()
         {
+            try
+            {
+                Thread vigia = new Thread(delegate()
+                {
+                    Thread.Sleep(120000);
+                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN FALLO: se colgo y lo corte a los 120 s\n"); } catch { }
+                    Environment.Exit(3);
+                });
+                vigia.IsBackground = true;
+                vigia.Start();
+                return PruebaPlanReal();
+            }
+            catch (Exception e)
+            {
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN FALLO: " + e.Message + "\n"); } catch { }
+                return 1;
+            }
+        }
+
+        static void GuardarFoto(string nombre)
+        {
+            try
+            {
+                string b64;
+                byte[] jpg = Foto(out b64);
+                if (jpg != null) File.WriteAllBytes(Path.Combine(Carpeta, nombre), jpg);
+            }
+            catch { }
+        }
+
+        static int PruebaPlanReal()
+        {
             try { File.WriteAllText(Path.Combine(Carpeta, "plan.txt"), ""); } catch { }
             AttachConsole(-1);
             Escribir("PLAN inicio " + DateTime.Now.ToString("s"));
@@ -1085,6 +1117,16 @@ namespace Visor
             int antes = 0;
             try { antes = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")).Length; } catch { }
             Plan(orden);
+            GuardarFoto("prueba-notepad.jpg");
+            Dictionary<string, object> orden2 = new Dictionary<string, object>();
+            orden2["id"] = "local";
+            List<object> pasos2 = new List<object>();
+            Dictionary<string, object> q1 = new Dictionary<string, object>(); q1["tipo"] = "abrir"; q1["app"] = "paint"; pasos2.Add(q1);
+            Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "uia_pulsar"; q2["nombre"] = "Elipse"; pasos2.Add(q2);
+            Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; pasos2.Add(q3);
+            orden2["pasos"] = pasos2.ToArray();
+            Plan(orden2);
+            GuardarFoto("prueba-paint.jpg");
             string todo = "";
             try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
             string uia = "";
