@@ -48,7 +48,8 @@ jobs:
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
-              $lineas = ($salida -split "`n") | Where-Object { $_ -match 'error CS' } | Select-Object -First 3
+              $lineas = ($salida -split "`n") | Where-Object { $_ -match 'error CS' } | Select-Object -First 5
+              foreach ($l in $lineas) { Write-Host ("::error::" + ($l.Trim() -replace '%','%25' -replace "`r",'')) }
               foreach ($l in $lineas) {
                 $cuerpo = @{ id = 'ci'; linea = $l.Trim() } | ConvertTo-Json -Compress
                 Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/a/log' -Method Post -Body $cuerpo -ContentType 'application/json' | Out-Null
