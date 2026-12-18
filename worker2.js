@@ -57,7 +57,7 @@ export default {
       if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
       const e = await estado(env);
       const now = Date.now();
-      const agents = Object.values(e.agents || {}).map((a) => ({ ...a, online: now - a.last < 60000 }));
+      const agents = Object.values(e.agents || {}).map((a) => ({ ...a, online: now - a.last < 180000 }));
       return json({ agents, orders: (e.orders || []).slice(0, 4), now });
     }
 

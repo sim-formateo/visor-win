@@ -8,10 +8,11 @@ export async function rutasAgente(p, req, env) {
       if (!id) return json({ error: "sin id" }, 400);
       const pid = await kv.get("pend:" + id);
       const now = Date.now();
-      if (now - Number(b.hb || 0) > 300000) {
-        const e = await estado(env);
-        e.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), last: now, paused: (e.agents[id] || {}).paused === true || b.paused === true };
-        await kv.put("estado", JSON.stringify(e));
+      const e0 = await estado(env);
+      const prev = e0.agents[id];
+      if (!prev || now - Number(prev.last || 0) > 120000) {
+        e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), last: now, paused: (prev && prev.paused === true) || b.paused === true };
+        await kv.put("estado", JSON.stringify(e0));
       }
       if (!pid) return json({ order: null });
       const ord = await kv.get("order:" + pid, "json");
