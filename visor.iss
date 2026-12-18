@@ -34,3 +34,4 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Win
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+; build 2: agente con TLS 1.2 y estado del poll
