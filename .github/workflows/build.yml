@@ -1,0 +1,35 @@
+name: build-installer
+
+on:
+  push:
+    paths:
+      - "visor.iss"
+      - "agente.ps1"
+      - "widget.ps1"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Compilar el instalador
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          & $iscc "visor.iss"
+          Get-ChildItem dist
+      - name: Publicar el EXE como release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag: v1.0.${{ github.run_number }}
+          name: Visor 1.0.${{ github.run_number }}
+          body: "Instalador de Visor generado por GitHub Actions. Sin firma digital."
+          files: dist/VisorSetup-1.0.0.exe
