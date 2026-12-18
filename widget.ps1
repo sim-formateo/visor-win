@@ -100,7 +100,8 @@ function Arrancar {
   if (TareaExiste) { try { schtasks /Run /TN "$Tarea" | Out-Null } catch { } }
   Start-Sleep -Milliseconds 700
   if (-not (AgenteCorriendo)) {
-    try { Start-Process -FilePath $ps -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$Agente -WindowStyle Hidden } catch { }
+    $args2 = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Agente + '"'
+    try { Start-Process -FilePath $ps -ArgumentList $args2 -WindowStyle Hidden } catch { }
   }
   Start-Sleep -Milliseconds 500
   Pintar
@@ -119,6 +120,7 @@ function Pintar {
   }
   $t = "tarea de inicio: no existe"
   if ($hayTarea) { $t = "tarea de inicio: registrada" }
+  if (-not (Test-Path $Agente)) { $t = "no encuentro agente.ps1 en " + $Carpeta }
   $r = ""
   try { if (Test-Path $ResFile) { $r = " - " + (Get-Content $ResFile -Raw).Trim() } } catch { }
   $txtDiag.Text = ($t + $r)
