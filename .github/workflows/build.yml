@@ -41,11 +41,21 @@ jobs:
           $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: $wb $uia $uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
-          & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
+          $salida = & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs
-          if ($LASTEXITCODE -ne 0) { throw "csc fallo con codigo $LASTEXITCODE" }
+            /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs 2>&1 | Out-String
+          Write-Host $salida
+          if ($LASTEXITCODE -ne 0) {
+            try {
+              $lineas = ($salida -split "`n") | Where-Object { $_ -match 'error CS' } | Select-Object -First 3
+              foreach ($l in $lineas) {
+                $cuerpo = @{ id = 'ci'; linea = $l.Trim() } | ConvertTo-Json -Compress
+                Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/a/log' -Method Post -Body $cuerpo -ContentType 'application/json' | Out-Null
+              }
+            } catch { }
+            throw "csc fallo con codigo $LASTEXITCODE"
+          }
           Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
 
       - name: Probar el binario contra el portal (selftest)
