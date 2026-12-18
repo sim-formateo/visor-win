@@ -1732,9 +1732,12 @@ namespace Visor
                 else Escribir("OVERLAY sin foto compuesta");
             }
             catch (Exception e) { Escribir("OVERLAY sin foto compuesta: " + e.Message); }
+            Ventana v = null;
+            try { v = new Ventana(); v.Show(); Thread.Sleep(900); } catch (Exception e) { Escribir("VENTANA no se pudo abrir: " + e.Message); }
             string b64;
             byte[] jpg = Foto(out b64);
             if (jpg != null) Subir("prueba", 4, jpg);
+            try { if (v != null) { v.Close(); v.Dispose(); } } catch { }
             bool bien = (mio != frente) && noActiva && clicsPasan;
             try { File.AppendAllText(Path.Combine(Carpeta, "overlay.txt"), (bien ? "OVERLAY OK" : "OVERLAY FALLO") + Environment.NewLine); } catch { }
             Escribir(bien ? "OVERLAY OK" : "OVERLAY FALLO");
@@ -2376,15 +2379,20 @@ namespace Visor
         public Ventana()
         {
             Text = "Visor";
-            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
-            Size = new Size(400, 215);
+            Size = new Size(420, 250);
             TopMost = true;
             ShowInTaskbar = true;
             BackColor = Color.FromArgb(15, 23, 36);
             ForeColor = Color.FromArgb(234, 240, 250);
             Font = new Font("Segoe UI", 9f);
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            using (GraphicsPath rp = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18)) Region = new Region(rp);
+            MouseDown += new MouseEventHandler(ArrastrarVentana);
+            Paint += new PaintEventHandler(PintarVentana);
 
             titulo = new Label();
             titulo.Text = "VISOR";
@@ -2425,23 +2433,86 @@ namespace Visor
 
             boton = new Button();
             boton.Text = "Pausar";
-            boton.Location = new Point(20, 138);
-            boton.Size = new Size(110, 30);
-            boton.BackColor = Color.FromArgb(29, 78, 216);
+            boton.Location = new Point(20, 172);
+            boton.Size = new Size(120, 34);
+            boton.BackColor = Color.FromArgb(46, 96, 220);
             boton.ForeColor = Color.White;
             boton.FlatStyle = FlatStyle.Flat;
+            boton.FlatAppearance.BorderSize = 0;
+            boton.Font = new Font("Segoe UI Semibold", 9.5f);
+            boton.Cursor = Cursors.Hand;
+            using (GraphicsPath rb = Overlay.Redondo(new Rectangle(0, 0, boton.Width, boton.Height), 10)) boton.Region = new Region(rb);
             boton.Click += new EventHandler(Pulsar);
             Controls.Add(boton);
 
             Button cerrar = new Button();
             cerrar.Text = "Salir";
-            cerrar.Location = new Point(140, 138);
-            cerrar.Size = new Size(90, 30);
+            cerrar.Location = new Point(150, 172);
+            cerrar.Size = new Size(100, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
+            cerrar.FlatAppearance.BorderSize = 0;
+            cerrar.BackColor = Color.FromArgb(44, 52, 70);
+            cerrar.ForeColor = Color.FromArgb(230, 238, 250);
+            cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
+            cerrar.Cursor = Cursors.Hand;
+            using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 
+            Label equis = new Label();
+            equis.Text = "\u2715";
+            equis.Font = new Font("Segoe UI", 11f);
+            equis.ForeColor = Color.FromArgb(190, 205, 225);
+            equis.TextAlign = ContentAlignment.MiddleCenter;
+            equis.Location = new Point(384, 10);
+            equis.Size = new Size(26, 26);
+            equis.Cursor = Cursors.Hand;
+            equis.Click += new EventHandler(Salir);
+            Controls.Add(equis);
+
+            Label mover = new Label();
+            mover.Text = "";
+            mover.Location = new Point(0, 0);
+            mover.Size = new Size(380, 44);
+            mover.MouseDown += new MouseEventHandler(ArrastrarVentana);
+            Controls.Add(mover);
+            mover.BringToFront();
+
             detalle.Text = Programa.Equipo + " - " + Programa.Id;
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+        void ArrastrarVentana(object o, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            try { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } catch { }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { Overlay.Acrilico(Handle); } catch { }
+        }
+
+        void PintarVentana(object o, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
+            {
+                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(60, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+                    g.Restore(st);
+                }
+                using (Pen borde = new Pen(Color.FromArgb(70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+            }
         }
 
         bool pantallaOk = true;
