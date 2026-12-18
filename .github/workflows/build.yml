@@ -22,12 +22,25 @@ jobs:
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
-          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-          $uia = Join-Path $fw "UIAutomationClient.dll"
-          $uiat = Join-Path $fw "UIAutomationTypes.dll"
-          $wb = (Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\WindowsBase" -Recurse -Filter "WindowsBase.dll" | Select-Object -First 1).FullName
+          function Buscar-Dll($nombre) {
+            $sitios = @(
+              "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\$nombre",
+              "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319",
+              "C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework"
+            )
+            foreach ($s in $sitios) {
+              if (Test-Path $s) {
+                $f = Get-ChildItem $s -Recurse -Filter "$nombre.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($f) { return $f.FullName }
+              }
+            }
+            return ""
+          }
+          $wb = Buscar-Dll "WindowsBase"
+          $uia = Buscar-Dll "UIAutomationClient"
+          $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: $wb $uia $uiat"
-          foreach ($r in @($wb, $uia, $uiat)) { if (!(Test-Path $r)) { throw "falta la referencia $r" } }
+          foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
