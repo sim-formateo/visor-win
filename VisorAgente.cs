@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
@@ -10,6 +11,10 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
+
+[assembly: System.Reflection.AssemblyVersion("2.1.6")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.6")]
+[assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
 // Un solo ejecutable con ventana visible. Consulta el portal, ejecuta la accion
@@ -31,7 +36,8 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.6";
+        public static string Version = "0.0.0";
+        public static string Instancia = "0000";
 
         [STAThread]
         static void Main(string[] args)
@@ -66,6 +72,13 @@ namespace Visor
                 Directory.CreateDirectory(Carpeta);
                 Equipo = Environment.MachineName;
                 Id = LeerId();
+                try { Instancia = System.Diagnostics.Process.GetCurrentProcess().Id.ToString("x4"); } catch { Instancia = "????"; }
+                try
+                {
+                    System.Version v = typeof(Programa).Assembly.GetName().Version;
+                    Version = v.Major + "." + v.Minor + "." + v.Build;
+                }
+                catch { Version = "0.0.0"; }
 
                 if (limpiar) { Limpiar(); return; }
                 if (instalar) { Instalar(); return; }
@@ -75,10 +88,12 @@ namespace Visor
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
+                MatarAnteriores();
                 bool nuevo = false;
                 System.Threading.Mutex unico = new System.Threading.Mutex(true, "VisorAgenteUnico", out nuevo);
                 if (!nuevo)
                 {
+                    AnotarConsola("ya hay otra instancia viva; me cierro para no atender la cola dos veces");
                     Anotar("ya hay otra instancia corriendo");
                     return;
                 }
@@ -88,7 +103,10 @@ namespace Visor
                 {
                     int sidArranque = 0;
                     try { sidArranque = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
-                    AnotarConsola("arranque v" + Version + " " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName);
+                    string rutaExe = "";
+                    string verArchivo = "";
+                    try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
+                    AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " exe=" + rutaExe);
                 }
                 catch { }
                 try { RevisarMarca(); } catch { }
@@ -327,8 +345,25 @@ namespace Visor
             return "(sin usuario)";
         }
 
+        static void MatarAnteriores()
+        {
+            try
+            {
+                int yo = System.Diagnostics.Process.GetCurrentProcess().Id;
+                int muertos = 0;
+                foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcessesByName("VisorAgente"))
+                {
+                    if (p.Id == yo) continue;
+                    try { p.Kill(); p.WaitForExit(4000); muertos++; } catch { }
+                }
+                if (muertos > 0) AnotarConsola("cerre " + muertos + " copia(s) anterior(es) del agente");
+            }
+            catch { }
+        }
+
         static void AnotarConsola(string linea)
         {
+            linea = Instancia + " " + linea;
             try { Console.WriteLine(linea); } catch { }
             try
             {
@@ -2015,7 +2050,7 @@ namespace Visor
         double nivel = 0.25;
         double objetivo = 0.35;
         Random azar = new Random(7);
-        public string Estado = "escuchando";
+        public string Estado = "en línea";
         Color punto = Color.FromArgb(80, 220, 140);
         public bool AcrilicoAplicado = false;
 
@@ -2039,7 +2074,23 @@ namespace Visor
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 22);
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 18);
+            try
+            {
+                string f = Path.Combine(Programa.Carpeta, "overlay.pos");
+                if (File.Exists(f))
+                {
+                    string[] xy = File.ReadAllText(f).Split(',');
+                    int x = 0, y = 0;
+                    if (xy.Length == 2 && int.TryParse(xy[0], out x) && int.TryParse(xy[1], out y))
+                    {
+                        Point p2 = new Point(x, y);
+                        Rectangle prueba = new Rectangle(p2, Size);
+                        if (Screen.FromRectangle(prueba).WorkingArea.IntersectsWith(prueba)) Location = p2;
+                    }
+                }
+            }
+            catch { }
             using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
             reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 33;
@@ -2078,7 +2129,7 @@ namespace Visor
         void Pulso(object o, EventArgs e)
         {
             fase++;
-            if (Estado == "escuchando")
+            if (Estado == "en línea" || Estado == "escuchando")
             {
                 if (fase % 4 == 0) objetivo = 0.18 + azar.NextDouble() * 0.82;
                 nivel += (objetivo - nivel) * 0.35;
@@ -2091,6 +2142,7 @@ namespace Visor
         public static Color ColorDe(string estado)
         {
             if (estado == "escuchando") return Color.FromArgb(80, 220, 140);
+            if (estado == "en línea") return Color.FromArgb(120, 190, 255);
             if (estado == "pensando") return Color.FromArgb(240, 190, 90);
             if (estado == "ejecutando") return Color.FromArgb(90, 160, 240);
             if (estado == "error") return Color.FromArgb(224, 82, 82);
@@ -2178,6 +2230,77 @@ namespace Visor
         protected override void OnPaint(PaintEventArgs e)
         {
             PintarEn(e.Graphics, Size);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT { public Programa.POINT pt; public int mouseData; public int flags; public int time; public IntPtr extra; }
+
+        delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll")]
+        static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")]
+        static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        LowLevelMouseProc proc;
+        IntPtr enganche = IntPtr.Zero;
+        bool arrastrando = false;
+        Point desfase;
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            proc = new LowLevelMouseProc(AlRaton);
+            try { enganche = SetWindowsHookEx(14, proc, IntPtr.Zero, 0); } catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            try { if (enganche != IntPtr.Zero) UnhookWindowsHookEx(enganche); } catch { }
+            base.OnFormClosing(e);
+        }
+
+        IntPtr AlRaton(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0)
+                {
+                    int msg = wParam.ToInt32();
+                    MSLLHOOKSTRUCT m = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                    Point pt = new Point(m.pt.X, m.pt.Y);
+                    if (msg == 0x0204)
+                    {
+                        Rectangle r = new Rectangle(Location, Size);
+                        if (r.Contains(pt))
+                        {
+                            arrastrando = true;
+                            desfase = new Point(pt.X - Location.X, pt.Y - Location.Y);
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (msg == 0x0200 && arrastrando)
+                    {
+                        Location = new Point(pt.X - desfase.X, pt.Y - desfase.Y);
+                        return (IntPtr)1;
+                    }
+                    else if (msg == 0x0205 && arrastrando)
+                    {
+                        arrastrando = false;
+                        GuardarPosicion();
+                        return (IntPtr)1;
+                    }
+                }
+            }
+            catch { }
+            return CallNextHookEx(enganche, nCode, wParam, lParam);
+        }
+
+        public void GuardarPosicion()
+        {
+            try { File.WriteAllText(Path.Combine(Programa.Carpeta, "overlay.pos"), Location.X + "," + Location.Y); } catch { }
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
