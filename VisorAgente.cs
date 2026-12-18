@@ -31,7 +31,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.5";
+        public static string Version = "2.1.6";
 
         [STAThread]
         static void Main(string[] args)
@@ -1466,7 +1466,10 @@ namespace Visor
                 string volver = Path.Combine(dir, "volver.cmd");
                 File.WriteAllText(volver,
                     "@echo off\r\n" +
-                    "timeout /t 120 /nobreak >nul\r\n" +
+                    "timeout /t 25 /nobreak >nul\r\n" +
+                    "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
+                    "if errorlevel 1 start \"\" \"" + exe + "\"\r\n" +
+                    "timeout /t 95 /nobreak >nul\r\n" +
                     "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
                     "if not errorlevel 1 exit /b 0\r\n" +
                     "copy /y \"" + respaldo + "\" \"" + exe + "\" >nul\r\n" +
@@ -1563,6 +1566,77 @@ namespace Visor
             return bien ? 0 : 1;
         }
 
+        // Foto a tamano real de lo que el usuario ve: se captura el escritorio,
+        // se desenfoca la zona donde va la barra (que es lo que hace el acrilico)
+        // y se dibuja el vidrio encima, con su sombra.
+        static byte[] FotoCompuesta(Overlay ov, out string b64)
+        {
+            b64 = "";
+            string tmp;
+            byte[] baseJpg = Foto(out tmp);
+            if (baseJpg == null) return null;
+            using (MemoryStream ms = new MemoryStream(baseJpg))
+            using (Bitmap bmp = new Bitmap(ms))
+            {
+                Rectangle barra = new Rectangle(ov.Location.X, ov.Location.Y, ov.Width, ov.Height);
+                if (barra.Right > bmp.Width) barra.Width = bmp.Width - barra.X;
+                if (barra.Bottom > bmp.Height) barra.Height = bmp.Height - barra.Y;
+                using (Bitmap zona = new Bitmap(barra.Width, barra.Height))
+                {
+                    using (Graphics gz = Graphics.FromImage(zona))
+                        gz.DrawImage(bmp, new Rectangle(0, 0, barra.Width, barra.Height), barra, GraphicsUnit.Pixel);
+                    Desenfocar(zona, 7, 3);
+                    using (Graphics gb = Graphics.FromImage(bmp)) gb.DrawImage(zona, barra.Location);
+                }
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    for (int i = 16; i >= 2; i -= 2)
+                    {
+                        using (GraphicsPath p = Overlay.Redondo(new Rectangle(barra.X - i / 2, barra.Y - i / 2 + 5, barra.Width + i, barra.Height + i), 26))
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(7, 0, 0, 0)))
+                            g.FillPath(sb, p);
+                    }
+                    GraphicsState st = g.Save();
+                    g.TranslateTransform(barra.X, barra.Y);
+                    ov.PintarEn(g, new Size(barra.Width, barra.Height));
+                    g.Restore(st);
+                }
+                return AJPEG(bmp, out b64);
+            }
+        }
+
+        static void Desenfocar(Bitmap bmp, int radio, int pasadas)
+        {
+            int w = bmp.Width, h = bmp.Height;
+            for (int paso = 0; paso < pasadas; paso++)
+            {
+                using (Bitmap copia = new Bitmap(bmp))
+                {
+                    for (int y = 0; y < h; y++)
+                    {
+                        for (int x = 0; x < w; x++)
+                        {
+                            int r = 0, g = 0, b = 0, n = 0;
+                            for (int dy = -radio; dy <= radio; dy += 2)
+                            {
+                                int yy = y + dy;
+                                if (yy < 0 || yy >= h) continue;
+                                for (int dx = -radio; dx <= radio; dx += 2)
+                                {
+                                    int xx = x + dx;
+                                    if (xx < 0 || xx >= w) continue;
+                                    Color c = copia.GetPixel(xx, yy);
+                                    r += c.R; g += c.G; b += c.B; n++;
+                                }
+                            }
+                            if (n > 0) bmp.SetPixel(x, y, Color.FromArgb(r / n, g / n, b / n));
+                        }
+                    }
+                }
+            }
+        }
+
         static int PruebaOverlay()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
@@ -1583,23 +1657,20 @@ namespace Visor
                 + " posicion=" + ov.Location.X + "," + ov.Location.Y;
             Escribir(linea);
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), linea + Environment.NewLine); } catch { }
-            Thread.Sleep(1200);
+            Thread.Sleep(1400);
             try
             {
-                using (Bitmap bmp = new Bitmap(ov.Width, ov.Height))
+                string b64c;
+                byte[] jpgComp = FotoCompuesta(ov, out b64c);
+                if (jpgComp != null)
                 {
-                    using (Graphics g = Graphics.FromImage(bmp)) ov.PintarEn(g, ov.Size);
-                    string b64b;
-                    byte[] jpgBarra = AJPEG(bmp, out b64b);
-                    if (jpgBarra != null)
-                    {
-                        Subir("prueba", 3, jpgBarra);
-                        try { File.WriteAllBytes(Path.Combine(Carpeta, "overlay-barra.jpg"), jpgBarra); } catch { }
-                        Escribir("OVERLAY foto de la barra " + jpgBarra.Length + " bytes");
-                    }
+                    Subir("prueba", 3, jpgComp);
+                    try { File.WriteAllBytes(Path.Combine(Carpeta, "overlay-compuesta.jpg"), jpgComp); } catch { }
+                    Escribir("OVERLAY foto compuesta " + jpgComp.Length + " bytes acrilico=" + (ov.AcrilicoAplicado ? "si" : "no"));
                 }
+                else Escribir("OVERLAY sin foto compuesta");
             }
-            catch (Exception e) { Escribir("OVERLAY sin foto de la barra: " + e.Message); }
+            catch (Exception e) { Escribir("OVERLAY sin foto compuesta: " + e.Message); }
             string b64;
             byte[] jpg = Foto(out b64);
             if (jpg != null) Subir("prueba", 4, jpg);
@@ -1935,12 +2006,27 @@ namespace Visor
 
 
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
-    // y deja pasar los clics. Es donde se avisa que escucha y donde se dibuja la flechita.
+    // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
+    // animacion viva: el punto respira y las barras siguen el nivel de voz.
     class Overlay : Form
     {
         System.Windows.Forms.Timer reloj;
         int fase = 0;
+        double nivel = 0.25;
+        double objetivo = 0.35;
+        Random azar = new Random(7);
         public string Estado = "escuchando";
+        Color punto = Color.FromArgb(80, 220, 140);
+        public bool AcrilicoAplicado = false;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct AccentPolicy { public int AccentState; public int AccentFlags; public int GradientColor; public int AnimationId; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct Composicion { public int Attribute; public IntPtr Data; public int SizeOfData; }
+
+        [DllImport("user32.dll")]
+        static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref Composicion datos);
 
         public Overlay()
         {
@@ -1948,23 +2034,75 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(400, 60);
+            Size = new Size(460, 76);
             BackColor = Color.FromArgb(18, 24, 36);
-            Opacity = 0.97;
             DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 26);
-
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 22);
+            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
             reloj = new System.Windows.Forms.Timer();
-            reloj.Interval = 140;
+            reloj.Interval = 33;
             reloj.Tick += new EventHandler(Pulso);
             reloj.Start();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            AcrilicoAplicado = Acrilico(Handle);
+        }
+
+        public static bool Acrilico(IntPtr h)
+        {
+            try
+            {
+                AccentPolicy ap = new AccentPolicy();
+                ap.AccentState = 4;
+                ap.AccentFlags = 2;
+                ap.GradientColor = unchecked((int)0xD81A2230);
+                int tam = Marshal.SizeOf(ap);
+                IntPtr mem = Marshal.AllocHGlobal(tam);
+                Marshal.StructureToPtr(ap, mem, false);
+                Composicion d = new Composicion();
+                d.Attribute = 19;
+                d.Data = mem;
+                d.SizeOfData = tam;
+                int r = SetWindowCompositionAttribute(h, ref d);
+                Marshal.FreeHGlobal(mem);
+                return r != 0;
+            }
+            catch { return false; }
         }
 
         void Pulso(object o, EventArgs e)
         {
             fase++;
+            if (Estado == "escuchando")
+            {
+                if (fase % 4 == 0) objetivo = 0.18 + azar.NextDouble() * 0.82;
+                nivel += (objetivo - nivel) * 0.35;
+            }
+            else nivel += (0.08 - nivel) * 0.2;
+            punto = Mezcla(punto, ColorDe(Estado), 0.18);
             Invalidate();
+        }
+
+        public static Color ColorDe(string estado)
+        {
+            if (estado == "escuchando") return Color.FromArgb(80, 220, 140);
+            if (estado == "pensando") return Color.FromArgb(240, 190, 90);
+            if (estado == "ejecutando") return Color.FromArgb(90, 160, 240);
+            if (estado == "error") return Color.FromArgb(224, 82, 82);
+            return Color.FromArgb(143, 163, 191);
+        }
+
+        static Color Mezcla(Color a, Color b, double t)
+        {
+            return Color.FromArgb(
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
         }
 
         public void Poner(string estado)
@@ -1978,25 +2116,62 @@ namespace Visor
             catch { }
         }
 
+        public static GraphicsPath Redondo(Rectangle r, int radio)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = radio * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
         public void PintarEn(Graphics g, Size s)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Color.FromArgb(18, 24, 36));
-
-            bool escucha = (Estado == "escuchando");
-            Color punto = escucha ? Color.FromArgb(80, 220, 140) : Color.FromArgb(240, 190, 90);
-            g.FillEllipse(new SolidBrush(punto), new Rectangle(16, 24, 14, 14));
-
-            string leyenda = Estado;
-            if (escucha)
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
+            using (GraphicsPath p = Redondo(r, 24))
             {
-                string[] formas = new string[] { "▁▃▅▇", "▃▅▇▅", "▅▇▅▃", "▇▅▃▁", "▅▃▁▃", "▃▁▃▅" };
-                leyenda = "escuchando  " + formas[fase % 6];
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(150, 18, 24, 36))) g.FillPath(fondo, p);
+                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(54, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    g.FillRectangle(brillo, r);
+                    g.Restore(st);
+                }
+                using (Pen borde = new Pen(Color.FromArgb(64, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
-            using (Font f = new Font("Segoe UI", 13f, FontStyle.Bold))
-            using (SolidBrush b = new SolidBrush(Color.White))
+
+            double resp = 1 + 0.12 * Math.Sin(fase * 0.12);
+            int radioPunto = (int)(7 * resp);
+            int cx = 36;
+            int cy = s.Height / 2;
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(48, punto.R, punto.G, punto.B)))
+                g.FillEllipse(halo, new Rectangle(cx - radioPunto - 5, cy - radioPunto - 5, (radioPunto + 5) * 2, (radioPunto + 5) * 2));
+            using (SolidBrush b = new SolidBrush(punto))
+                g.FillEllipse(b, new Rectangle(cx - radioPunto, cy - radioPunto, radioPunto * 2, radioPunto * 2));
+
+            int x = 62;
+            int alto = 26;
+            for (int i = 0; i < 5; i++)
             {
-                g.DrawString(leyenda, f, b, new PointF(40, 15));
+                double f = 0.55 + 0.45 * Math.Sin(fase * 0.22 + i * 1.1);
+                int h = 4 + (int)(alto * nivel * f);
+                if (h < 4) h = 4;
+                if (h > alto) h = alto;
+                using (SolidBrush bb = new SolidBrush(Color.FromArgb(232, 236, 244, 255)))
+                    g.FillRectangle(bb, new Rectangle(x, cy - h / 2, 5, h));
+                x += 10;
+            }
+
+            using (Font f = new Font("Segoe UI", 13.5f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+            {
+                g.DrawString(Estado, f, b, new PointF(126, s.Height / 2 - 15));
             }
         }
 
