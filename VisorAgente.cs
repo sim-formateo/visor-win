@@ -1646,16 +1646,16 @@ namespace Visor
                 {
                     using (Graphics gz = Graphics.FromImage(zona))
                         gz.DrawImage(bmp, new Rectangle(0, 0, barra.Width, barra.Height), barra, GraphicsUnit.Pixel);
-                    Desenfocar(zona, 7, 3);
+                    Desenfocar(zona, 11, 4);
                     using (Graphics gb = Graphics.FromImage(bmp)) gb.DrawImage(zona, barra.Location);
                 }
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    for (int i = 16; i >= 2; i -= 2)
+                    for (int i = 18; i >= 2; i -= 2)
                     {
-                        using (GraphicsPath p = Overlay.Redondo(new Rectangle(barra.X - i / 2, barra.Y - i / 2 + 5, barra.Width + i, barra.Height + i), 26))
-                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(7, 0, 0, 0)))
+                        using (GraphicsPath p = Overlay.Redondo(new Rectangle(barra.X - i / 2, barra.Y + 6, barra.Width + i, barra.Height + i), 26))
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(5, 0, 0, 0)))
                             g.FillPath(sb, p);
                     }
                     GraphicsState st = g.Save();
@@ -1915,9 +1915,31 @@ namespace Visor
             }
         }
 
+        static string Sello()
+        {
+            try { return DateTime.Now.ToString("d MMM yyyy, HH:mm:ss", new System.Globalization.CultureInfo("es-MX")); }
+            catch { return DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); }
+        }
+
         static byte[] AJPEG(Bitmap bmp, out string b64)
         {
             b64 = "";
+            try
+            {
+                string sello = Sello();
+                using (Graphics g = Graphics.FromImage(bmp))
+                using (Font f = new Font("Segoe UI", 11f, FontStyle.Bold))
+                {
+                    SizeF m = g.MeasureString(sello, f);
+                    float x = bmp.Width - m.Width - 14;
+                    float y = bmp.Height - m.Height - 8;
+                    using (SolidBrush sombra = new SolidBrush(Color.FromArgb(165, 0, 0, 0)))
+                        g.FillRectangle(sombra, x - 6, y - 3, m.Width + 10, m.Height + 5);
+                    using (SolidBrush blanco = new SolidBrush(Color.White))
+                        g.DrawString(sello, f, blanco, x, y);
+                }
+            }
+            catch { }
             using (MemoryStream ms = new MemoryStream())
             {
                 EncoderParameter q = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
@@ -2213,15 +2235,17 @@ namespace Visor
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 24))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(150, 18, 24, 36))) g.FillPath(fondo, p);
-                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(54, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(96, 20, 26, 38))) g.FillPath(fondo, p);
+                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(72, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
                     g.SetClip(p);
                     g.FillRectangle(brillo, r);
                     g.Restore(st);
                 }
-                using (Pen borde = new Pen(Color.FromArgb(64, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(84, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 23))
+                using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
             }
 
             double resp = 1 + 0.12 * Math.Sin(fase * 0.12);
@@ -2234,7 +2258,7 @@ namespace Visor
                 g.FillEllipse(b, new Rectangle(cx - radioPunto, cy - radioPunto, radioPunto * 2, radioPunto * 2));
 
             int x = 62;
-            int alto = 26;
+            int alto = 30;
             for (int i = 0; i < 5; i++)
             {
                 double f = 0.55 + 0.45 * Math.Sin(fase * 0.22 + i * 1.1);
@@ -2246,7 +2270,7 @@ namespace Visor
                 x += 10;
             }
 
-            using (Font f = new Font("Segoe UI", 13.5f, FontStyle.Regular))
+            using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
             {
                 g.DrawString(Estado, f, b, new PointF(126, s.Height / 2 - 15));
