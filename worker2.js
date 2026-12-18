@@ -57,8 +57,13 @@ export default {
       if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
       const e = await estado(env);
       const now = Date.now();
-      const agents = Object.values(e.agents || {}).map((a) => ({ ...a, online: now - a.last < 180000 }));
-      return json({ agents, orders: (e.orders || []).slice(0, 4), now });
+      const agents = Object.values(e.agents || {})
+        .filter((a) => now - Number(a.last || 0) < 1800000)
+        .map((a) => ({ ...a, online: now - a.last < 180000 }));
+      const orders = (e.orders || [])
+        .filter((o) => !(o.status === "queued" && now - Number(o.created || 0) > 600000))
+        .slice(0, 4);
+      return json({ agents, orders, now });
     }
 
     if (p === "/api/order" && req.method === "POST") {
@@ -71,6 +76,7 @@ export default {
       const e = await estado(env);
       e.orders = [ord, ...(e.orders || [])].slice(0, 4);
       await kv.put("estado", JSON.stringify(e));
+      await kv.put("order:" + id, JSON.stringify(ord), { expirationTtl: 3600 });
       await kv.put("pend:" + ag, id, { expirationTtl: 3600 });
       return json({ ok: true, order: ord });
     }
