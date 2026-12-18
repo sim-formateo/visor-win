@@ -61,6 +61,7 @@ jobs:
           Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el plan (abrir, escribir, leer controles)
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-plan' -PassThru -Wait
