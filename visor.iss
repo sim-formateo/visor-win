@@ -39,7 +39,7 @@ Name: "{userstartup}\Visor"; Filename: "{app}\VisorAgente.exe"; WorkingDir: "{ap
 
 [Run]
 Filename: "{app}\VisorAgente.exe"; Parameters: "--limpiar"; Flags: runhidden waituntilterminated
-Filename: "{app}\VisorAgente.exe"; Flags: nowait
+Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"
