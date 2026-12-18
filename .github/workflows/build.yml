@@ -22,10 +22,12 @@ jobs:
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
-          $wb = [System.Reflection.Assembly]::LoadWithPartialName("WindowsBase").Location
-          $uia = [System.Reflection.Assembly]::LoadWithPartialName("UIAutomationClient").Location
-          $uiat = [System.Reflection.Assembly]::LoadWithPartialName("UIAutomationTypes").Location
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          $uia = Join-Path $fw "UIAutomationClient.dll"
+          $uiat = Join-Path $fw "UIAutomationTypes.dll"
+          $wb = (Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\WindowsBase" -Recurse -Filter "WindowsBase.dll" | Select-Object -First 1).FullName
           Write-Host "referencias: $wb $uia $uiat"
+          foreach ($r in @($wb, $uia, $uiat)) { if (!(Test-Path $r)) { throw "falta la referencia $r" } }
           & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
