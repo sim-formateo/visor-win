@@ -1752,7 +1752,8 @@ namespace Visor
             Form fondoColor = new Form();
             fondoColor.FormBorderStyle = FormBorderStyle.None;
             fondoColor.StartPosition = FormStartPosition.Manual;
-            fondoColor.Bounds = new Rectangle(0, 0, 1024, 320);
+            fondoColor.Bounds = new Rectangle(0, 0, 1024, 768);
+            fondoColor.TopMost = true;
             fondoColor.Paint += delegate(object o3, PaintEventArgs e3)
             {
                 Graphics g3 = e3.Graphics;
@@ -1766,6 +1767,7 @@ namespace Visor
             try
             {
                 fondoColor.Show();
+                fondoColor.BringToFront();
                 for (int i2 = 0; i2 < 30; i2++) { Application.DoEvents(); Thread.Sleep(20); }
                 Escribir("FONDO color pintado " + fondoColor.Width + "x" + fondoColor.Height);
             }
