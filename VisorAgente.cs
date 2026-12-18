@@ -1749,8 +1749,18 @@ namespace Visor
                 else Escribir("OVERLAY sin foto compuesta");
             }
             catch (Exception e) { Escribir("OVERLAY sin foto compuesta: " + e.Message); }
-            Form fondoColor = null;
+            bool edge = false;
             try
+            {
+                System.Diagnostics.Process.Start("msedge.exe", "--new-window --start-maximized https://mauricio-pachangas.pages.dev");
+                edge = true;
+                for (int i = 0; i < 90; i++) { Application.DoEvents(); Thread.Sleep(100); }
+                Escribir("FONDO edge abierto");
+            }
+            catch (Exception e) { Escribir("FONDO edge no se pudo abrir: " + e.Message); }
+
+            Form fondoColor = null;
+            if (!edge) try
             {
                 fondoColor = new Form();
                 fondoColor.FormBorderStyle = FormBorderStyle.None;
