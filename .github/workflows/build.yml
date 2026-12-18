@@ -62,13 +62,15 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           & $iscc "visor.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
+          if (!(Test-Path "dist/VisorSetup-2.0.1.exe")) { throw "no se genero dist/VisorSetup-2.0.1.exe" }
 
       - name: Guardar el EXE como artefacto
         uses: actions/upload-artifact@v4
         with:
           name: VisorSetup
-          path: dist/VisorSetup-2.0.0.exe
+          path: dist/VisorSetup-2.0.1.exe
 
       - name: Publicar el EXE como release
         uses: softprops/action-gh-release@v2
@@ -76,4 +78,5 @@ jobs:
           tag_name: v2.0.${{ github.run_number }}
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
-          files: dist/VisorSetup-2.0.0.exe
+          fail_on_unmatched_files: true
+          files: dist/VisorSetup-2.0.1.exe
