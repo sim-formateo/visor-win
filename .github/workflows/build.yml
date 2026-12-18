@@ -81,6 +81,20 @@ jobs:
           "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Probar el overlay (siempre encima, sin robar el foco)
+        timeout-minutes: 3
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\overlay.txt'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-overlay' -PassThru
+          if (-not $p.WaitForExit(60000)) { Write-Host "no salio en 60 s"; try { $p.Kill() } catch {} }
+          Write-Host "codigo: $($p.ExitCode)"
+          if (Test-Path $f) { Write-Host "--- overlay.txt ---"; Get-Content $f }
+          "### Overlay" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { Write-Host "::warning::la prueba del overlay no salio limpia" }
+
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
         shell: pwsh
