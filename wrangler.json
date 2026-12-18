@@ -1,0 +1,6 @@
+{
+  "name": "portal",
+  "main": "worker2.js",
+  "compatibility_date": "2026-12-01",
+  "kv_namespaces": [{ "binding": "VISOR", "id": "eec3520fef434a4380561429ff7b460c" }]
+}
