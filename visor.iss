@@ -1,11 +1,12 @@
 #define MyAppName "Visor"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "2.0.0"
 
 [Setup]
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=Visor
 DefaultDirName={localappdata}\Visor
+DisableDirPage=yes
 DisableProgramGroupPage=yes
 OutputDir=dist
 OutputBaseFilename=VisorSetup-{#MyAppVersion}
@@ -14,26 +15,35 @@ SolidCompression=yes
 PrivilegesRequired=lowest
 WizardStyle=modern
 UninstallDisplayName={#MyAppName}
-CloseApplications=no
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
+[InstallDelete]
+Type: files; Name: "{app}\agente.ps1"
+Type: files; Name: "{app}\widget.ps1"
+Type: files; Name: "{app}\tarea.ps1"
+Type: files; Name: "{app}\instalar.ps1"
+Type: files; Name: "{userstartup}\Visor agente.lnk"
+Type: files; Name: "{userstartup}\Visor widget.lnk"
+
 [Files]
-Source: "agente.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "widget.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "tarea.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "VisorAgente.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userstartup}\Visor widget"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\widget.ps1"""
-Name: "{userprograms}\Visor"; Filename: "{app}\widget.ps1"
+Name: "{userprograms}\Visor"; Filename: "{app}\VisorAgente.exe"
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\tarea.ps1"""; Flags: nowait postinstall skipifsilent
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\widget.ps1"""; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VisorAgente.exe"; Parameters: "--limpiar"; Flags: runhidden waituntilterminated
+Filename: "{app}\VisorAgente.exe"; Parameters: "--instalar"; Flags: runhidden waituntilterminated
+Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor agente"" /F"; Flags: runhidden
+Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor agente"" /F"; Flags: runhidden; RunOnceId: "tarea"
+Filename: "cmd.exe"; Parameters: "/c del ""{userstartup}\Visor.lnk"""; Flags: runhidden; RunOnceId: "acceso"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
