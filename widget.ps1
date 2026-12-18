@@ -76,10 +76,13 @@ $txtHora.Text = ("sesion iniciada {0}" -f (Get-Date).ToString("HH:mm"))
 $win.Add_MouseLeftButtonDown({ $win.DragMove() })
 $btnCerrar.Add_MouseLeftButtonDown({ $win.Close() })
 
+$EstFile = Join-Path "$env:LOCALAPPDATA\Visor" "estado.txt"
 $reloj = New-Object System.Windows.Threading.DispatcherTimer
 $reloj.Interval = [TimeSpan]::FromSeconds(1)
 $reloj.Add_Tick({
-    $txtHora.Text = ("agente activo · {0} · equipo {1}" -f (Get-Date).ToString("HH:mm:ss"), $env:COMPUTERNAME)
+    $est = "sin datos del agente"
+    try { if (Test-Path $EstFile) { $est = (Get-Content $EstFile -Raw).Trim() } } catch { }
+    $txtHora.Text = ("agente {0} - equipo {1}" -f $est, $env:COMPUTERNAME)
 })
 $reloj.Start()
 
