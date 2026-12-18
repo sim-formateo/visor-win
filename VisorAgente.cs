@@ -496,6 +496,12 @@ namespace Visor
         [DllImport("user32.dll")]
         static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")]
+        static extern bool ScreenToClient(IntPtr h, ref POINT p);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X; public int Y; }
+        [DllImport("user32.dll")]
         static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
 
         const uint TECLA_ARRIBA = 2;
@@ -1059,27 +1065,69 @@ namespace Visor
             catch { }
         }
 
+        static AutomationElement Lienzo(AutomationElement w)
+        {
+            if (w == null) return null;
+            ControlType[] tipos = new ControlType[] { ControlType.Image, ControlType.Pane, ControlType.Custom };
+            AutomationElement mejor = null;
+            double area = 0;
+            for (int t = 0; t < tipos.Length; t++)
+            {
+                AutomationElementCollection todos = w.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, tipos[t]));
+                for (int i = 0; i < todos.Count; i++)
+                {
+                    AutomationElement e = todos[i];
+                    try
+                    {
+                        if (e.Current.IsOffscreen) continue;
+                        System.Windows.Rect r = e.Current.BoundingRectangle;
+                        double a = r.Width * r.Height;
+                        if (r.Width < 200 || r.Height < 150) continue;
+                        if (a > area) { area = a; mejor = e; }
+                    }
+                    catch { }
+                }
+            }
+            return mejor;
+        }
+
         static string ArrastrarEn(string elemento, int x1, int y1, int x2, int y2, string ventana)
         {
             return ConTope(delegate()
             {
                 AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
-                AutomationElement e = string.IsNullOrEmpty(elemento) ? w : BuscarControl(w, elemento);
-                if (e == null) throw new Exception("no encontre el area " + elemento);
+                AutomationElement e = string.IsNullOrEmpty(elemento) ? Lienzo(w) : BuscarControl(w, elemento);
+                if (e == null) e = w;
                 System.Windows.Rect r = e.Current.BoundingRectangle;
                 if (r.Width < 40 || r.Height < 40) throw new Exception("el area es muy chica para arrastrar");
                 int ax = (int)(r.Left + r.Width * x1 / 100);
                 int ay = (int)(r.Top + r.Height * y1 / 100);
                 int bx = (int)(r.Left + r.Width * x2 / 100);
                 int by = (int)(r.Top + r.Height * y2 / 100);
-                IntPtr hv = IntPtr.Zero;
-                try { hv = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-                if (hv != IntPtr.Zero) { TraerAlFrente(hv); Thread.Sleep(300); }
-                Clic((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
-                Thread.Sleep(400);
-                Arrastrar(ax, ay, bx, by);
-                return "arrastre de " + ax + "," + ay + " a " + bx + "," + by;
+                IntPtr h = IntPtr.Zero;
+                try { h = new IntPtr(e.Current.NativeWindowHandle); } catch { }
+                if (h == IntPtr.Zero) { try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { } }
+                if (h == IntPtr.Zero) throw new Exception("el area no tiene ventana propia para mandarle los mensajes");
+                POINT pa = new POINT(); pa.X = ax; pa.Y = ay;
+                POINT pb = new POINT(); pb.X = bx; pb.Y = by;
+                ScreenToClient(h, ref pa);
+                ScreenToClient(h, ref pb);
+                SendMessage(h, 0x0007, IntPtr.Zero, IntPtr.Zero);
+                Thread.Sleep(200);
+                SendMessage(h, 0x0201, (IntPtr)1, (IntPtr)((pa.Y << 16) | (pa.X & 0xFFFF)));
+                Thread.Sleep(200);
+                for (int i = 1; i <= 10; i++)
+                {
+                    int mx = pa.X + (pb.X - pa.X) * i / 10;
+                    int my = pa.Y + (pb.Y - pa.Y) * i / 10;
+                    SendMessage(h, 0x0200, (IntPtr)1, (IntPtr)((my << 16) | (mx & 0xFFFF)));
+                    Thread.Sleep(60);
+                }
+                Thread.Sleep(200);
+                SendMessage(h, 0x0202, IntPtr.Zero, (IntPtr)((pb.Y << 16) | (pb.X & 0xFFFF)));
+                Thread.Sleep(300);
+                return "arrastre por mensajes en el lienzo de " + pa.X + "," + pa.Y + " a " + pb.X + "," + pb.Y;
             }, 15000, "la ventana");
         }
 
