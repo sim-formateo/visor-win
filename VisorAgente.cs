@@ -1722,7 +1722,7 @@ namespace Visor
             Escribir("OVERLAY inicio " + DateTime.Now.ToString("s"));
             Overlay ov = new Overlay();
             ov.Show();
-            Thread.Sleep(1500);
+            for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
@@ -1768,7 +1768,7 @@ namespace Visor
                 };
                 fondoColor.Show();
                 fondoColor.BringToFront();
-                Thread.Sleep(700);
+                for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
             }
             catch (Exception e) { Escribir("FONDO de color no se pudo abrir: " + e.Message); }
 
