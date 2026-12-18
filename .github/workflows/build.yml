@@ -22,9 +22,14 @@ jobs:
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
+          $wb = [System.Reflection.Assembly]::LoadWithPartialName("WindowsBase").Location
+          $uia = [System.Reflection.Assembly]::LoadWithPartialName("UIAutomationClient").Location
+          $uiat = [System.Reflection.Assembly]::LoadWithPartialName("UIAutomationTypes").Location
+          Write-Host "referencias: $wb $uia $uiat"
           & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-            /r:System.Web.Extensions.dll /r:System.Management.dll VisorAgente.cs
+            /r:System.Web.Extensions.dll /r:System.Management.dll `
+            /r:"$wb" /r:"$uia" /r:"$uiat" VisorAgente.cs
           if ($LASTEXITCODE -ne 0) { throw "csc fallo con codigo $LASTEXITCODE" }
           Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
 
@@ -39,6 +44,20 @@ jobs:
           if ((Get-Content $f -Raw) -notmatch 'SELFTEST OK') { throw "el selftest no dijo OK" }
           "### Salida del selftest" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Probar el plan (abrir, escribir, leer controles)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-plan' -PassThru -Wait
+          Write-Host "codigo de salida: $($p.ExitCode)"
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
+          if (Test-Path $f) { Get-Content $f -TotalCount 60 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del plan fallo con codigo $($p.ExitCode)" }
+          $pl = Join-Path $env:LOCALAPPDATA 'Visor\plan.txt'
+          if (!(Test-Path $pl)) { throw "no se escribio plan.txt" }
+          if ((Get-Content $pl -Raw) -notmatch 'PLAN OK') { throw "el plan no dijo OK" }
+          "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el registro de la tarea de inicio
         shell: pwsh
