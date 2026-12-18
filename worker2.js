@@ -82,13 +82,89 @@ export default {
       return json({ agents, orders, now });
     }
 
+
+function sinAcentos(t) {
+  return String(t || "").toLowerCase()
+    .replace(/[\u00e1\u00e0\u00e4]/g, "a").replace(/[\u00e9\u00e8\u00eb]/g, "e")
+    .replace(/[\u00ed\u00ec\u00ef]/g, "i").replace(/[\u00f3\u00f2\u00f6]/g, "o")
+    .replace(/[\u00fa\u00f9\u00fc]/g, "u").replace(/\u00f1/g, "n")
+    .replace(/\s+/g, " ").trim();
+}
+
+function limpiarApp(t) {
+  let a = sinAcentos(t);
+  a = a.replace(/^(el|la|los|las|un|una)\s+/, "");
+  a = a.replace(/^(programa|aplicacion|app)\s+/, "");
+  return a.trim();
+}
+
+// convierte una instruccion en lenguaje natural en una lista de pasos
+function planificar(texto) {
+  const t = sinAcentos(texto);
+  const pasos = [];
+  if (!t) return pasos;
+  const m = t.match(/^(abre|abrir|abreme|lanza|lanzar|inicia|iniciar)\s+(.+)$/);
+  let resto = t;
+  if (m) {
+    let cuerpo = m[2];
+    let app = cuerpo;
+    const corte = cuerpo.search(/\s+y\s+/);
+    if (corte > 0) { app = cuerpo.slice(0, corte); resto = cuerpo.slice(corte + 3); }
+    else resto = "";
+    pasos.push({ tipo: "abrir", app: limpiarApp(app) });
+  }
+  const trozos = resto ? resto.split(/\s+y\s+/) : [];
+  for (const trozo of trozos) {
+    const x = trozo.trim();
+    if (!x) continue;
+    if (/^(escribe|escribir|escribeme|pon|teclea|redacta)\b/.test(x)) {
+      const texto2 = x.replace(/^(escribe|escribir|escribeme|pon|teclea|redacta)\s+/, "").replace(/^(el|un)\s+texto\s+/, "").replace(/^que\s+diga\s+/, "").replace(/^"/, "").replace(/"$/, "");
+      pasos.push({ tipo: "uia_escribir", texto: texto2 });
+      continue;
+    }
+    if (/^(pulsa|pulsar|presiona|presionar|toca|tocar|haz clic en|da clic en|click en)\b/.test(x)) {
+      const nombre = x.replace(/^(pulsa|pulsar|presiona|presionar|toca|tocar|haz clic en|da clic en|click en)\s+/, "").replace(/^(el|la|los|las|un|una)\s+(boton|bot\u00f3n|opcion|opci\u00f3n)\s+/, "").replace(/^(boton|bot\u00f3n|opcion|opci\u00f3n)\s+/, "").replace(/^"/, "").replace(/"$/, "");
+      pasos.push({ tipo: "uia_pulsar", nombre: nombre });
+      continue;
+    }
+    if (/dibuja|dibujar|traza|trazar/.test(x) && /circulo|redondo|elipse/.test(x)) {
+      pasos.push({ tipo: "uia_pulsar", nombre: "Elipse" });
+      pasos.push({ tipo: "arrastrar_en", elemento: "", x1: 30, y1: 30, x2: 70, y2: 70 });
+      continue;
+    }
+    if (/^espera\b/.test(x)) {
+      const n = parseInt(x.replace(/[^0-9]/g, ""), 10);
+      pasos.push({ tipo: "esperar", ms: isNaN(n) ? 1000 : Math.min(n * 1000, 10000) });
+      continue;
+    }
+    if (/^(teclas|atajo|combina)/.test(x)) {
+      pasos.push({ tipo: "teclas", teclas: x.replace(/^(teclas|atajo|combina)\s+/, "") });
+      continue;
+    }
+    if (/^(guarda|guardar|salva)/.test(x)) { pasos.push({ tipo: "teclas", teclas: "ctrl+g" }); continue; }
+    if (/^(cierra|cerrar)/.test(x)) { pasos.push({ tipo: "teclas", teclas: "alt+f4" }); continue; }
+  }
+  return pasos;
+}
+
     if (p === "/api/order" && req.method === "POST") {
       if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
       const b = await req.json().catch(() => ({}));
       const ag = String(b.agent || ""), ac = String(b.action || "peticion").slice(0, 30);
       if (!ag) return json({ error: "falta agente" }, 400);
       const id = "o" + Date.now().toString(36);
-      const ord = { id, agent: ag, action: ac, prompt: String(b.prompt || "").slice(0, 600), status: "queued", created: Date.now() };
+      const textoOrden = String(b.prompt || "").slice(0, 600);
+      const ord = { id, agent: ag, action: ac, prompt: textoOrden, status: "queued", created: Date.now() };
+      if (ac === "peticion" || ac === "plan") {
+        const clave = "receta:" + sinAcentos(textoOrden).slice(0, 120);
+        let pasos = await kv.get(clave, "json");
+        if (!pasos || !pasos.length) {
+          pasos = planificar(textoOrden);
+          if (pasos.length) await kv.put(clave, JSON.stringify(pasos), { expirationTtl: 2592000 });
+        }
+        ord.pasos = pasos;
+        ord.action = "plan";
+      }
       await kv.put("ord:" + id, JSON.stringify(ord), { expirationTtl: 21600 });
       const prev = (await kv.get("ultimas", "json")) || [];
       await kv.put("ultimas", JSON.stringify([id, ...prev].slice(0, 6)));

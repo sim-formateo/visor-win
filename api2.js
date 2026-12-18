@@ -61,6 +61,15 @@ export async function rutasAgente(p, req, env) {
     return json({ ok: true, cap: clave, bytes: buf.byteLength });
   }
 
+  if (p === "/a/uia" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = String(b.order || "").slice(0, 40);
+    const texto = String(b.texto || "").slice(0, 20000);
+    if (!id) return json({ error: "sin orden" }, 400);
+    await kv.put("uia:" + id, texto, { expirationTtl: 21600 });
+    return json({ ok: true, lineas: texto.split("\n").length });
+  }
+
   if (p === "/a/log" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.id || "").slice(0, 64);

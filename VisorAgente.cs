@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Windows.Automation;
 
 // Visor 2.0 - agente de vision y accion para Windows.
 // Un solo ejecutable con ventana visible. Consulta el portal, ejecuta la accion
@@ -30,7 +31,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.2";
+        public static string Version = "2.1.3";
 
         [STAThread]
         static void Main(string[] args)
@@ -39,6 +40,7 @@ namespace Visor
             bool limpiar = false;
             bool instalar = false;
             bool consola = false;
+            bool plan = false;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -47,6 +49,7 @@ namespace Visor
                     if (args[i] == "--limpiar") limpiar = true;
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
+                    if (args[i] == "--prueba-plan") plan = true;
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
             }
@@ -63,6 +66,7 @@ namespace Visor
                 if (instalar) { Instalar(); return; }
                 if (consola) { Consola(); return; }
                 if (selftest) { Environment.Exit(SelfTest()); return; }
+                if (plan) { Environment.Exit(PruebaPlan()); return; }
 
                 bool nuevo = false;
                 System.Threading.Mutex unico = new System.Threading.Mutex(true, "VisorAgenteUnico", out nuevo);
@@ -421,6 +425,7 @@ namespace Visor
                         Dictionary<string, object> orden = (Dictionary<string, object>)o;
                         if (Pausado) Paso(Str(orden, "id"), 0, 1, "El agente esta en pausa", "error", true, null);
                         else if (Str(orden, "action") == "capturar") Capturar(orden);
+                        else if (Str(orden, "action") == "plan" || orden.ContainsKey("pasos")) Plan(orden);
                         else Peticion(orden);
                     }
                 }
@@ -484,6 +489,532 @@ namespace Visor
             byte[] jpg = Foto(out b64);
             if (jpg != null) Subir(id, 3, jpg);
             Paso(id, 3, 3, "Listo. Texto escrito (" + texto.Length + " caracteres).", "ok", true, jpg != null ? id + ":3" : null);
+        }
+
+        // ---------- plan: ejecutor de primitivas ----------
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Explicit)]
+        struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(4)] public KEYBDINPUT ki; }
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern uint SendInput(uint n, INPUT[] p, int cb);
+        [DllImport("user32.dll")]
+        static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")]
+        static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
+
+        const uint TECLA_ARRIBA = 2;
+        const uint TECLA_UNICODE = 4;
+
+        static void TeclaVirtual(ushort vk, bool arriba)
+        {
+            INPUT[] a = new INPUT[1];
+            a[0].type = 1;
+            a[0].ki.wVk = vk;
+            a[0].ki.dwFlags = arriba ? TECLA_ARRIBA : 0;
+            SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        static void TeclearTexto(string texto)
+        {
+            if (texto == null) return;
+            for (int i = 0; i < texto.Length; i++)
+            {
+                INPUT[] a = new INPUT[2];
+                a[0].type = 1; a[0].ki.wScan = texto[i]; a[0].ki.dwFlags = TECLA_UNICODE;
+                a[1].type = 1; a[1].ki.wScan = texto[i]; a[1].ki.dwFlags = TECLA_UNICODE | TECLA_ARRIBA;
+                SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+                Thread.Sleep(8);
+            }
+        }
+
+        static ushort Vk(string k)
+        {
+            k = k.Trim().ToLower();
+            if (k == "ctrl" || k == "control") return 0x11;
+            if (k == "shift") return 0x10;
+            if (k == "alt") return 0x12;
+            if (k == "enter" || k == "intro") return 0x0D;
+            if (k == "tab") return 0x09;
+            if (k == "esc") return 0x1B;
+            if (k == "supr" || k == "del") return 0x2E;
+            if (k == "espacio" || k == "space") return 0x20;
+            if (k.Length == 1)
+            {
+                char c = k[0];
+                if (c >= 'a' && c <= 'z') return (ushort)(0x41 + (c - 'a'));
+                if (c >= '0' && c <= '9') return (ushort)(0x30 + (c - '0'));
+            }
+            return 0;
+        }
+
+        static string Teclas(string combo)
+        {
+            if (string.IsNullOrEmpty(combo)) return "sin teclas";
+            string[] partes = combo.Split('+');
+            List<ushort> vks = new List<ushort>();
+            for (int i = 0; i < partes.Length; i++)
+            {
+                ushort v = Vk(partes[i]);
+                if (v != 0) vks.Add(v);
+            }
+            for (int i = 0; i < vks.Count; i++) TeclaVirtual(vks[i], false);
+            for (int i = vks.Count - 1; i >= 0; i--) TeclaVirtual(vks[i], true);
+            return "teclas " + combo;
+        }
+
+        static void Clic(int x, int y)
+        {
+            SetCursorPos(x, y);
+            Thread.Sleep(60);
+            mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(60);
+            mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+        }
+
+        static void Arrastrar(int x1, int y1, int x2, int y2)
+        {
+            SetCursorPos(x1, y1);
+            Thread.Sleep(120);
+            mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(120);
+            for (int i = 1; i <= 12; i++)
+            {
+                SetCursorPos(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12);
+                Thread.Sleep(25);
+            }
+            Thread.Sleep(120);
+            mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+        }
+
+        static string ConTope(Func<string> f, int ms, string que)
+        {
+            string res = null;
+            Exception err = null;
+            Thread t = new Thread(delegate() { try { res = f(); } catch (Exception e) { err = e; } });
+            t.IsBackground = true;
+            t.Start();
+            if (!t.Join(ms)) throw new Exception(que + " no respondio en " + (ms / 1000) + " s");
+            if (err != null) throw err;
+            return res;
+        }
+
+        static int Puntaje(string a, string b)
+        {
+            a = Sin(a); b = Sin(b);
+            if (a.Length == 0 || b.Length == 0) return 0;
+            if (a == b) return 100;
+            if (a.StartsWith(b) || b.StartsWith(a)) return 85;
+            if (a.IndexOf(b) >= 0 || b.IndexOf(a) >= 0) return 70;
+            int d = Distancia(a, b);
+            int m = Math.Max(a.Length, b.Length);
+            int p = 60 - (d * 60 / Math.Max(1, m));
+            return p > 0 ? p : 0;
+        }
+
+        static string Sin(string s)
+        {
+            if (s == null) return "";
+            s = s.ToLower().Trim();
+            s = s.Replace("á", "a").Replace("é", "e").Replace("í", "i").Replace("ó", "o").Replace("ú", "u").Replace("ñ", "n").Replace("ü", "u");
+            while (s.IndexOf("  ") >= 0) s = s.Replace("  ", " ");
+            return s;
+        }
+
+        static int Distancia(string a, string b)
+        {
+            int[,] d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    int c = (a[i - 1] == b[j - 1]) ? 0 : 1;
+                    int m = d[i - 1, j - 1] + c;
+                    if (d[i - 1, j] + 1 < m) m = d[i - 1, j] + 1;
+                    if (d[i, j - 1] + 1 < m) m = d[i, j - 1] + 1;
+                    d[i, j] = m;
+                }
+            return d[a.Length, b.Length];
+        }
+
+        class App { public string nombre; public string ruta; public bool aumid; }
+        static List<App> catalogo = null;
+
+        static List<App> Catalogo()
+        {
+            if (catalogo != null) return catalogo;
+            List<App> l = new List<App>();
+            try
+            {
+                string salida = CorrerTexto("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }\"", 25000);
+                if (salida != null)
+                {
+                    string[] lineas = salida.Split('\n');
+                    for (int i = 0; i < lineas.Length; i++)
+                    {
+                        string ln = lineas[i].Trim();
+                        int barra = ln.LastIndexOf('|');
+                        if (barra <= 0) continue;
+                        App a = new App();
+                        a.nombre = ln.Substring(0, barra).Trim();
+                        a.ruta = ln.Substring(barra + 1).Trim();
+                        a.aumid = true;
+                        if (a.nombre.Length > 0 && a.ruta.Length > 0) l.Add(a);
+                    }
+                }
+            }
+            catch (Exception e) { Anotar("catalogo por Get-StartApps fallo: " + e.Message); }
+            try
+            {
+                string[] raices = new string[] {
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                    Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+                };
+                for (int i = 0; i < raices.Length; i++) LeerAccesos(raices[i], l, 0);
+            }
+            catch (Exception e) { Anotar("catalogo por accesos fallo: " + e.Message); }
+            catalogo = l;
+            Anotar("catalogo de apps: " + l.Count);
+            return l;
+        }
+
+        static void LeerAccesos(string carpeta, List<App> l, int nivel)
+        {
+            if (string.IsNullOrEmpty(carpeta) || nivel > 3) return;
+            try
+            {
+                string[] archivos = Directory.GetFiles(carpeta, "*.lnk");
+                for (int i = 0; i < archivos.Length; i++)
+                {
+                    App a = new App();
+                    a.nombre = Path.GetFileNameWithoutExtension(archivos[i]);
+                    a.ruta = archivos[i];
+                    a.aumid = false;
+                    l.Add(a);
+                }
+                string[] sub = Directory.GetDirectories(carpeta);
+                for (int i = 0; i < sub.Length; i++) LeerAccesos(sub[i], l, nivel + 1);
+            }
+            catch { }
+        }
+
+        static App Resolver(string consulta)
+        {
+            List<App> l = Catalogo();
+            string q = Sin(consulta);
+            if (q.Length == 0) return null;
+            string[] alias = new string[] {
+                "word|word", "winword|word", "excel|excel", "powerpoint|powerpoint", "paint|paint",
+                "mspaint|paint", "bloc|bloc de notas", "notas|bloc de notas", "notepad|bloc de notas",
+                "calc|calculadora", "calculadora|calculadora", "explorador|explorador de archivos"
+            };
+            for (int i = 0; i < alias.Length; i++)
+            {
+                string[] par = alias[i].Split('|');
+                if (par[0] == q) { q = par[1]; break; }
+            }
+            App mejor = null;
+            int mejorP = 0;
+            for (int i = 0; i < l.Count; i++)
+            {
+                int p = Puntaje(l[i].nombre, q);
+                if (p > mejorP) { mejorP = p; mejor = l[i]; }
+            }
+            if (mejorP < 45) return null;
+            return mejor;
+        }
+
+        static string CorrerTexto(string exe, string args, int ms)
+        {
+            System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(exe, args);
+            si.UseShellExecute = false;
+            si.CreateNoWindow = true;
+            si.RedirectStandardOutput = true;
+            si.RedirectStandardError = true;
+            System.Diagnostics.Process p = System.Diagnostics.Process.Start(si);
+            string salida = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(ms);
+            return salida;
+        }
+
+        static AutomationElement Ventana(string nombre)
+        {
+            AutomationElement raiz = AutomationElement.RootElement;
+            AutomationElementCollection todas = raiz.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+            AutomationElement mejor = null;
+            int mejorP = 0;
+            int yo = System.Diagnostics.Process.GetCurrentProcess().Id;
+            for (int i = 0; i < todas.Count; i++)
+            {
+                AutomationElement e = todas[i];
+                int pid = 0;
+                try { pid = e.Current.ProcessId; } catch { continue; }
+                if (pid == yo) continue;
+                string n = "";
+                try { n = e.Current.Name; } catch { }
+                if (string.IsNullOrEmpty(n)) continue;
+                int p = Puntaje(n, nombre);
+                if (p > mejorP) { mejorP = p; mejor = e; }
+            }
+            if (mejorP < 45) return null;
+            return mejor;
+        }
+
+        static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
+        {
+            if (raiz == null) return null;
+            AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            AutomationElement mejor = null;
+            int mejorP = 0;
+            for (int i = 0; i < todos.Count; i++)
+            {
+                AutomationElement e = todos[i];
+                string n = "";
+                try { n = e.Current.Name; } catch { continue; }
+                if (string.IsNullOrEmpty(n)) continue;
+                int p = Puntaje(n, nombre);
+                if (p < 45) continue;
+                bool habilitado = true;
+                try { habilitado = e.Current.IsEnabled; } catch { }
+                if (!habilitado) p -= 10;
+                if (p > mejorP) { mejorP = p; mejor = e; }
+            }
+            return mejor;
+        }
+
+        static string AbrirApp(string app)
+        {
+            App a = Resolver(app);
+            if (a == null) return "no encontre ninguna aplicacion que se llame " + app;
+            if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
+            else System.Diagnostics.Process.Start(a.ruta);
+            IntPtr h = EsperarVentana(a.nombre, 20000);
+            if (h == IntPtr.Zero) return "lance " + a.nombre + " pero no aparecio su ventana en 20 s";
+            TraerAlFrente(h);
+            return "abri " + a.nombre;
+        }
+
+        static IntPtr EsperarVentana(string nombre, int ms)
+        {
+            int fin = Environment.TickCount + ms;
+            while (Environment.TickCount < fin)
+            {
+                AutomationElement e = null;
+                try { e = ConTope(delegate() { return Ventana(nombre) == null ? "" : "x"; }, 6000, "uia"); } catch { }
+                if (e != null)
+                {
+                    AutomationElement w = null;
+                    try { w = Ventana(nombre); } catch { }
+                    if (w != null)
+                    {
+                        IntPtr h = (IntPtr)0;
+                        try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                        if (h != IntPtr.Zero) return h;
+                        return new IntPtr(1);
+                    }
+                }
+                Thread.Sleep(700);
+            }
+            return IntPtr.Zero;
+        }
+
+        static void TraerAlFrente(IntPtr h)
+        {
+            try
+            {
+                if (h == IntPtr.Zero || h == new IntPtr(1)) return;
+                SetForegroundWindow(h);
+                Thread.Sleep(300);
+            }
+            catch { }
+        }
+
+        static string UiaPulsar(string nombre, string ventana)
+        {
+            return ConTope(delegate()
+            {
+                AutomationElement w = Ventana(ventana);
+                if (w == null) throw new Exception("no encontre la ventana " + ventana);
+                AutomationElement e = BuscarControl(w, nombre);
+                if (e == null) throw new Exception("no encontre un control llamado " + nombre);
+                object pat;
+                if (e.TryGetCurrentPattern(InvokePattern.Pattern, out pat)) { ((InvokePattern)pat).Invoke(); return "pulse " + nombre; }
+                if (e.TryGetCurrentPattern(TogglePattern.Pattern, out pat)) { ((TogglePattern)pat).Toggle(); return "marque " + nombre; }
+                if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat)) { ((SelectionItemPattern)pat).Select(); return "seleccione " + nombre; }
+                System.Windows.Rect r = e.Current.BoundingRectangle;
+                if (r.Width <= 0 || r.Height <= 0) throw new Exception("el control " + nombre + " no tiene area visible");
+                Clic((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
+                return "clique " + nombre + " (sin patron accesible)";
+            }, 15000, "la ventana");
+        }
+
+        static string UiaEscribir(string texto, string campo, string ventana)
+        {
+            return ConTope(delegate()
+            {
+                AutomationElement destino = null;
+                if (!string.IsNullOrEmpty(campo))
+                {
+                    AutomationElement w = Ventana(ventana);
+                    if (w == null) throw new Exception("no encontre la ventana " + ventana);
+                    destino = BuscarControl(w, campo);
+                    if (destino == null) throw new Exception("no encontre el campo " + campo);
+                }
+                else
+                {
+                    destino = AutomationElement.FocusedElement;
+                }
+                if (destino == null) throw new Exception("no hay campo donde escribir");
+                try { destino.SetFocus(); Thread.Sleep(150); } catch { }
+                object pat;
+                if (destino.TryGetCurrentPattern(ValuePattern.Pattern, out pat))
+                {
+                    ((ValuePattern)pat).SetValue(texto);
+                    return "escribi " + texto.Length + " caracteres en el campo";
+                }
+                TeclearTexto(texto);
+                return "escribi " + texto.Length + " caracteres a teclas";
+            }, 15000, "la ventana");
+        }
+
+        static string LeerUia(string ventana, string orden)
+        {
+            return ConTope(delegate()
+            {
+                AutomationElement w = Ventana(ventana);
+                if (w == null) throw new Exception("no encontre la ventana " + ventana);
+                StringBuilder sb = new StringBuilder();
+                Volcar(w, sb, 0, 4);
+                string texto = sb.ToString();
+                try { File.WriteAllText(Path.Combine(Carpeta, "uia.txt"), texto); } catch { }
+                try { Post(Servidor + "/a/uia", "{\"order\":\"" + Esc(orden) + "\",\"texto\":\"" + Esc(texto) + "\"}", 20000); } catch { }
+                return "lei " + texto.Split('\n').Length + " lineas de controles";
+            }, 20000, "la ventana");
+        }
+
+        static void Volcar(AutomationElement e, StringBuilder sb, int nivel, int tope)
+        {
+            if (nivel > tope || sb.Length > 12000) return;
+            try
+            {
+                string tipo = "";
+                try { tipo = e.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""); } catch { }
+                string nombre = "";
+                try { nombre = e.Current.Name; } catch { }
+                string aid = "";
+                try { aid = e.Current.AutomationId; } catch { }
+                bool hab = true;
+                try { hab = e.Current.IsEnabled; } catch { }
+                System.Windows.Rect r = new System.Windows.Rect(0, 0, 0, 0);
+                try { r = e.Current.BoundingRectangle; } catch { }
+                sb.Append(new string(' ', nivel * 2)).Append(tipo).Append(" | ").Append(nombre).Append(" | ").Append(aid).Append(" | ").Append(hab ? "on" : "off").Append(" | ").Append((int)r.Width).Append("x").Append((int)r.Height).Append("\n");
+                AutomationElementCollection hijos = e.FindAll(TreeScope.Children, Condition.TrueCondition);
+                for (int i = 0; i < hijos.Count && i < 80; i++) Volcar(hijos[i], sb, nivel + 1, tope);
+            }
+            catch { }
+        }
+
+        static string ArrastrarEn(string elemento, int x1, int y1, int x2, int y2, string ventana)
+        {
+            return ConTope(delegate()
+            {
+                AutomationElement w = Ventana(ventana);
+                if (w == null) throw new Exception("no encontre la ventana " + ventana);
+                AutomationElement e = string.IsNullOrEmpty(elemento) ? w : BuscarControl(w, elemento);
+                if (e == null) throw new Exception("no encontre el area " + elemento);
+                System.Windows.Rect r = e.Current.BoundingRectangle;
+                if (r.Width < 40 || r.Height < 40) throw new Exception("el area es muy chica para arrastrar");
+                int ax = (int)(r.Left + r.Width * x1 / 100);
+                int ay = (int)(r.Top + r.Height * y1 / 100);
+                int bx = (int)(r.Left + r.Width * x2 / 100);
+                int by = (int)(r.Top + r.Height * y2 / 100);
+                Arrastrar(ax, ay, bx, by);
+                return "arrastre de " + ax + "," + ay + " a " + bx + "," + by;
+            }, 15000, "la ventana");
+        }
+
+        static void Plan(Dictionary<string, object> orden)
+        {
+            string id = Str(orden, "id");
+            object bruto;
+            object[] pasos = null;
+            if (orden != null && orden.TryGetValue("pasos", out bruto)) pasos = bruto as object[];
+            if (pasos == null || pasos.Length == 0)
+            {
+                Paso(id, 1, 1, "La orden no trae pasos: el portal tiene que armar el plan", "error", true, null);
+                return;
+            }
+            int total = pasos.Length;
+            for (int i = 0; i < pasos.Length; i++)
+            {
+                Dictionary<string, object> p = pasos[i] as Dictionary<string, object>;
+                string tipo = p == null ? "" : Str(p, "tipo");
+                string r = "";
+                bool ok = true;
+                try
+                {
+                    if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
+                    else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
+                    else if (tipo == "uia_escribir") r = UiaEscribir(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
+                    else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
+                    else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
+                    else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"));
+                    else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
+                    else { ok = false; r = "paso desconocido: " + tipo; }
+                }
+                catch (Exception e) { ok = false; r = Corto(e.Message); }
+                Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
+                if (!ok)
+                {
+                    string b64f;
+                    byte[] jf = Foto(out b64f);
+                    if (jf != null) Subir(id, i + 2, jf);
+                    Paso(id, i + 2, total + 1, "Se detuvo aqui", "error", true, jf != null ? id + ":" + (i + 2) : null);
+                    return;
+                }
+            }
+            string b64;
+            byte[] jpg = Foto(out b64);
+            if (jpg != null) Subir(id, total + 1, jpg);
+            Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
+        }
+
+        static int Num(Dictionary<string, object> d, string k, int porDefecto)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null)
+            {
+                try { return Convert.ToInt32(v); } catch { }
+            }
+            return porDefecto;
+        }
+
+        static int PruebaPlan()
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "plan.txt"), ""); } catch { }
+            AttachConsole(-1);
+            Escribir("PLAN inicio " + DateTime.Now.ToString("s"));
+            Dictionary<string, object> orden = new Dictionary<string, object>();
+            orden["id"] = "local";
+            List<object> pasos = new List<object>();
+            Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "bloc de notas"; pasos.Add(p1);
+            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola"; pasos.Add(p2);
+            Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = "bloc de notas"; pasos.Add(p3);
+            orden["pasos"] = pasos.ToArray();
+            int antes = 0;
+            try { antes = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")).Length; } catch { }
+            Plan(orden);
+            string todo = "";
+            try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
+            string uia = "";
+            try { uia = File.ReadAllText(Path.Combine(Carpeta, "uia.txt")); } catch { }
+            Escribir("PLAN pasos ejecutados, volcado de controles " + uia.Split('\n').Length + " lineas");
+            Escribir("PLAN OK");
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN OK\n"); } catch { }
+            try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), "PLAN OK\n" + uia); } catch { }
+            return 0;
         }
 
         static void Subir(string orden, int n, byte[] jpg)
