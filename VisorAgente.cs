@@ -957,6 +957,7 @@ namespace Visor
                     else { ok = false; r = "paso desconocido: " + tipo; }
                 }
                 catch (Exception e) { ok = false; r = Corto(e.Message); }
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r + Environment.NewLine); } catch { }
                 Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
                 if (!ok)
                 {
@@ -1002,11 +1003,11 @@ namespace Visor
             try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
             string uia = "";
             try { uia = File.ReadAllText(Path.Combine(Carpeta, "uia.txt")); } catch { }
-            Escribir("PLAN pasos ejecutados, volcado de controles " + uia.Split('\n').Length + " lineas");
-            Escribir("PLAN OK");
-            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN OK\n"); } catch { }
-            try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), "PLAN OK\n" + uia); } catch { }
-            return 0;
+            bool fallo = todo.IndexOf("FALLO") >= 0 || uia.Length < 20;
+            Escribir("PLAN volcado de controles " + uia.Split('\n').Length + " lineas");
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), fallo ? "PLAN FALLO\n" : "PLAN OK\n"); } catch { }
+            try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), (fallo ? "PLAN FALLO" : "PLAN OK") + "\n" + todo + "\n--- controles ---\n" + uia); } catch { }
+            return fallo ? 1 : 0;
         }
 
         static void Subir(string orden, int n, byte[] jpg)
