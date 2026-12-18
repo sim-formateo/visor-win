@@ -49,6 +49,7 @@ jobs:
           Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
 
       - name: Probar el binario contra el portal (selftest)
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--selftest' -PassThru -Wait
@@ -72,10 +73,13 @@ jobs:
           $pl = Join-Path $env:LOCALAPPDATA 'Visor\plan.txt'
           if (!(Test-Path $pl)) { throw "no se escribio plan.txt" }
           if ((Get-Content $pl -Raw) -notmatch 'PLAN OK') { Get-Content $pl; throw "el plan no dijo OK" }
+          Copy-Item (Join-Path $env:LOCALAPPDATA 'Visor\prueba-*.jpg') . -ErrorAction SilentlyContinue
+          Get-ChildItem prueba-*.jpg | Format-List Name,Length
           "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el registro de la tarea de inicio
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--instalar' -PassThru -Wait
@@ -105,6 +109,7 @@ jobs:
           if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
 
       - name: Instalar el instalador en silencio y comprobar las tareas
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $exe = (Get-ChildItem "dist/VisorSetup-*.exe" | Select-Object -First 1).FullName
@@ -127,6 +132,13 @@ jobs:
           schtasks /Delete /TN "Visor agente" /F
           schtasks /Delete /TN "Visor consola" /F
           schtasks /Delete /TN "Visor consola 2min" /F
+
+      - name: Guardar las capturas de la prueba
+        uses: actions/upload-artifact@v4
+        with:
+          name: pruebas
+          path: prueba-*.jpg
+          if-no-files-found: warn
 
       - name: Guardar el EXE como artefacto
         uses: actions/upload-artifact@v4
