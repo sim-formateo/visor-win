@@ -1749,46 +1749,37 @@ namespace Visor
                 else Escribir("OVERLAY sin foto compuesta");
             }
             catch (Exception e) { Escribir("OVERLAY sin foto compuesta: " + e.Message); }
+            Form fondoColor = new Form();
+            fondoColor.FormBorderStyle = FormBorderStyle.None;
+            fondoColor.StartPosition = FormStartPosition.Manual;
+            fondoColor.Bounds = new Rectangle(0, 0, 1024, 320);
+            fondoColor.Paint += delegate(object o3, PaintEventArgs e3)
+            {
+                Graphics g3 = e3.Graphics;
+                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, fondoColor.Width, fondoColor.Height), Color.FromArgb(255, 36, 88, 220), Color.FromArgb(255, 232, 92, 58), LinearGradientMode.ForwardDiagonal))
+                    g3.FillRectangle(br, 0, 0, fondoColor.Width, fondoColor.Height);
+                using (SolidBrush c1 = new SolidBrush(Color.FromArgb(215, 250, 214, 60))) g3.FillEllipse(c1, 60, 40, 240, 240);
+                using (SolidBrush c2 = new SolidBrush(Color.FromArgb(200, 30, 200, 160))) g3.FillEllipse(c2, 600, 80, 280, 200);
+                using (SolidBrush c3 = new SolidBrush(Color.FromArgb(205, 240, 60, 130))) g3.FillEllipse(c3, 360, 10, 180, 180);
+                using (SolidBrush c4 = new SolidBrush(Color.FromArgb(190, 120, 80, 240))) g3.FillEllipse(c4, 820, 20, 180, 180);
+            };
+            try
+            {
+                fondoColor.Show();
+                for (int i2 = 0; i2 < 30; i2++) { Application.DoEvents(); Thread.Sleep(20); }
+                Escribir("FONDO color pintado " + fondoColor.Width + "x" + fondoColor.Height);
+            }
+            catch (Exception e) { Escribir("FONDO color fallo: " + e.Message); }
+
             bool edge = false;
             try
             {
                 System.Diagnostics.Process.Start("msedge.exe", "--new-window --start-maximized https://mauricio-pachangas.pages.dev");
-                for (int i = 0; i < 400; i++)
-                {
-                    Application.DoEvents();
-                    Thread.Sleep(100);
-                    if (i > 60 && System.Diagnostics.Process.GetProcessesByName("msedge").Length > 0 && i % 20 == 0)
-                    {
-                        if (i >= 200) break;
-                    }
-                }
+                for (int i3 = 0; i3 < 250; i3++) { Application.DoEvents(); Thread.Sleep(100); }
                 edge = System.Diagnostics.Process.GetProcessesByName("msedge").Length > 0;
                 Escribir("FONDO edge procesos=" + System.Diagnostics.Process.GetProcessesByName("msedge").Length);
             }
             catch (Exception e) { Escribir("FONDO edge no se pudo abrir: " + e.Message); }
-
-            Form fondoColor = null;
-            if (!edge) try
-            {
-                fondoColor = new Form();
-                fondoColor.FormBorderStyle = FormBorderStyle.None;
-                fondoColor.StartPosition = FormStartPosition.Manual;
-                fondoColor.Bounds = new Rectangle(80, 0, 880, 260);
-                fondoColor.TopMost = true;
-                fondoColor.Paint += delegate(object o3, PaintEventArgs e3)
-                {
-                    Graphics g3 = e3.Graphics;
-                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, fondoColor.Width, fondoColor.Height), Color.FromArgb(255, 36, 88, 220), Color.FromArgb(255, 232, 92, 58), LinearGradientMode.ForwardDiagonal))
-                        g3.FillRectangle(br, 0, 0, fondoColor.Width, fondoColor.Height);
-                    using (SolidBrush c1 = new SolidBrush(Color.FromArgb(210, 250, 214, 60))) g3.FillEllipse(c1, 60, 40, 220, 220);
-                    using (SolidBrush c2 = new SolidBrush(Color.FromArgb(190, 30, 200, 160))) g3.FillEllipse(c2, 520, 90, 260, 190);
-                    using (SolidBrush c3 = new SolidBrush(Color.FromArgb(200, 240, 60, 130))) g3.FillEllipse(c3, 340, 10, 160, 160);
-                };
-                fondoColor.Show();
-                fondoColor.BringToFront();
-                for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
-            }
-            catch (Exception e) { Escribir("FONDO de color no se pudo abrir: " + e.Message); }
 
             Ventana v = null;
             try { v = new Ventana(); v.Show(); Thread.Sleep(900); } catch (Exception e) { Escribir("VENTANA no se pudo abrir: " + e.Message); }
