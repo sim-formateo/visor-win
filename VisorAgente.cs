@@ -2324,10 +2324,10 @@ namespace Visor
             int cy = s.Height / 2;
             for (int k = 3; k >= 1; k--)
             {
-                int r = radioPunto + k * 4;
+                int radioHalo = radioPunto + k * 4;
                 int alfa = 34 / k;
                 using (SolidBrush halo = new SolidBrush(Color.FromArgb(alfa, punto.R, punto.G, punto.B)))
-                    g.FillEllipse(halo, new Rectangle(cx - r, cy - r, r * 2, r * 2));
+                    g.FillEllipse(halo, new Rectangle(cx - radioHalo, cy - radioHalo, radioHalo * 2, radioHalo * 2));
             }
             using (SolidBrush b = new SolidBrush(punto))
                 g.FillEllipse(b, new Rectangle(cx - radioPunto, cy - radioPunto, radioPunto * 2, radioPunto * 2));
