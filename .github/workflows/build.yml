@@ -51,7 +51,10 @@ jobs:
           schtasks /Query /TN "Visor agente" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada" }
           schtasks /Query /TN "Visor agente" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          schtasks /Query /TN "Visor consola" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada" }
           schtasks /Delete /TN "Visor agente" /F
+          schtasks /Delete /TN "Visor consola" /F
 
       - name: Instalar Inno Setup
         run: choco install innosetup --no-progress -y
@@ -64,13 +67,13 @@ jobs:
           & $iscc "visor.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
-          if (!(Test-Path "dist/VisorSetup-2.0.4.exe")) { throw "no se genero dist/VisorSetup-2.0.4.exe" }
+          if (!(Test-Path "dist/VisorSetup-2.1.0.exe")) { throw "no se genero dist/VisorSetup-2.1.0.exe" }
 
       - name: Guardar el EXE como artefacto
         uses: actions/upload-artifact@v4
         with:
           name: VisorSetup
-          path: dist/VisorSetup-2.0.4.exe
+          path: dist/VisorSetup-2.1.0.exe
 
       - name: Publicar el EXE como release
         uses: softprops/action-gh-release@v2
@@ -79,4 +82,4 @@ jobs:
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
           fail_on_unmatched_files: true
-          files: dist/VisorSetup-2.0.4.exe
+          files: dist/VisorSetup-2.1.0.exe
