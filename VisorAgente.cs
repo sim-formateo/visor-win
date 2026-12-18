@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.0.4";
+        public static string Version = "2.1.0";
 
         [STAThread]
         static void Main(string[] args)
@@ -38,6 +38,7 @@ namespace Visor
             bool selftest = false;
             bool limpiar = false;
             bool instalar = false;
+            bool consola = false;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -45,6 +46,7 @@ namespace Visor
                     if (args[i] == "--selftest") selftest = true;
                     if (args[i] == "--limpiar") limpiar = true;
                     if (args[i] == "--instalar") instalar = true;
+                    if (args[i] == "--consola") consola = true;
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
             }
@@ -59,6 +61,7 @@ namespace Visor
 
                 if (limpiar) { Limpiar(); return; }
                 if (instalar) { Instalar(); return; }
+                if (consola) { Consola(); return; }
                 if (selftest) { Environment.Exit(SelfTest()); return; }
 
                 bool nuevo = false;
@@ -199,6 +202,12 @@ namespace Visor
                 Escribir("INSTALAR crear tarea codigo " + c2);
                 int c3 = Correr("schtasks.exe", "/Query /TN \"Visor agente\"");
                 Escribir("INSTALAR consultar tarea codigo " + c3);
+                string tr2 = "\"" + "\\\"" + exe + "\\\" --consola" + "\"";
+                int d1 = Correr("schtasks.exe", "/Delete /TN \"Visor consola\" /F");
+                int d2 = Correr("schtasks.exe", "/Create /TN \"Visor consola\" /TR " + tr2 + " /SC ONEVENT /EC Microsoft-Windows-TerminalServices-LocalSessionManager/Operational /MO *[System[(EventID=24)]] /RU SYSTEM /RL HIGHEST /F");
+                Escribir("INSTALAR crear tarea consola codigo " + d2 + " (borrar previa " + d1 + ")");
+                int d3 = Correr("schtasks.exe", "/Query /TN \"Visor consola\"");
+                Escribir("INSTALAR consultar tarea consola codigo " + d3);
                 if (c2 == 0 && c3 == 0)
                 {
                     File.WriteAllText(res, "tarea de inicio registrada " + DateTime.Now.ToString("s"));
@@ -217,6 +226,40 @@ namespace Visor
                 try { File.WriteAllText(res, "no se pudo registrar la tarea: " + e.Message); } catch { }
                 Atajo();
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WTS_SESSION_INFO { public int SessionId; public IntPtr pWinStationName; public int State; }
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        static extern bool WTSEnumerateSessions(IntPtr hServer, int reservado, int version, out IntPtr info, out int cuenta);
+        [DllImport("wtsapi32.dll")]
+        static extern void WTSFreeMemory(IntPtr p);
+
+        static void Consola()
+        {
+            AttachConsole(-1);
+            Escribir("CONSOLA inicio " + DateTime.Now.ToString("s"));
+            IntPtr info;
+            int cuenta;
+            if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta))
+            {
+                Escribir("CONSOLA no se pudieron listar las sesiones");
+                return;
+            }
+            int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+            for (int i = 0; i < cuenta; i++)
+            {
+                WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * tam), typeof(WTS_SESSION_INFO));
+                if (si.SessionId == 0) continue;
+                Escribir("CONSOLA sesion " + si.SessionId + " estado " + si.State);
+                if (si.State == 4)
+                {
+                    int r = Correr("tscon.exe", si.SessionId + " /dest:console");
+                    Escribir("CONSOLA tscon " + si.SessionId + " codigo " + r);
+                }
+            }
+            WTSFreeMemory(info);
+            Escribir("CONSOLA fin");
         }
 
         static void Atajo()
@@ -293,8 +336,10 @@ namespace Visor
                 try
                 {
                     string sesionActual = SesionBloqueada() ? "bloqueada" : "abierta";
+                    bool hayPantalla = HayPantalla();
+                    if (W != null) W.CambiarPantalla(hayPantalla);
                     if (W != null) W.CambiarSesion(sesionActual);
-                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
@@ -483,6 +528,14 @@ namespace Visor
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr h);
+
+        static bool HayPantalla()
+        {
+            IntPtr dc = GetDC(IntPtr.Zero);
+            if (dc == IntPtr.Zero) return false;
+            ReleaseDC(IntPtr.Zero, dc);
+            return true;
+        }
 
         static bool SesionBloqueada()
         {
@@ -673,6 +726,16 @@ namespace Visor
             Controls.Add(cerrar);
 
             detalle.Text = Programa.Equipo + " - " + Programa.Id;
+        }
+
+        public void CambiarPantalla(bool hay)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<bool>(CambiarPantalla), new object[] { hay }); return; }
+                if (sesion != null) sesion.Text = hay ? "" : "sesion sin pantalla: reconecta el Escritorio Remoto";
+            }
+            catch { }
         }
 
         public void CambiarSesion(string s)

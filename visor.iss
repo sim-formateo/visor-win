@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.0.4"
+#define MyAppVersion "2.1.0"
 
 [Setup]
 AppName={#MyAppName}
@@ -12,7 +12,8 @@ OutputDir=dist
 OutputBaseFilename=VisorSetup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+UsedUserAreasWarning=no
 WizardStyle=modern
 UninstallDisplayName={#MyAppName}
 CloseApplications=yes
@@ -43,6 +44,7 @@ Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor agente"" /F"; Flags: runhidden; RunOnceId: "tarea"
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor consola"" /F"; Flags: runhidden; RunOnceId: "tareaconsola"
 Filename: "cmd.exe"; Parameters: "/c del ""{userstartup}\Visor.lnk"""; Flags: runhidden; RunOnceId: "acceso"
 
 [UninstallDelete]

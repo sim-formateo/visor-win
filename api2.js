@@ -14,12 +14,13 @@ export async function rutasAgente(p, req, env) {
     const e0 = await estado(env);
     const prev = (e0.agents || {})[id];
     const sesion = String(b.sesion || "").slice(0, 12);
-    const cambioSesion = prev && sesion && prev.sesion !== sesion;
+    const pantalla = String(b.pantalla || "").slice(0, 4);
+    const cambioSesion = prev && sesion && (prev.sesion !== sesion || prev.pantalla !== pantalla);
     if (!prev || cambioSesion || now - Number(prev.last || 0) > 120000) {
       for (const k of Object.keys(e0.agents || {})) {
         if (now - Number(e0.agents[k].last || 0) > 1800000) delete e0.agents[k];
       }
-      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", last: now, paused: (prev && prev.paused === true) || b.paused === true };
+      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", last: now, paused: (prev && prev.paused === true) || b.paused === true };
       await kv.put("estado", JSON.stringify(e0));
     }
 

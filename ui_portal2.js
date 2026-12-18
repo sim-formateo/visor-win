@@ -21,7 +21,8 @@ function render(){
       var cls=a.paused?'pausa':(a.online?'on':'');
       var acc=a.paused?'Reanudar':'Pausar';
       var ses='';
-      if(a.sesion==='bloqueada'){ses='<span class="pill aviso">sesion bloqueada</span>'}
+      if(a.pantalla==='no'){ses='<span class="pill aviso">sin pantalla</span>'}
+      else if(a.sesion==='bloqueada'){ses='<span class="pill aviso">sesion bloqueada</span>'}
       else if(a.sesion==='abierta'){ses='<span class="pill">sesion abierta</span>'}
       var olv=a.online?'':'<button class="pill btn-mini" data-olvidar="'+esc(a.id)+'">olvidar</button>';
       return '<div class="maq"><div style="min-width:0"><div style="font-size:13px">'+esc(a.name)+'</div><div class="small">'+esc(a.os||'')+'</div></div><div style="display:flex;gap:6px;align-items:center">'+ses+'<span class="pill '+cls+'">'+est+'</span>'+olv+'<button class="pill btn-mini" data-pausar="'+esc(a.id)+'" data-valor="'+(a.paused?0:1)+'">'+acc+'</button></div></div>'
@@ -35,10 +36,12 @@ function render(){
   }
   var sel2=null;
   for(var j=0;j<lista.length;j++){if(lista[j].id===sel.value){sel2=lista[j]}}
-  var bloq=!!(sel2&&sel2.sesion==='bloqueada');
+  var sinPantalla=!!(sel2&&sel2.pantalla==='no');
+  var bloq=sinPantalla||!!(sel2&&sel2.sesion==='bloqueada');
   $('cap').disabled=bloq;
   $('run').disabled=bloq;
-  if(bloq){$('estado').textContent='sesion bloqueada: desbloquee la PC'}
+  if(sinPantalla){$('estado').textContent='sesion sin pantalla: reconecta el Escritorio Remoto o deja que la devuelva a la consola'}
+  else if(bloq){$('estado').textContent='sesion bloqueada: desbloquee la PC'}
   if(ords.length){
     $('orders').innerHTML=ords.map(function(o){
       var st=(o.steps||[]).map(function(s){return '<div class="step"><div class="n">'+esc(s.n)+'</div><div style="min-width:0"><div>'+esc(s.text)+'</div>'+(s.cap?'<img class="cap" src="/cap/'+esc(s.cap)+'">':'')+'</div></div>'}).join('');
