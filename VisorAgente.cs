@@ -77,6 +77,13 @@ namespace Visor
                 }
 
                 Anotar("inicio " + Id + " en " + Equipo);
+                try
+                {
+                    int sidArranque = 0;
+                    try { sidArranque = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+                    AnotarConsola("arranque v" + Version + " " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName);
+                }
+                catch { }
                 Thread hilo = new Thread(Bucle);
                 hilo.IsBackground = true;
                 hilo.Start();
@@ -1091,7 +1098,7 @@ namespace Visor
             return mejor;
         }
 
-        static string ArrastrarEn(string elemento, int x1, int y1, int x2, int y2, string ventana)
+        static string ArrastrarEn(string elemento, int x1, int y1, int x2, int y2, string ventana, string modo)
         {
             return ConTope(delegate()
             {
@@ -1109,6 +1116,16 @@ namespace Visor
                 try { h = new IntPtr(e.Current.NativeWindowHandle); } catch { }
                 if (h == IntPtr.Zero) { try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { } }
                 if (h == IntPtr.Zero) throw new Exception("el area no tiene ventana propia para mandarle los mensajes");
+                if (modo != "mensajes")
+                {
+                    IntPtr hf = IntPtr.Zero;
+                    try { hf = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                    if (hf != IntPtr.Zero) { TraerAlFrente(hf); Thread.Sleep(300); }
+                    Clic((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
+                    Thread.Sleep(400);
+                    Arrastrar(ax, ay, bx, by);
+                    return "arrastre con raton de " + ax + "," + ay + " a " + bx + "," + by;
+                }
                 POINT pa = new POINT(); pa.X = ax; pa.Y = ay;
                 POINT pb = new POINT(); pb.X = bx; pb.Y = by;
                 ScreenToClient(h, ref pa);
@@ -1156,7 +1173,7 @@ namespace Visor
                     else if (tipo == "uia_escribir") r = UiaEscribir(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
-                    else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"));
+                    else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                 }
@@ -1263,7 +1280,7 @@ namespace Visor
             List<object> pasos2 = new List<object>();
             Dictionary<string, object> q1 = new Dictionary<string, object>(); q1["tipo"] = "abrir"; q1["app"] = "paint"; pasos2.Add(q1);
             Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "uia_pulsar"; q2["nombre"] = "Elipse"; pasos2.Add(q2);
-            Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; pasos2.Add(q3);
+            Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; q3["modo"] = "mensajes"; pasos2.Add(q3);
             orden2["pasos"] = pasos2.ToArray();
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: paint\n"); } catch { }
             Plan(orden2);
