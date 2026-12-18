@@ -61,6 +61,18 @@ export async function rutasAgente(p, req, env) {
     return json({ ok: true, cap: clave, bytes: buf.byteLength });
   }
 
+  if (p === "/a/log" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = String(b.id || "").slice(0, 64);
+    const linea = String(b.linea || "").slice(0, 200);
+    if (!id || !linea) return json({ error: "faltan datos" }, 400);
+    const k = "log:" + id;
+    const prev = (await kv.get(k, "json")) || [];
+    prev.push({ t: Date.now(), l: linea });
+    await kv.put(k, JSON.stringify(prev.slice(-12)), { expirationTtl: 604800 });
+    return json({ ok: true, guardadas: Math.min(prev.length, 12) });
+  }
+
   if (p === "/a/step" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.order || "").slice(0, 40);

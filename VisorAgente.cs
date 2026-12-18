@@ -234,32 +234,104 @@ namespace Visor
         static extern bool WTSEnumerateSessions(IntPtr hServer, int reservado, int version, out IntPtr info, out int cuenta);
         [DllImport("wtsapi32.dll")]
         static extern void WTSFreeMemory(IntPtr p);
+        [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool WTSQuerySessionInformation(IntPtr hServer, int sesion, int clase, out IntPtr buffer, out int bytes);
 
         static void Consola()
         {
             AttachConsole(-1);
-            Escribir("CONSOLA inicio " + DateTime.Now.ToString("s"));
+            string sello = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             IntPtr info;
             int cuenta;
             if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta))
             {
-                Escribir("CONSOLA no se pudieron listar las sesiones");
+                AnotarConsola(sello + " no se pudieron listar las sesiones");
                 return;
             }
             int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+            int desconectadas = 0;
             for (int i = 0; i < cuenta; i++)
             {
                 WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * tam), typeof(WTS_SESSION_INFO));
                 if (si.SessionId == 0) continue;
-                Escribir("CONSOLA sesion " + si.SessionId + " estado " + si.State);
+                string usuario = UsuarioDeSesion(si.SessionId);
                 if (si.State == 4)
                 {
-                    int r = Correr("tscon.exe", si.SessionId + " /dest:console");
-                    Escribir("CONSOLA tscon " + si.SessionId + " codigo " + r);
+                    desconectadas++;
+                    string tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "tscon.exe");
+                    int r = Correr(tscon, si.SessionId + " /dest:console");
+                    AnotarConsola(sello + " sesion " + si.SessionId + " desconectada usuario " + usuario + " -> tscon codigo " + r);
+                }
+                else
+                {
+                    AnotarConsola(sello + " sesion " + si.SessionId + " estado " + NombreEstado(si.State) + " usuario " + usuario + " sin accion");
                 }
             }
             WTSFreeMemory(info);
-            Escribir("CONSOLA fin");
+            if (desconectadas == 0) AnotarConsola(sello + " ninguna sesion desconectada");
+        }
+
+        static string NombreEstado(int e)
+        {
+            if (e == 0) return "activa";
+            if (e == 1) return "conectada";
+            if (e == 2) return "conectando";
+            if (e == 3) return "desconectando";
+            if (e == 4) return "desconectada";
+            if (e == 5) return "inactiva";
+            return "estado " + e;
+        }
+
+        static string UsuarioDeSesion(int sesion)
+        {
+            try
+            {
+                IntPtr buf;
+                int bytes;
+                if (WTSQuerySessionInformation(IntPtr.Zero, sesion, 5, out buf, out bytes) && buf != IntPtr.Zero)
+                {
+                    string u = Marshal.PtrToStringUni(buf);
+                    WTSFreeMemory(buf);
+                    return string.IsNullOrEmpty(u) ? "(sin usuario)" : u;
+                }
+            }
+            catch { }
+            return "(sin usuario)";
+        }
+
+        static void AnotarConsola(string linea)
+        {
+            try { Console.WriteLine(linea); } catch { }
+            try
+            {
+                string f = Path.Combine(Carpeta, "consola.log");
+                File.AppendAllText(f, linea + Environment.NewLine);
+                FileInfo fi = new FileInfo(f);
+                if (fi.Length > 300000)
+                {
+                    string[] todas = File.ReadAllLines(f);
+                    int desde = todas.Length > 1000 ? todas.Length - 1000 : 0;
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = desde; i < todas.Length; i++) sb.AppendLine(todas[i]);
+                    File.WriteAllText(f, sb.ToString());
+                }
+            }
+            catch { }
+            try
+            {
+                string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Servidor + "/a/log");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.UserAgent = "Visor/" + Version;
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+                req.ContentLength = datos.Length;
+                using (Stream st = req.GetRequestStream()) st.Write(datos, 0, datos.Length);
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { r.Close(); }
+            }
+            catch { }
         }
 
         static void Atajo()
@@ -695,9 +767,10 @@ namespace Visor
 
             sesion = new Label();
             sesion.Text = "";
+            sesion.Font = new Font("Segoe UI", 8f);
             sesion.ForeColor = Color.FromArgb(255, 180, 120);
-            sesion.Location = new Point(20, 112);
-            sesion.Size = new Size(360, 18);
+            sesion.Location = new Point(20, 110);
+            sesion.Size = new Size(360, 28);
             Controls.Add(sesion);
 
             detalle = new Label();
@@ -728,14 +801,38 @@ namespace Visor
             detalle.Text = Programa.Equipo + " - " + Programa.Id;
         }
 
+        bool pantallaOk = true;
+        string textoEstado = "";
+
         public void CambiarPantalla(bool hay)
         {
             try
             {
                 if (InvokeRequired) { BeginInvoke(new Action<bool>(CambiarPantalla), new object[] { hay }); return; }
-                if (sesion != null) sesion.Text = hay ? "" : "sesion sin pantalla: reconecta el Escritorio Remoto";
+                pantallaOk = hay;
+                PintarPantalla();
             }
             catch { }
+        }
+
+        void PintarPantalla()
+        {
+            if (sesion == null) return;
+            if (!pantallaOk)
+            {
+                sesion.ForeColor = Color.FromArgb(255, 180, 120);
+                sesion.Text = "sin pantalla: reconecta el Escritorio Remoto o espera el traspaso a la consola";
+            }
+            else if (textoEstado != "")
+            {
+                sesion.ForeColor = Color.FromArgb(255, 180, 120);
+                sesion.Text = textoEstado;
+            }
+            else
+            {
+                sesion.ForeColor = Color.FromArgb(120, 200, 150);
+                sesion.Text = "pantalla disponible";
+            }
         }
 
         public void CambiarSesion(string s)
@@ -747,7 +844,8 @@ namespace Visor
                     BeginInvoke(new Action<string>(CambiarSesion), new object[] { s });
                     return;
                 }
-                if (sesion != null) sesion.Text = (s == "bloqueada") ? "sesion de Windows bloqueada" : "";
+                textoEstado = (s == "bloqueada") ? "sesion de Windows bloqueada" : "";
+                PintarPantalla();
             }
             catch { }
         }

@@ -45,6 +45,7 @@ Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent
 Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor agente"" /F"; Flags: runhidden; RunOnceId: "tarea"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor consola"" /F"; Flags: runhidden; RunOnceId: "tareaconsola"
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor consola 2min"" /F"; Flags: runhidden; RunOnceId: "tareaconsola2"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -73,13 +74,14 @@ procedure RegistrarTareas();
 var
   Sch, Exe, Args, Mensaje: String;
   C1, C2, C3: Integer;
-  Lanzo, OkAgente, OkConsola: Boolean;
+  Lanzo, OkAgente, OkConsola, OkConsola2: Boolean;
 begin
   Informe := 'VISOR ' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':') + #13#10;
   Sch := ExpandConstant('{sys}\schtasks.exe');
   Exe := ExpandConstant('{app}\VisorAgente.exe');
   OkAgente := False;
   OkConsola := False;
+  OkConsola2 := False;
 
   Lanzo := Lanzar(Sch, '/Delete /TN "Visor agente" /F', C1);
   Anotar('borrar tarea agente: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
@@ -113,20 +115,38 @@ begin
   else
     Anotar('no se pudo lanzar schtasks.exe para la tarea de consola');
 
-  if OkAgente and OkConsola then
-    Anotar('RESULTADO: las dos tareas quedaron registradas')
+  Lanzo := Lanzar(Sch, '/Delete /TN "Visor consola 2min" /F', C1);
+  Anotar('borrar tarea consola 2min: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
+
+  Args := '/Create /TN "Visor consola 2min" /TR "\"' + Exe + '\" --consola" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /F';
+  Lanzo := Lanzar(Sch, Args, C2);
+  Anotar('crear tarea consola 2min: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C2));
+
+  if Lanzo then
+  begin
+    Lanzo := Lanzar(Sch, '/Query /TN "Visor consola 2min"', C3);
+    OkConsola2 := Lanzo and (C3 = 0);
+    Anotar('consultar tarea consola 2min: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C3));
+  end
+  else
+    Anotar('no se pudo lanzar schtasks.exe para la tarea de consola 2min');
+
+  if OkAgente and OkConsola and OkConsola2 then
+    Anotar('RESULTADO: las tres tareas quedaron registradas')
   else
     Anotar('RESULTADO: fallo el registro de tareas');
 
   SaveStringToFile(ExpandConstant('{app}\resultado.txt'), Informe, False);
 
-  if (not OkAgente) or (not OkConsola) then
+  if (not OkAgente) or (not OkConsola) or (not OkConsola2) then
   begin
     Mensaje := 'El instalador no pudo dejar todo listo:' + #13#10 + #13#10;
     if not OkAgente then
       Mensaje := Mensaje + '- La tarea de inicio automatico NO quedo registrada. El agente arrancara por el acceso de inicio, que si quedo creado.' + #13#10;
     if not OkConsola then
-      Mensaje := Mensaje + '- La tarea de consola NO quedo registrada. Con Escritorio Remoto la captura puede fallar hasta que reconectes.' + #13#10;
+      Mensaje := Mensaje + '- La tarea de consola por evento NO quedo registrada. Con Escritorio Remoto la captura puede fallar hasta que reconectes.' + #13#10;
+    if not OkConsola2 then
+      Mensaje := Mensaje + '- La tarea de consola cada 2 minutos NO quedo registrada. Sin ella no hay respaldo si el evento no llega.' + #13#10;
     Mensaje := Mensaje + #13#10 + 'Detalle completo en:' + #13#10 + ExpandConstant('{app}\resultado.txt');
     MsgBox(Mensaje, mbError, MB_OK);
   end;

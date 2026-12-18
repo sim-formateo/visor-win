@@ -65,9 +65,12 @@ export default {
       if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
       const e = await estado(env);
       const now = Date.now();
-      const agents = Object.values(e.agents || {})
-        .filter((a) => now - Number(a.last || 0) < 600000)
-        .map((a) => ({ ...a, online: now - a.last < 180000 }));
+      const agents = [];
+      for (const a of Object.values(e.agents || {})) {
+        if (!(now - Number(a.last || 0) < 600000)) continue;
+        const lg = (await kv.get("log:" + a.id, "json")) || [];
+        agents.push({ ...a, online: now - a.last < 180000, log: lg.slice(-6) });
+      }
       const ids = (await kv.get("ultimas", "json")) || [];
       const orders = [];
       for (const id of ids.slice(0, 4)) {
