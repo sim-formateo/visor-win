@@ -567,19 +567,28 @@ namespace Visor
             mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
         }
 
+        static void Mover(int x, int y)
+        {
+            Rectangle v = SystemInformation.VirtualScreen;
+            int ax = (int)((x - v.Left) * 65535L / Math.Max(1, v.Width));
+            int ay = (int)((y - v.Top) * 65535L / Math.Max(1, v.Height));
+            mouse_event(0x0001 | 0x8000, ax, ay, 0, IntPtr.Zero);
+        }
+
         static void Arrastrar(int x1, int y1, int x2, int y2)
         {
-            SetCursorPos(x1, y1);
-            Thread.Sleep(120);
+            Mover(x1, y1);
+            Thread.Sleep(250);
             mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
-            Thread.Sleep(120);
-            for (int i = 1; i <= 12; i++)
+            Thread.Sleep(250);
+            for (int i = 1; i <= 24; i++)
             {
-                SetCursorPos(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12);
-                Thread.Sleep(25);
+                Mover(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24);
+                Thread.Sleep(40);
             }
-            Thread.Sleep(120);
+            Thread.Sleep(250);
             mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+            Thread.Sleep(200);
         }
 
         static string ConTope(Func<string> f, int ms, string que)
@@ -974,8 +983,10 @@ namespace Visor
                 if (h != IntPtr.Zero && GetForegroundWindow() != h)
                 {
                     TraerAlFrente(h);
-                    Thread.Sleep(200);
+                    Thread.Sleep(250);
                 }
+                if (h != IntPtr.Zero && GetForegroundWindow() != h)
+                    throw new Exception("la ventana no quedo al frente: no escribo para no mandar el texto a otra parte");
                 object pat;
                 if (destino.TryGetCurrentPattern(ValuePattern.Pattern, out pat))
                 {
