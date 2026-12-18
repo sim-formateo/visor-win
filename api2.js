@@ -20,20 +20,32 @@ export async function rutasAgente(p, req, env) {
       for (const k of Object.keys(e0.agents || {})) {
         if (now - Number(e0.agents[k].last || 0) > 1800000) delete e0.agents[k];
       }
-      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", last: now, paused: (prev && prev.paused === true) || b.paused === true };
+      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", ver: String(b.ver || (prev && prev.ver) || "").slice(0, 12), last: now, paused: (prev && prev.paused === true) || b.paused === true };
       await kv.put("estado", JSON.stringify(e0));
     }
 
-    // entrega de la orden pendiente
-    const pid = await kv.get("pend:" + id);
+    // entrega: primero el pendiente, y si no hay, la orden mas vieja que siga en cola
+    let pid = await kv.get("pend:" + id);
+    let vinoDePend = !!pid;
+    if (!pid) {
+      const ult = (await kv.get("ultimas", "json")) || [];
+      for (const oid of ult.slice().reverse()) {
+        const o2 = await kv.get("ord:" + oid, "json");
+        if (!o2 || o2.agent !== id) continue;
+        const p2 = await kv.get("paso:" + oid, "json");
+        if (p2 && p2.status && p2.status !== "queued") continue;
+        pid = oid;
+        break;
+      }
+    }
     if (!pid) return json({ order: null });
     const ord = await kv.get("ord:" + pid, "json");
     if (!ord) {
-      await kv.delete("pend:" + id);
+      if (vinoDePend) await kv.delete("pend:" + id);
       return json({ order: null });
     }
     await kv.put("paso:" + pid, JSON.stringify({ status: "running", steps: [] }), { expirationTtl: 21600 });
-    await kv.delete("pend:" + id);
+    if (vinoDePend) await kv.delete("pend:" + id);
     return json({ order: { ...ord, status: "running" } });
   }
 
@@ -66,6 +78,23 @@ export async function rutasAgente(p, req, env) {
     if (b.done) paso.status = String(b.status || "done");
     else if (paso.status !== "running") paso.status = "running";
     await kv.put("paso:" + id, JSON.stringify(paso), { expirationTtl: 21600 });
+    if (b.done) {
+      try {
+        const pend = await kv.get("pend:" + base.agent);
+        if (!pend) {
+          const ult = (await kv.get("ultimas", "json")) || [];
+          for (const oid of ult) {
+            if (oid === id) continue;
+            const o2 = await kv.get("ord:" + oid, "json");
+            if (!o2 || o2.agent !== base.agent) continue;
+            const p2 = await kv.get("paso:" + oid, "json");
+            if (p2 && p2.status && p2.status !== "queued") continue;
+            await kv.put("pend:" + base.agent, oid, { expirationTtl: 3600 });
+            break;
+          }
+        }
+      } catch (e) { }
+    }
     return json({ ok: true });
   }
 

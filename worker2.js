@@ -89,8 +89,16 @@ export default {
       await kv.put("ord:" + id, JSON.stringify(ord), { expirationTtl: 21600 });
       const prev = (await kv.get("ultimas", "json")) || [];
       await kv.put("ultimas", JSON.stringify([id, ...prev].slice(0, 6)));
-      await kv.put("pend:" + ag, id, { expirationTtl: 3600 });
-      return json({ ok: true, order: ord });
+      let libre = true;
+      const pend = await kv.get("pend:" + ag);
+      if (pend) {
+        const oP = await kv.get("ord:" + pend, "json");
+        const pP = await kv.get("paso:" + pend, "json");
+        const viva = oP && !(pP && pP.status && pP.status !== "queued" && pP.status !== "running");
+        libre = !viva;
+      }
+      if (libre) await kv.put("pend:" + ag, id, { expirationTtl: 3600 });
+      return json({ ok: true, order: ord, en_cola: !libre });
     }
 
     if (p === "/api/olvidar" && req.method === "POST") {
