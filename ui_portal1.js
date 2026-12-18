@@ -1,6 +1,6 @@
 export const P1 = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Visor</title><meta name="theme-color" content="#0b1220"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Visor"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/icon-180.png"><script>(function(){var t=localStorage.getItem('visor-tema')||(window.matchMedia('(prefers-color-scheme: light)').matches?'claro':'obscuro');document.documentElement.setAttribute('data-tema',t);var st=window.navigator.standalone===true||window.matchMedia('(display-mode: standalone)').matches;if(!st){document.documentElement.style.setProperty('--extra','24px')}})();</script>
 <style>:root{--bg:#0b1220;--card:#131d2e;--card2:#0d1626;--borde:#1f2c42;--txt:#e8eef8;--txt2:#8ba0bd;--pri:#2f6df6;--ok:#37d67a;--warn:#c98a00;--extra:0px}
-html[data-tema="claro"]{--bg:#f4f7fb;--card:#ffffff;--card2:#eef2f8;--borde:#dbe3ee;--txt:#101828;--txt2:#5b6b82;--pri:#1f5fe0;--ok:#12855a;--warn:#a86900}
+html[data-tema="claro"]{--bg:#f4f7fb;--card:#ffffff;--card2:#eef2f8;--borde:#dbe3ee;--txt:#101828;--txt2:#5b6b82;--pri:#1f5fe0;--ok:#12855a;--warn:#a86900}html[data-tema="claro"] .barra{background:rgba(255,255,255,.5);border-color:rgba(16,24,40,.1);box-shadow:0 12px 30px rgba(16,24,40,.16),inset 0 1px 0 rgba(255,255,255,.75)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 body{padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + var(--extra) + 108px);max-width:560px;margin:0 auto}
@@ -19,10 +19,10 @@ select{appearance:none;font-size:14px;padding-right:34px}
 .pill{font-size:10px;padding:3px 8px;border-radius:99px;background:var(--card2);color:var(--txt2);white-space:nowrap}
 .pill.on{background:rgba(55,214,122,.16);color:var(--ok)}
 .pill.pausa{background:rgba(201,138,0,.18);color:var(--warn)}
-.barra{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + var(--extra) + 8px);display:flex;gap:6px;padding:7px;border-radius:26px;background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--borde);box-shadow:0 8px 30px rgba(0,0,0,.28);z-index:20;max-width:536px;margin:0 auto}
+.barra{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + var(--extra) + 8px);display:flex;gap:6px;padding:7px;border-radius:26px;background:rgba(16,26,42,.42);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);border:1px solid rgba(255,255,255,.16);box-shadow:0 12px 36px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.14);z-index:20;max-width:536px;margin:0 auto}
 .acc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border:0;color:var(--txt2);font-size:10px;font-weight:600;padding:8px 4px;border-radius:20px;font-family:inherit}
 .acc svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.acc.act{background:var(--pri);color:#fff}
+.acc.act{background:linear-gradient(180deg,rgba(59,120,255,.96),rgba(31,95,224,.96));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 16px rgba(31,95,224,.38)}
 .acc.rec{background:#c0392b;color:#fff}
 button.tema{background:var(--card2);color:var(--txt);border-radius:10px;padding:8px 11px;font-size:14px;flex:0 0 auto;border:0}
 .step{display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--borde);font-size:13px}
