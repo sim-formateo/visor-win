@@ -67,12 +67,14 @@ jobs:
           & $iscc "visor.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
-          if (!(Test-Path "dist/VisorSetup-2.1.1.exe")) { throw "no se genero dist/VisorSetup-2.1.1.exe" }
+          if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
 
       - name: Instalar el instalador en silencio y comprobar las tareas
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\VisorSetup-2.1.1.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          $exe = (Get-ChildItem "dist/VisorSetup-*.exe" | Select-Object -First 1).FullName
+          Write-Host "instalando $exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
           Write-Host "codigo del instalador: $($p.ExitCode)"
           $r = Join-Path $env:LOCALAPPDATA 'Visor\resultado.txt'
           if (Test-Path $r) { Get-Content $r } else { throw "el instalador no escribio resultado.txt" }
@@ -95,7 +97,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VisorSetup
-          path: dist/VisorSetup-2.1.1.exe
+          path: dist/VisorSetup-*.exe
 
       - name: Publicar el EXE como release
         uses: softprops/action-gh-release@v2
@@ -104,4 +106,4 @@ jobs:
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
           fail_on_unmatched_files: true
-          files: dist/VisorSetup-2.1.1.exe
+          files: dist/VisorSetup-*.exe
