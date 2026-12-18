@@ -1646,7 +1646,8 @@ namespace Visor
                 {
                     using (Graphics gz = Graphics.FromImage(zona))
                         gz.DrawImage(bmp, new Rectangle(0, 0, barra.Width, barra.Height), barra, GraphicsUnit.Pixel);
-                    Desenfocar(zona, 11, 4);
+                    Desenfocar(zona, 12, 4);
+                    Saturar(zona, 1.45);
                     using (Graphics gb = Graphics.FromImage(bmp)) gb.DrawImage(zona, barra.Location);
                 }
                 using (Graphics g = Graphics.FromImage(bmp))
@@ -1664,6 +1665,22 @@ namespace Visor
                     g.Restore(st);
                 }
                 return AJPEG(bmp, out b64);
+            }
+        }
+
+        static void Saturar(Bitmap bmp, double factor)
+        {
+            for (int y = 0; y < bmp.Height; y++)
+            {
+                for (int x = 0; x < bmp.Width; x++)
+                {
+                    Color c = bmp.GetPixel(x, y);
+                    double gris = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                    int r = (int)(gris + (c.R - gris) * factor);
+                    int g2 = (int)(gris + (c.G - gris) * factor);
+                    int b2 = (int)(gris + (c.B - gris) * factor);
+                    bmp.SetPixel(x, y, Color.FromArgb(Math.Min(255, Math.Max(0, r)), Math.Min(255, Math.Max(0, g2)), Math.Min(255, Math.Max(0, b2))));
+                }
             }
         }
 
@@ -1732,12 +1749,34 @@ namespace Visor
                 else Escribir("OVERLAY sin foto compuesta");
             }
             catch (Exception e) { Escribir("OVERLAY sin foto compuesta: " + e.Message); }
+            Form fondoColor = null;
+            try
+            {
+                fondoColor = new Form();
+                fondoColor.FormBorderStyle = FormBorderStyle.None;
+                fondoColor.StartPosition = FormStartPosition.Manual;
+                fondoColor.Bounds = new Rectangle(110, 0, 880, 300);
+                fondoColor.Paint += delegate(object o3, PaintEventArgs e3)
+                {
+                    Graphics g3 = e3.Graphics;
+                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, fondoColor.Width, fondoColor.Height), Color.FromArgb(255, 36, 88, 220), Color.FromArgb(255, 232, 92, 58), LinearGradientMode.ForwardDiagonal))
+                        g3.FillRectangle(br, 0, 0, fondoColor.Width, fondoColor.Height);
+                    using (SolidBrush c1 = new SolidBrush(Color.FromArgb(210, 250, 214, 60))) g3.FillEllipse(c1, 60, 40, 220, 220);
+                    using (SolidBrush c2 = new SolidBrush(Color.FromArgb(190, 30, 200, 160))) g3.FillEllipse(c2, 520, 90, 260, 190);
+                    using (SolidBrush c3 = new SolidBrush(Color.FromArgb(200, 240, 60, 130))) g3.FillEllipse(c3, 340, 10, 160, 160);
+                };
+                fondoColor.Show();
+                Thread.Sleep(700);
+            }
+            catch (Exception e) { Escribir("FONDO de color no se pudo abrir: " + e.Message); }
+
             Ventana v = null;
             try { v = new Ventana(); v.Show(); Thread.Sleep(900); } catch (Exception e) { Escribir("VENTANA no se pudo abrir: " + e.Message); }
             string b64;
             byte[] jpg = Foto(out b64);
             if (jpg != null) Subir("prueba", 4, jpg);
             try { if (v != null) { v.Close(); v.Dispose(); } } catch { }
+            try { if (fondoColor != null) { fondoColor.Close(); fondoColor.Dispose(); } } catch { }
             bool bien = (mio != frente) && noActiva && clicsPasan;
             try { File.AppendAllText(Path.Combine(Carpeta, "overlay.txt"), (bien ? "OVERLAY OK" : "OVERLAY FALLO") + Environment.NewLine); } catch { }
             Escribir(bien ? "OVERLAY OK" : "OVERLAY FALLO");
@@ -1936,8 +1975,12 @@ namespace Visor
                     SizeF m = g.MeasureString(sello, f);
                     float x = bmp.Width - m.Width - 14;
                     float y = bmp.Height - m.Height - 8;
-                    using (SolidBrush sombra = new SolidBrush(Color.FromArgb(165, 0, 0, 0)))
-                        g.FillRectangle(sombra, x - 6, y - 3, m.Width + 10, m.Height + 5);
+                    Rectangle pill = new Rectangle((int)x - 9, (int)y - 5, (int)m.Width + 16, (int)m.Height + 8);
+                    using (GraphicsPath pp = Overlay.Redondo(pill, 9))
+                    {
+                        using (SolidBrush relleno = new SolidBrush(Color.FromArgb(112, 12, 16, 24))) g.FillPath(relleno, pp);
+                        using (Pen bordePill = new Pen(Color.FromArgb(78, 255, 255, 255), 1f)) g.DrawPath(bordePill, pp);
+                    }
                     using (SolidBrush blanco = new SolidBrush(Color.White))
                         g.DrawString(sello, f, blanco, x, y);
                 }
@@ -2143,6 +2186,7 @@ namespace Visor
             }
             catch { }
             using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+            Ajustar();
             reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 33;
             reloj.Tick += new EventHandler(Pulso);
@@ -2208,12 +2252,30 @@ namespace Visor
                 (int)(a.B + (b.B - a.B) * t));
         }
 
+        public void Ajustar()
+        {
+            try
+            {
+                int anchoTexto;
+                using (Graphics g = CreateGraphics())
+                using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
+                    anchoTexto = (int)g.MeasureString(Estado, f).Width;
+                int w = 118 + anchoTexto + 26;
+                if (w < 190) w = 190;
+                if (w > 520) w = 520;
+                Size = new Size(w, 76);
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+            }
+            catch { }
+        }
+
         public void Poner(string estado)
         {
             try
             {
                 if (InvokeRequired) { BeginInvoke(new Action<string>(Poner), new object[] { estado }); return; }
                 Estado = estado;
+                Ajustar();
                 Invalidate();
             }
             catch { }
@@ -2238,39 +2300,53 @@ namespace Visor
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 24))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(96, 20, 26, 38))) g.FillPath(fondo, p);
-                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(72, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(64, 22, 28, 40))) g.FillPath(fondo, p);
+                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
                     g.SetClip(p);
                     g.FillRectangle(brillo, r);
                     g.Restore(st);
                 }
-                using (Pen borde = new Pen(Color.FromArgb(84, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(borde, p);
                 using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 23))
                 using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
+                GraphicsState sv = g.Save();
+                g.SetClip(p);
+                using (LinearGradientBrush abajo = new LinearGradientBrush(new Rectangle(0, s.Height - 18, s.Width, 18), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(52, 0, 0, 0), LinearGradientMode.Vertical))
+                    g.FillRectangle(abajo, new Rectangle(0, s.Height - 18, s.Width, 18));
+                g.Restore(sv);
             }
 
-            double resp = 1 + 0.12 * Math.Sin(fase * 0.12);
-            int radioPunto = (int)(7 * resp);
-            int cx = 36;
+            double resp = 1 + 0.10 * Math.Sin(fase * 0.09);
+            int radioPunto = (int)(6.5 * resp);
+            int cx = 34;
             int cy = s.Height / 2;
-            using (SolidBrush halo = new SolidBrush(Color.FromArgb(48, punto.R, punto.G, punto.B)))
-                g.FillEllipse(halo, new Rectangle(cx - radioPunto - 5, cy - radioPunto - 5, (radioPunto + 5) * 2, (radioPunto + 5) * 2));
+            for (int k = 3; k >= 1; k--)
+            {
+                int r = radioPunto + k * 4;
+                int alfa = 34 / k;
+                using (SolidBrush halo = new SolidBrush(Color.FromArgb(alfa, punto.R, punto.G, punto.B)))
+                    g.FillEllipse(halo, new Rectangle(cx - r, cy - r, r * 2, r * 2));
+            }
             using (SolidBrush b = new SolidBrush(punto))
                 g.FillEllipse(b, new Rectangle(cx - radioPunto, cy - radioPunto, radioPunto * 2, radioPunto * 2));
+            using (SolidBrush luz = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
+                g.FillEllipse(luz, new Rectangle(cx - radioPunto / 2 - 1, cy - radioPunto / 2 - 2, 3, 3));
 
-            int x = 62;
+            int x = 58;
             int alto = 30;
             for (int i = 0; i < 5; i++)
             {
-                double f = 0.55 + 0.45 * Math.Sin(fase * 0.22 + i * 1.1);
-                int h = 4 + (int)(alto * nivel * f);
-                if (h < 4) h = 4;
+                double f = 0.55 + 0.45 * Math.Sin(fase * 0.16 + i * 1.05);
+                int h = 5 + (int)(alto * nivel * f);
+                if (h < 5) h = 5;
                 if (h > alto) h = alto;
-                using (SolidBrush bb = new SolidBrush(Color.FromArgb(232, 236, 244, 255)))
-                    g.FillRectangle(bb, new Rectangle(x, cy - h / 2, 5, h));
-                x += 10;
+                Rectangle rb = new Rectangle(x, cy - h / 2, 6, h);
+                using (GraphicsPath bp = Redondo(rb, 3))
+                using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(rb.X, rb.Y - 1, rb.Width, rb.Height + 2), Color.FromArgb(250, 255, 255, 255), Color.FromArgb(190, punto.R, punto.G, punto.B), LinearGradientMode.Vertical))
+                    g.FillPath(bg, bp);
+                x += 11;
             }
 
             using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
