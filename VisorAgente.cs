@@ -1583,7 +1583,7 @@ namespace Visor
     class Overlay : Form
     {
         Label texto;
-        Timer reloj;
+        System.Windows.Forms.Timer reloj;
         int fase = 0;
         public string Estado = "escuchando";
 
@@ -1610,7 +1610,7 @@ namespace Visor
             texto.Text = "escuchando";
             Controls.Add(texto);
 
-            reloj = new Timer();
+            reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 120;
             reloj.Tick += new EventHandler(Pulso);
             reloj.Start();
