@@ -106,7 +106,7 @@ namespace Visor
                     string rutaExe = "";
                     string verArchivo = "";
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
-                    AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " exe=" + rutaExe);
+                    AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                 }
                 catch { }
                 try { RevisarMarca(); } catch { }
@@ -345,6 +345,32 @@ namespace Visor
             return "(sin usuario)";
         }
 
+        static string NombreWindows()
+        {
+            int b = 0;
+            try { b = Environment.OSVersion.Version.Build; } catch { }
+            string prod = "";
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"))
+                {
+                    if (k != null) prod = Convert.ToString(k.GetValue("ProductName"));
+                }
+            }
+            catch { }
+            if (prod != null && prod.IndexOf("Server", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                if (b >= 26100) return "Windows Server 2025 (compilación " + b + ")";
+                if (b >= 20348) return "Windows Server 2022 (compilación " + b + ")";
+                if (b >= 17763) return "Windows Server 2019 (compilación " + b + ")";
+                if (b >= 14393) return "Windows Server 2016 (compilación " + b + ")";
+                return "Windows Server (compilación " + b + ")";
+            }
+            if (b >= 22000) return "Windows 11 (compilación " + b + ")";
+            if (b >= 19041) return "Windows 10 (compilación " + b + ")";
+            return "Windows (compilación " + b + ")";
+        }
+
         static void MatarAnteriores()
         {
             try
@@ -465,7 +491,7 @@ namespace Visor
 
         static void Bucle()
         {
-            string os = Environment.OSVersion.VersionString;
+            string os = NombreWindows();
             while (true)
             {
                 try
