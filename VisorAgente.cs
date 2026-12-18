@@ -833,7 +833,7 @@ namespace Visor
         static string AbrirApp(string app)
         {
             App a = Resolver(app);
-            if (a == null) throw new Exception("no encontre ninguna aplicacion que se llame " + app);
+            if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
             if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
             else System.Diagnostics.Process.Start(a.ruta);
             AutomationElement w = EsperarVentana(a.nombre, 20000);
@@ -841,9 +841,10 @@ namespace Visor
             ultimaVentana = w;
             IntPtr h = new IntPtr(0);
             try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-            TraerAlFrente(h);
+            bool alFrente = TraerAlFrente(h);
             string titulo = "";
             try { titulo = w.Current.Name; } catch { }
+            if (!alFrente) throw new Exception("abri " + a.nombre + " (" + titulo + ") pero no logre ponerla al frente, no escribo para no equivocarme de ventana");
             return "abri " + a.nombre + " (" + titulo + ")";
         }
 
@@ -860,15 +861,52 @@ namespace Visor
             return null;
         }
 
-        static void TraerAlFrente(IntPtr h)
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")]
+        static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("user32.dll")]
+        static extern bool BringWindowToTop(IntPtr h);
+        [DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
+
+        static bool TraerAlFrente(IntPtr h)
         {
-            try
+            if (h == IntPtr.Zero) return false;
+            try { ShowWindow(h, 9); } catch { }
+            for (int intento = 0; intento < 3; intento++)
             {
-                if (h == IntPtr.Zero || h == new IntPtr(1)) return;
-                SetForegroundWindow(h);
-                Thread.Sleep(300);
+                try
+                {
+                    uint pid;
+                    IntPtr fg = GetForegroundWindow();
+                    uint tidFg = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out pid);
+                    uint tidYo = GetCurrentThreadId();
+                    if (tidFg != 0 && tidFg != tidYo) AttachThreadInput(tidYo, tidFg, true);
+                    BringWindowToTop(h);
+                    SetForegroundWindow(h);
+                    if (tidFg != 0 && tidFg != tidYo) AttachThreadInput(tidYo, tidFg, false);
+                }
+                catch { }
+                Thread.Sleep(250);
+                try { if (GetForegroundWindow() == h) return true; } catch { }
+                // segundo intento: una tecla sintetica previa desbloquea el cambio de foco
+                try
+                {
+                    TeclaVirtual(0x12, false);
+                    TeclaVirtual(0x12, true);
+                    Thread.Sleep(120);
+                    SetForegroundWindow(h);
+                }
+                catch { }
+                Thread.Sleep(250);
+                try { if (GetForegroundWindow() == h) return true; } catch { }
             }
-            catch { }
+            return false;
         }
 
         static string UiaPulsar(string nombre, string ventana)
