@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.1.1"
+#define MyAppVersion "2.1.2"
 
 [Setup]
 AppName={#MyAppName}
@@ -72,7 +72,7 @@ end;
 
 procedure RegistrarTareas();
 var
-  Sch, Exe, Args, Mensaje: String;
+  Sch, Exe, Args, Mensaje, Ps: String;
   C1, C2, C3: Integer;
   Lanzo, OkAgente, OkConsola, OkConsola2: Boolean;
 begin
@@ -130,6 +130,13 @@ begin
   end
   else
     Anotar('no se pudo lanzar schtasks.exe para la tarea de consola 2min');
+
+  // quitar la condicion de bateria que schtasks pone por defecto
+  Ps := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Lanzo := Lanzar(Ps, '-NoProfile -ExecutionPolicy Bypass -Command "Set-ScheduledTask -TaskName ''Visor consola'' -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)"', C1);
+  Anotar('condiciones consola (bateria): lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
+  Lanzo := Lanzar(Ps, '-NoProfile -ExecutionPolicy Bypass -Command "Set-ScheduledTask -TaskName ''Visor consola 2min'' -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)"', C1);
+  Anotar('condiciones consola 2min (bateria): lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
 
   if OkAgente and OkConsola and OkConsola2 then
     Anotar('RESULTADO: las tres tareas quedaron registradas')
