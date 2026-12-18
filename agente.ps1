@@ -9,6 +9,7 @@ param(
   [string]$Carpeta  = "$env:LOCALAPPDATA\Visor"
 )
 $ErrorActionPreference = "Continue"
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
@@ -25,6 +26,8 @@ $IdFile = Join-Path $Carpeta "id.txt"
 if (Test-Path $IdFile) { $Id = (Get-Content $IdFile -Raw).Trim() } else { $Id = "pc-" + ([guid]::NewGuid().ToString("N").Substring(0,10)); $Id | Out-File $IdFile -Encoding ascii }
 $PausaFile = Join-Path $Carpeta "pausa.txt"
 $Log = Join-Path $Carpeta "agente.log"
+$EstadoFile = Join-Path $Carpeta "estado.txt"
+function Estado($t) { try { $t | Out-File $EstadoFile -Encoding ascii } catch { } }
 function Log($t) { "$(Get-Date -Format s)  $t" | Out-File $Log -Append -Encoding utf8 }
 
 function Captura([string]$ruta, [int]$calidad = 55) {
@@ -87,13 +90,14 @@ function Accion-Peticion($o) {
 
 # ---------- ciclo principal ----------
 Log "inicio agente $Id en $env:COMPUTERNAME"
-$os = (Get-CimInstance Win32_OperatingSystem).Caption
+try { $os = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Caption } catch { $os = [Environment]::OSVersion.VersionString }
 while ($true) {
   $pausado = Test-Path $PausaFile
   $cuerpo = @{ id = $Id; name = $Nombre; os = $os; ver = "1.0"; paused = $pausado } | ConvertTo-Json -Compress
   try {
     $r = Invoke-RestMethod -Uri "$Servidor/a/poll" -Method Post -Body $cuerpo -ContentType "application/json" -TimeoutSec 40
-  } catch { Log "poll fallo: $_"; Start-Sleep -Seconds 5; continue }
+  } catch { Log "poll fallo: $_"; Estado ("sin conexion: " + $_.Exception.Message); Start-Sleep -Seconds 5; continue }
+  Estado ("conectado {0} {1}" -f (Get-Date).ToString("HH:mm:ss"), $Servidor)
   if ($r.order) {
     Log ("orden " + $r.order.id + " " + $r.order.action)
     switch ($r.order.action) {
