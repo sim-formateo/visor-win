@@ -1569,13 +1569,26 @@ namespace Visor
 
         static void LanzarInstalador(string instalador, string detalle)
         {
+            // El instalador pide permisos de administrador (los necesita para las tareas
+            // del sistema). Se lanza pidiendo ese permiso a proposito: si Windows no lo
+            // concede, el agente se queda vivo en su version y lo dice, en vez de cerrarse
+            // y volver a abrir la misma version como si nada.
             try
             {
-                AnotarConsola("actualizacion: " + detalle + ". Cierro e instalo en silencio.");
-                System.Diagnostics.Process.Start(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
+                AnotarConsola("actualizacion: " + detalle + ". Pido permiso de administrador para instalar.");
+                Estado("pidiendo permiso de administrador para instalar");
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                System.Diagnostics.Process.Start(psi);
                 Thread.Sleep(1500);
             }
-            catch (Exception e) { Anotar("no pude lanzar el instalador: " + e.Message); }
+            catch (Exception e)
+            {
+                Anotar("no se pudo lanzar el instalador: " + e.Message);
+                Estado("no pude actualizar: no se dio el permiso de administrador");
+                return;
+            }
             Environment.Exit(0);
         }
 
