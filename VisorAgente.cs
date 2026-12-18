@@ -490,6 +490,7 @@ namespace Visor
         }
 
         static int fallos = 0;
+        public static bool Actualizando = false;
 
         static void Bucle()
         {
@@ -504,7 +505,7 @@ namespace Visor
                     if (W != null) W.CambiarSesion(sesionActual);
                     string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
-                    Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
+                    if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
                     object o;
                     if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
@@ -528,7 +529,7 @@ namespace Visor
                 catch (Exception e)
                 {
                     fallos++;
-                    Estado("sin conexión con el portal; reintentando");
+                    if (!Actualizando) Estado("sin conexión con el portal; reintentando");
                     if (fallos == 3 && W != null) W.CambiarEstado("sin conexión temporal: reintentando");
                     if (fallos % 12 == 0) Anotar("poll fallo " + fallos + " veces: " + e.Message);
                     Thread.Sleep(Math.Min(60000, 5000 * fallos));
@@ -1442,6 +1443,7 @@ namespace Visor
                             {
                                 tramo = t;
                                 AnotarConsola("actualizacion: descarga " + (t * 25) + "% (" + hecho + " de " + total + " bytes)");
+                                Estado("descargando actualización: " + (t * 25) + "%");
                             }
                         }
                     }
@@ -1506,6 +1508,7 @@ namespace Visor
                     AnotarConsola("actualizacion: " + detalle + " - no se toca nada");
                     return "error";
                 }
+                Estado("validando la descarga (hash)");
                 string h = HashArchivo(destino);
                 if (r.sha256.Length > 0 && h != r.sha256)
                 {
@@ -1552,6 +1555,7 @@ namespace Visor
                     System.Diagnostics.Process.Start(psi);
                 }
                 catch (Exception e) { Anotar("no pude armar el volver.cmd: " + e.Message); }
+                Estado("instalando v" + r.version + ", el visor se cierra y vuelve solo");
                 detalle = "v" + r.version + " verificada y respaldada (respaldo " + Path.GetFileName(respaldo) + ")";
                 instalador = destino;
                 return "listo";
@@ -1605,10 +1609,12 @@ namespace Visor
             {
                 try
                 {
+                    Actualizando = true;
                     Estado("buscando actualización");
                     AnotarConsola("actualizacion: pedida desde la ventana");
                     string detalle, instalador;
                     string res = ActualizarAhora(true, null, out detalle, out instalador);
+                    if (res != "listo") Actualizando = false;
                     if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
                     else if (res == "al_dia") Estado("ya estás al día");
                     else Estado("no pude actualizar: " + detalle);
@@ -1630,7 +1636,9 @@ namespace Visor
                     if (!Ocupado && !Pausado)
                     {
                         string detalle, instalador;
+                        Actualizando = true;
                         string res = ActualizarAhora(true, null, out detalle, out instalador);
+                        if (res != "listo") Actualizando = false;
                         if (res == "listo") LanzarInstalador(instalador, detalle);
                         else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
                     }
@@ -2718,7 +2726,8 @@ namespace Visor
                 }
                 linea.Text = t;
                 if (t.StartsWith("conectado")) linea.ForeColor = Color.FromArgb(95, 227, 161);
-                else linea.ForeColor = Color.FromArgb(255, 180, 180);
+                else if (t.StartsWith("sin conexión") || t.StartsWith("no pude")) linea.ForeColor = Color.FromArgb(255, 180, 180);
+                else linea.ForeColor = Color.FromArgb(255, 214, 150);
             }
             catch { }
         }
