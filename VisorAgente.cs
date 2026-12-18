@@ -1594,6 +1594,32 @@ namespace Visor
             }
         }
 
+        static int forzando = 0;
+
+        // Buscar actualizacion cuando lo pide la persona, no cuando toca.
+        // Forzar es saltarse la espera, nunca la verificacion del hash.
+        public static void ForzarActualizacion()
+        {
+            if (Interlocked.CompareExchange(ref forzando, 1, 0) != 0) { Estado("ya estoy buscando actualización"); return; }
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Estado("buscando actualización");
+                    AnotarConsola("actualizacion: pedida desde la ventana");
+                    string detalle, instalador;
+                    string res = ActualizarAhora(true, null, out detalle, out instalador);
+                    if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
+                    else if (res == "al_dia") Estado("ya estás al día");
+                    else Estado("no pude actualizar: " + detalle);
+                }
+                catch (Exception e) { Estado("no pude actualizar: " + e.Message); }
+                finally { Interlocked.Exchange(ref forzando, 0); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         static void Vigilante()
         {
             Thread.Sleep(45000);
@@ -1608,9 +1634,15 @@ namespace Visor
                         if (res == "listo") LanzarInstalador(instalador, detalle);
                         else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
                     }
+                    else
+                    {
+                        // Ocupado o en pausa: no se pierde la ventana, se reintenta en 5 minutos.
+                        Thread.Sleep(5 * 60 * 1000);
+                        continue;
+                    }
                 }
                 catch (Exception e) { Anotar("revision de version fallo: " + e.Message); }
-                Thread.Sleep(6 * 60 * 60 * 1000);
+                Thread.Sleep(60 * 60 * 1000);
             }
         }
 
@@ -2556,6 +2588,20 @@ namespace Visor
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 
+            Button actualizar = new Button();
+            actualizar.Text = "Actualizar";
+            actualizar.Location = new Point(260, 172);
+            actualizar.Size = new Size(140, 34);
+            actualizar.FlatStyle = FlatStyle.Flat;
+            actualizar.FlatAppearance.BorderSize = 0;
+            actualizar.BackColor = Color.FromArgb(44, 52, 70);
+            actualizar.ForeColor = Color.FromArgb(230, 238, 250);
+            actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
+            actualizar.Cursor = Cursors.Hand;
+            using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
+            actualizar.Click += new EventHandler(BuscarActualizacion);
+            Controls.Add(actualizar);
+
             Label equis = new Label();
             equis.Text = "\u2715";
             equis.Font = new Font("Segoe UI", 11f);
@@ -2675,6 +2721,12 @@ namespace Visor
                 else linea.ForeColor = Color.FromArgb(255, 180, 180);
             }
             catch { }
+        }
+
+        void BuscarActualizacion(object o, EventArgs e)
+        {
+            linea.Text = "buscando actualización";
+            Programa.ForzarActualizacion();
         }
 
         void Pulsar(object o, EventArgs e)
