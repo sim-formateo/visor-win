@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.0.3";
+        public static string Version = "2.0.4";
 
         [STAThread]
         static void Main(string[] args)
@@ -405,6 +405,24 @@ namespace Visor
         public static string UltimoError = "";
 
         static byte[] Foto(out string b64)
+        {
+            b64 = "";
+            if (W != null && W.IsHandleCreated)
+            {
+                byte[] res = null;
+                string tmp = "";
+                try
+                {
+                    W.Invoke((MethodInvoker)delegate { res = FotoDirecto(out tmp); });
+                    b64 = tmp;
+                    return res;
+                }
+                catch (Exception e) { Anotar("captura en hilo de ventana fallo: " + e.Message); }
+            }
+            return FotoDirecto(out b64);
+        }
+
+        static byte[] FotoDirecto(out string b64)
         {
             b64 = "";
             UltimoError = "";
