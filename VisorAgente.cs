@@ -806,6 +806,24 @@ namespace Visor
             return mejor;
         }
 
+        static AutomationElement BuscarPorTipo(AutomationElement raiz, ControlType tipo)
+        {
+            if (raiz == null) return null;
+            AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, tipo));
+            for (int i = 0; i < todos.Count; i++)
+            {
+                AutomationElement e = todos[i];
+                try
+                {
+                    if (!e.Current.IsEnabled) continue;
+                    if (e.Current.IsOffscreen) continue;
+                    return e;
+                }
+                catch { }
+            }
+            return null;
+        }
+
         static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
         {
             if (raiz == null) return null;
@@ -942,18 +960,34 @@ namespace Visor
                 }
                 else
                 {
-                    destino = AutomationElement.FocusedElement;
+                    AutomationElement w = ultimaVentana;
+                    if (w == null) throw new Exception("no hay ventana abierta donde escribir");
+                    destino = BuscarPorTipo(w, ControlType.Edit);
+                    if (destino == null) destino = BuscarPorTipo(w, ControlType.Document);
+                    if (destino == null) destino = AutomationElement.FocusedElement;
                 }
                 if (destino == null) throw new Exception("no hay campo donde escribir");
-                try { destino.SetFocus(); Thread.Sleep(150); } catch { }
+                try { destino.SetFocus(); } catch { }
+                Thread.Sleep(200);
+                IntPtr h = IntPtr.Zero;
+                if (ultimaVentana != null) { try { h = new IntPtr(ultimaVentana.Current.NativeWindowHandle); } catch { } }
+                if (h != IntPtr.Zero && GetForegroundWindow() != h)
+                {
+                    TraerAlFrente(h);
+                    Thread.Sleep(200);
+                }
                 object pat;
                 if (destino.TryGetCurrentPattern(ValuePattern.Pattern, out pat))
                 {
                     ((ValuePattern)pat).SetValue(texto);
-                    return "escribi " + texto.Length + " caracteres en el campo";
+                    string leido = "";
+                    try { leido = ((ValuePattern)pat).Current.Value; } catch { }
+                    if (leido != null && leido.IndexOf(texto) >= 0) return "escribi y verifique " + texto.Length + " caracteres en el campo";
+                    throw new Exception("escribi en el campo pero no se leyo de vuelta");
                 }
                 TeclearTexto(texto);
-                return "escribi " + texto.Length + " caracteres a teclas";
+                Thread.Sleep(300);
+                return "escribi " + texto.Length + " caracteres a teclas (sin campo que se pueda leer de vuelta)";
             }, 15000, "la ventana");
         }
 
