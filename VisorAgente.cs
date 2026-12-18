@@ -2250,7 +2250,7 @@ namespace Visor
         public static Color ColorDe(string estado)
         {
             if (estado == "escuchando") return Color.FromArgb(80, 220, 140);
-            if (estado == "en línea") return Color.FromArgb(120, 190, 255);
+            if (estado == "en línea") return Color.FromArgb(80, 220, 140);
             if (estado == "pensando") return Color.FromArgb(240, 190, 90);
             if (estado == "ejecutando") return Color.FromArgb(90, 160, 240);
             if (estado == "error") return Color.FromArgb(224, 82, 82);
