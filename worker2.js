@@ -1,0 +1,97 @@
+import { LOGIN, PORTAL } from "./ui2.js";
+import { rutasAgente } from "./api2.js";
+import { json, estado } from "./lib2.js";
+
+const COOKIE = "vses";
+const PASS_SHA = "ac3585befd8e9f212b7666902e460162861d1eda32c6e0092ed6d0d5e8de95d1";
+const K = (env) => env.VISOR;
+
+function cookie(req) {
+  const m = (req.headers.get("cookie") || "").match(new RegExp("(?:^|; )" + COOKIE + "=([^;]+)"));
+  return m ? m[1] : null;
+}
+async function sha(t) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+async function auth(req, env) {
+  const t = cookie(req);
+  return t ? (await K(env).get("sess:" + t)) === "1" : false;
+}
+
+export default {
+  async fetch(req, env) {
+    const u = new URL(req.url), p = u.pathname;
+    const kv = K(env);
+
+    if (p.startsWith("/icon") || p === "/favicon.ico") {
+      const n = p.includes("512") ? "512" : p.includes("192") ? "192" : (p.includes("32") || p === "/favicon.ico") ? "32" : "180";
+      const b64 = await kv.get("icon:" + n);
+      if (!b64) return new Response("sin icono", { status: 404 });
+      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      return new Response(bin, { headers: { "content-type": p === "/favicon.ico" ? "image/x-icon" : "image/png", "cache-control": "public, max-age=86400" } });
+    }
+    if (p === "/health") return json({ ok: true });
+
+    if (p === "/manifest.webmanifest") {
+      return new Response(JSON.stringify({
+        name: "Visor", short_name: "Visor", start_url: "/", display: "standalone",
+        background_color: "#0b1220", theme_color: "#0b1220",
+        icons: [
+          { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
+        ]
+      }), { headers: { "content-type": "application/manifest+json" } });
+    }
+
+    if (p === "/api/login" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      if ((await sha(String(b.pw || ""))) !== PASS_SHA) return json({ ok: false, error: "clave incorrecta" }, 401);
+      const t = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+      await kv.put("sess:" + t, "1", { expirationTtl: 2592000 });
+      return json({ ok: true }, 200, { "set-cookie": COOKIE + "=" + t + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" });
+    }
+
+    if (p === "/api/state") {
+      if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
+      const e = await estado(env);
+      const now = Date.now();
+      const agents = Object.values(e.agents || {}).map((a) => ({ ...a, online: now - a.last < 60000 }));
+      return json({ agents, orders: (e.orders || []).slice(0, 4), now });
+    }
+
+    if (p === "/api/order" && req.method === "POST") {
+      if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
+      const b = await req.json().catch(() => ({}));
+      const ag = String(b.agent || ""), ac = String(b.action || "peticion").slice(0, 30);
+      if (!ag) return json({ error: "falta agente" }, 400);
+      const id = "o" + Date.now().toString(36);
+      const ord = { id, agent: ag, action: ac, prompt: String(b.prompt || "").slice(0, 600), status: "queued", created: Date.now(), steps: [] };
+      const e = await estado(env);
+      e.orders = [ord, ...(e.orders || [])].slice(0, 4);
+      await kv.put("estado", JSON.stringify(e));
+      await kv.put("pend:" + ag, id, { expirationTtl: 3600 });
+      return json({ ok: true, order: ord });
+    }
+
+    if (p === "/api/pause" && req.method === "POST") {
+      if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
+      const b = await req.json().catch(() => ({}));
+      const e = await estado(env);
+      const a = (e.agents || {})[b.agent] || { id: b.agent, name: b.agent, last: 0 };
+      a.paused = b.paused === true;
+      e.agents[b.agent] = a;
+      await kv.put("estado", JSON.stringify(e));
+      return json({ ok: true });
+    }
+
+    const ra = await rutasAgente(p, req, env);
+    if (ra) return ra;
+
+    if (p === "/" || p === "/index.html") {
+      return new Response((await auth(req, env)) ? PORTAL : LOGIN, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    return new Response("no encontrado", { status: 404 });
+  },
+};
