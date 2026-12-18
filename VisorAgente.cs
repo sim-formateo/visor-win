@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.0";
+        public static string Version = "2.0.1";
 
         [STAThread]
         static void Main(string[] args)
@@ -326,7 +326,13 @@ namespace Visor
             string id = Str(orden, "id");
             string b64;
             byte[] jpg = Foto(out b64);
-            if (jpg == null) { Paso(id, 1, 1, "No se pudo capturar la pantalla", "error", true, null); return; }
+            if (jpg == null)
+            {
+                string motivo = UltimoError;
+                if (SesionBloqueada()) motivo = "La sesion de Windows esta bloqueada. Desbloquee la PC y vuelva a intentar.";
+                Paso(id, 1, 1, "No se pudo capturar: " + motivo, "error", true, null);
+                return;
+            }
             Subir(id, 1, jpg);
             Paso(id, 1, 1, "Captura de pantalla", "ok", true, id + ":1");
         }
@@ -386,28 +392,92 @@ namespace Visor
             catch (Exception e) { Anotar("envio fallo: " + e.Message); }
         }
 
+        public static string UltimoError = "";
+
         static byte[] Foto(out string b64)
         {
             b64 = "";
+            UltimoError = "";
             try
             {
                 Rectangle r = SystemInformation.VirtualScreen;
                 using (Bitmap bmp = new Bitmap(r.Width, r.Height))
                 {
                     using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Left, r.Top, 0, 0, bmp.Size);
-                    using (MemoryStream ms = new MemoryStream())
-                    {
-                        EncoderParameter q = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
-                        EncoderParameters ps = new EncoderParameters(1);
-                        ps.Param[0] = q;
-                        bmp.Save(ms, Codificador(), ps);
-                        byte[] datos = ms.ToArray();
-                        b64 = Convert.ToBase64String(datos);
-                        return datos;
-                    }
+                    return AJPEG(bmp, out b64);
                 }
             }
-            catch (Exception e) { Anotar("captura fallo: " + e.Message); return null; }
+            catch (Exception e)
+            {
+                UltimoError = e.Message;
+                Anotar("captura fallo (CopyFromScreen): " + e.Message);
+            }
+            try
+            {
+                Rectangle r = SystemInformation.VirtualScreen;
+                using (Bitmap bmp = FotoBitBlt(r))
+                {
+                    if (bmp == null) return null;
+                    return AJPEG(bmp, out b64);
+                }
+            }
+            catch (Exception e2)
+            {
+                if (UltimoError.Length == 0) UltimoError = e2.Message;
+                Anotar("captura fallo (BitBlt): " + e2.Message);
+                return null;
+            }
+        }
+
+        static byte[] AJPEG(Bitmap bmp, out string b64)
+        {
+            b64 = "";
+            using (MemoryStream ms = new MemoryStream())
+            {
+                EncoderParameter q = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 55L);
+                EncoderParameters ps = new EncoderParameters(1);
+                ps.Param[0] = q;
+                bmp.Save(ms, Codificador(), ps);
+                byte[] datos = ms.ToArray();
+                b64 = Convert.ToBase64String(datos);
+                return datos;
+            }
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr h);
+
+        static bool SesionBloqueada()
+        {
+            IntPtr h = OpenInputDesktop(0, false, 0x0001);
+            if (h == IntPtr.Zero) return true;
+            CloseDesktop(h);
+            return false;
+        }
+
+        static Bitmap FotoBitBlt(Rectangle r)
+        {
+            IntPtr pantalla = GetDC(IntPtr.Zero);
+            if (pantalla == IntPtr.Zero) throw new Exception("sin acceso a la pantalla");
+            IntPtr mem = CreateCompatibleDC(pantalla);
+            IntPtr bmp = CreateCompatibleBitmap(pantalla, r.Width, r.Height);
+            IntPtr viejo = SelectObject(mem, bmp);
+            bool ok = BitBlt(mem, 0, 0, r.Width, r.Height, pantalla, r.Left, r.Top, 0x00CC0020);
+            SelectObject(mem, viejo);
+            DeleteDC(mem);
+            ReleaseDC(IntPtr.Zero, pantalla);
+            if (!ok) { DeleteObject(bmp); throw new Exception("BitBlt fallo"); }
+            Bitmap imagen = Image.FromHbitmap(bmp);
+            DeleteObject(bmp);
+            return imagen;
         }
 
         static ImageCodecInfo Codificador()
