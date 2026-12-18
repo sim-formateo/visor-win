@@ -31,7 +31,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.3";
+        public static string Version = "2.1.4";
 
         [STAThread]
         static void Main(string[] args)
@@ -1592,9 +1592,9 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(360, 56);
+            Size = new Size(400, 60);
             BackColor = Color.FromArgb(18, 24, 36);
-            Opacity = 0.94;
+            Opacity = 0.97;
             DoubleBuffered = true;
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 26);
@@ -1630,7 +1630,7 @@ namespace Visor
 
             bool escucha = (Estado == "escuchando");
             Color punto = escucha ? Color.FromArgb(80, 220, 140) : Color.FromArgb(240, 190, 90);
-            g.FillEllipse(new SolidBrush(punto), new Rectangle(16, 22, 12, 12));
+            g.FillEllipse(new SolidBrush(punto), new Rectangle(16, 24, 14, 14));
 
             string leyenda = Estado;
             if (escucha)
@@ -1638,10 +1638,10 @@ namespace Visor
                 string[] formas = new string[] { "▁▃▅▇", "▃▅▇▅", "▅▇▅▃", "▇▅▃▁", "▅▃▁▃", "▃▁▃▅" };
                 leyenda = "escuchando  " + formas[fase % 6];
             }
-            using (Font f = new Font("Segoe UI", 10.5f))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(242, 246, 252)))
+            using (Font f = new Font("Segoe UI", 13f, FontStyle.Bold))
+            using (SolidBrush b = new SolidBrush(Color.White))
             {
-                g.DrawString(leyenda, f, b, new PointF(40, 17));
+                g.DrawString(leyenda, f, b, new PointF(40, 15));
             }
         }
 
