@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 
 [Setup]
 AppName={#MyAppName}
@@ -22,16 +22,18 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Files]
 Source: "agente.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "widget.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "tarea.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userstartup}\Visor agente"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agente.ps1"""
 Name: "{userstartup}\Visor widget"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\widget.ps1"""
 Name: "{userprograms}\Visor"; Filename: "{app}\widget.ps1"
 
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\tarea.ps1"""; Flags: nowait postinstall skipifsilent
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\widget.ps1"""; Flags: nowait postinstall skipifsilent
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agente.ps1"""; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Visor agente"" /F"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
-; build 2: agente con TLS 1.2 y estado del poll
