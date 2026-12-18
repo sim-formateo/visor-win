@@ -1076,8 +1076,9 @@ namespace Visor
             {
                 Thread vigia = new Thread(delegate()
                 {
-                    Thread.Sleep(120000);
-                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN FALLO: se colgo y lo corte a los 120 s\n"); } catch { }
+                    Thread.Sleep(110000);
+                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "PLAN FALLO: se colgo y lo corte a los 110 s\n"); } catch { }
+                    try { System.Diagnostics.Process.GetCurrentProcess().Kill(); } catch { }
                     Environment.Exit(3);
                 });
                 vigia.IsBackground = true;
@@ -1116,8 +1117,10 @@ namespace Visor
             orden["pasos"] = pasos.ToArray();
             int antes = 0;
             try { antes = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")).Length; } catch { }
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: bloc de notas\n"); } catch { }
             Plan(orden);
             GuardarFoto("prueba-notepad.jpg");
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1 terminado\n"); } catch { }
             Dictionary<string, object> orden2 = new Dictionary<string, object>();
             orden2["id"] = "local";
             List<object> pasos2 = new List<object>();
@@ -1125,6 +1128,7 @@ namespace Visor
             Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "uia_pulsar"; q2["nombre"] = "Elipse"; pasos2.Add(q2);
             Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; pasos2.Add(q3);
             orden2["pasos"] = pasos2.ToArray();
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: paint\n"); } catch { }
             Plan(orden2);
             GuardarFoto("prueba-paint.jpg");
             string todo = "";
