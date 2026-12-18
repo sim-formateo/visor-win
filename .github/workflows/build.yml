@@ -64,13 +64,13 @@ jobs:
           & $iscc "visor.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
-          if (!(Test-Path "dist/VisorSetup-2.0.2.exe")) { throw "no se genero dist/VisorSetup-2.0.2.exe" }
+          if (!(Test-Path "dist/VisorSetup-2.0.4.exe")) { throw "no se genero dist/VisorSetup-2.0.4.exe" }
 
       - name: Guardar el EXE como artefacto
         uses: actions/upload-artifact@v4
         with:
           name: VisorSetup
-          path: dist/VisorSetup-2.0.2.exe
+          path: dist/VisorSetup-2.0.4.exe
 
       - name: Publicar el EXE como release
         uses: softprops/action-gh-release@v2
@@ -79,4 +79,4 @@ jobs:
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
           fail_on_unmatched_files: true
-          files: dist/VisorSetup-2.0.2.exe
+          files: dist/VisorSetup-2.0.4.exe
