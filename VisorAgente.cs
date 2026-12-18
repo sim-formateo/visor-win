@@ -1582,7 +1582,6 @@ namespace Visor
     // y deja pasar los clics. Es donde se avisa que escucha y donde se dibuja la flechita.
     class Overlay : Form
     {
-        Label texto;
         System.Windows.Forms.Timer reloj;
         int fase = 0;
         public string Estado = "escuchando";
@@ -1593,36 +1592,15 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(360, 58);
+            Size = new Size(360, 56);
             BackColor = Color.FromArgb(18, 24, 36);
-            Opacity = 0.93;
+            Opacity = 0.94;
+            DoubleBuffered = true;
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 26);
 
-            Label punto = new Label();
-            punto.AutoSize = false;
-            punto.TextAlign = ContentAlignment.MiddleCenter;
-            punto.Font = new Font("Segoe UI", 12f);
-            punto.ForeColor = Color.FromArgb(80, 220, 140);
-            punto.BackColor = Color.FromArgb(18, 24, 36);
-            punto.Location = new Point(10, 12);
-            punto.Size = new Size(26, 32);
-            punto.Text = "\u25CF";
-            Controls.Add(punto);
-
-            texto = new Label();
-            texto.AutoSize = false;
-            texto.TextAlign = ContentAlignment.MiddleLeft;
-            texto.Font = new Font("Segoe UI", 10.5f);
-            texto.ForeColor = Color.FromArgb(240, 245, 252);
-            texto.BackColor = Color.FromArgb(18, 24, 36);
-            texto.Location = new Point(42, 8);
-            texto.Size = new Size(288, 42);
-            texto.Text = "escuchando";
-            Controls.Add(texto);
-
             reloj = new System.Windows.Forms.Timer();
-            reloj.Interval = 120;
+            reloj.Interval = 140;
             reloj.Tick += new EventHandler(Pulso);
             reloj.Start();
         }
@@ -1630,12 +1608,7 @@ namespace Visor
         void Pulso(object o, EventArgs e)
         {
             fase++;
-            if (Estado != "escuchando") { texto.Text = Estado; return; }
-            string barras = "";
-            int nivel = (fase % 6);
-            string[] formas = new string[] { "▁▃▅▇", "▃▅▇▅", "▅▇▅▃", "▇▅▃▁", "▅▃▁▃", "▃▁▃▅" };
-            barras = formas[nivel];
-            texto.Text = "escuchando " + barras;
+            Invalidate();
         }
 
         public void Poner(string estado)
@@ -1644,9 +1617,32 @@ namespace Visor
             {
                 if (InvokeRequired) { BeginInvoke(new Action<string>(Poner), new object[] { estado }); return; }
                 Estado = estado;
-                texto.Text = estado;
+                Invalidate();
             }
             catch { }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Color.FromArgb(18, 24, 36));
+
+            bool escucha = (Estado == "escuchando");
+            Color punto = escucha ? Color.FromArgb(80, 220, 140) : Color.FromArgb(240, 190, 90);
+            g.FillEllipse(new SolidBrush(punto), new Rectangle(16, 22, 12, 12));
+
+            string leyenda = Estado;
+            if (escucha)
+            {
+                string[] formas = new string[] { "▁▃▅▇", "▃▅▇▅", "▅▇▅▃", "▇▅▃▁", "▅▃▁▃", "▃▁▃▅" };
+                leyenda = "escuchando  " + formas[fase % 6];
+            }
+            using (Font f = new Font("Segoe UI", 10.5f))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(242, 246, 252)))
+            {
+                g.DrawString(leyenda, f, b, new PointF(40, 17));
+            }
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -1656,9 +1652,9 @@ namespace Visor
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
-                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
-                cp.ExStyle |= 0x00000020; // WS_EX_TRANSPARENT: los clics pasan de largo
+                cp.ExStyle |= 0x08000000;
+                cp.ExStyle |= 0x00000080;
+                cp.ExStyle |= 0x00000020;
                 return cp;
             }
         }
