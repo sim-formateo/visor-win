@@ -176,6 +176,9 @@ jobs:
           path: dist/VisorSetup-*.exe
 
       - name: Publicar el EXE como release
+        # Solo publica desde main: en una rama de trabajo se compila y se prueba,
+        # pero el instalador no sale al publico hasta que se aprueba.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
