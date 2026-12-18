@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.6")]
+[assembly: System.Reflection.AssemblyVersion("2.1.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -310,11 +310,11 @@ namespace Visor
                 }
                 else
                 {
-                    AnotarConsola(sello + " sesion " + si.SessionId + " estado " + NombreEstado(si.State) + " usuario " + usuario + " sin accion");
                 }
             }
             WTSFreeMemory(info);
-            if (desconectadas == 0) AnotarConsola(sello + " ninguna sesion desconectada");
+            // Si no hubo nada que hacer, no se escribe: cada linea cuesta una
+            // escritura en KV y el cupo diario es de 1,000.
         }
 
         static string NombreEstado(int e)
@@ -489,6 +489,8 @@ namespace Visor
             if (W != null) W.CambiarEstado(t);
         }
 
+        static int fallos = 0;
+
         static void Bucle()
         {
             string os = NombreWindows();
@@ -525,9 +527,15 @@ namespace Visor
                 }
                 catch (Exception e)
                 {
+                    fallos++;
                     Estado("sin conexion: " + Corto(e.Message));
-                    Anotar("poll fallo: " + e.Message);
+                    if (fallos == 3 && W != null) W.CambiarEstado("sin conexión temporal: reintentando");
+                    if (fallos % 12 == 0) Anotar("poll fallo " + fallos + " veces: " + e.Message);
+                    Thread.Sleep(Math.Min(60000, 5000 * fallos));
+                    continue;
                 }
+                if (fallos > 0 && W != null) W.CambiarEstado("");
+                fallos = 0;
                 Thread.Sleep(5000);
             }
         }
