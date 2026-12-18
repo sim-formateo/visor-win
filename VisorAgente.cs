@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.0.2";
+        public static string Version = "2.0.3";
 
         [STAThread]
         static void Main(string[] args)
@@ -331,8 +331,16 @@ namespace Visor
             if (jpg == null)
             {
                 string motivo = UltimoError;
+                int sid = 0;
+                try { sid = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+                bool inter = Environment.UserInteractive;
+                IntPtr desk = OpenInputDesktop(0, false, 0x0001);
+                string d = "ok";
+                if (desk == IntPtr.Zero) d = "sin acceso (error " + Marshal.GetLastWin32Error() + ")";
+                else CloseDesktop(desk);
+                string diag = "sesion " + sid + ", interactivo " + (inter ? "si" : "no") + ", escritorio " + d;
                 if (SesionBloqueada()) motivo = "La sesion de Windows esta bloqueada. Desbloquee la PC y vuelva a intentar.";
-                Paso(id, 1, 1, "No se pudo capturar: " + motivo, "error", true, null);
+                Paso(id, 1, 1, "No se pudo capturar: " + motivo + " [" + diag + "]", "error", true, null);
                 return;
             }
             Subir(id, 1, jpg);

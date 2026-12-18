@@ -55,7 +55,7 @@ export async function rutasAgente(p, req, env) {
     const base = await kv.get("ord:" + id, "json");
     if (!base) return json({ error: "orden desconocida" }, 404);
     const paso = (await kv.get("paso:" + id, "json")) || { status: "running", steps: [] };
-    const st = { n: Number(b.n) || 0, text: String(b.text || "").slice(0, 240), status: String(b.status || "ok").slice(0, 12), at: Date.now() };
+    const st = { n: Number(b.n) || 0, text: String(b.text || "").slice(0, 400), status: String(b.status || "ok").slice(0, 12), at: Date.now() };
     if (b.cap && String(b.cap).startsWith(id + ":")) st.cap = String(b.cap).slice(0, 80);
     else if (b.png) {
       await kv.put("cap:" + id + ":" + st.n, b.png, { expirationTtl: 86400 });
