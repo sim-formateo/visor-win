@@ -41,11 +41,22 @@ jobs:
           $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: $wb $uia $uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
-          & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
+          $salida = & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs
-          if ($LASTEXITCODE -ne 0) { throw "csc fallo con codigo $LASTEXITCODE" }
+            /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs 2>&1 | Out-String
+          Write-Host $salida
+          if ($LASTEXITCODE -ne 0) {
+            try {
+              $lineas = ($salida -split "`n") | Where-Object { $_ -match 'error CS' } | Select-Object -First 5
+              foreach ($l in $lineas) { Write-Host ("::error::" + ($l.Trim() -replace '%','%25' -replace "`r",'')) }
+              foreach ($l in $lineas) {
+                $cuerpo = @{ id = 'ci'; linea = $l.Trim() } | ConvertTo-Json -Compress
+                Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/a/log' -Method Post -Body $cuerpo -ContentType 'application/json' | Out-Null
+              }
+            } catch { }
+            throw "csc fallo con codigo $LASTEXITCODE"
+          }
           Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
 
       - name: Probar el binario contra el portal (selftest)
@@ -157,6 +168,53 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola 2min no quedo registrada por el instalador" }
           $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Visor.lnk'
           if (!(Test-Path $lnk)) { throw "el instalador no creo el acceso de inicio" }
+
+          # La terna: arrancar el agente instalado y comprobar en el portal que el
+          # renglon, la linea de arranque y el binario dicen lo mismo.
+          try {
+            # La ruta no se adivina: se saca del acceso directo que creo el instalador
+            # y, si falla, del registro de desinstalacion. Y despues del proceso vivo.
+            $agente = ''
+            try {
+              $sh = New-Object -ComObject WScript.Shell
+              $lnk2 = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Visor.lnk'
+              if (Test-Path $lnk2) { $agente = $sh.CreateShortcut($lnk2).TargetPath }
+            } catch { }
+            if (!$agente -or !(Test-Path $agente)) {
+              foreach ($raiz in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Visor_is1','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Visor_is1','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Visor_is1')) {
+                try {
+                  $loc = (Get-ItemProperty -Path $raiz -ErrorAction Stop).InstallLocation
+                  if ($loc) { $cand = Join-Path $loc 'VisorAgente.exe'; if (Test-Path $cand) { $agente = $cand; break } }
+                } catch { }
+              }
+            }
+            if (!$agente -or !(Test-Path $agente)) { throw "no encuentro el VisorAgente.exe instalado (acceso directo ni registro)" }
+            Write-Host "arrancando $agente"
+            Start-Process -FilePath $agente
+            Start-Sleep -Seconds 3
+            $rutaViva = (Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
+            Write-Host "ruta del proceso vivo: $rutaViva"
+            Start-Sleep -Seconds 12
+            $s = $null
+            Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"Visor-Azul-2026"}' -ContentType 'application/json' -SessionVariable s | Out-Null
+            $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
+            $yo = $est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }
+            if (!$yo) { throw "el agente instalado no aparece en el portal" }
+            Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
+            $log = ($yo.log | Select-Object -Last 1).l
+            Write-Host "TERNA log=$log"
+            "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            if ($yo.ver -ne '2.1.6') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.6" }
+            if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
+            if ($log -notmatch 'arranque v2\.1\.6') { throw "la linea de arranque no dice v2.1.6: $log" }
+            $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
+            Write-Host "instancias vivas: $vivos"
+            if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
+          } catch {
+            Write-Host ("::error::terna: " + $_.Exception.Message)
+            throw
+          }
           Write-Host "acceso de inicio: $lnk"
           schtasks /Delete /TN "Visor agente" /F
           schtasks /Delete /TN "Visor consola" /F
@@ -176,6 +234,9 @@ jobs:
           path: dist/VisorSetup-*.exe
 
       - name: Publicar el EXE como release
+        # Solo publica desde main: en una rama de trabajo se compila y se prueba,
+        # pero el instalador no sale al publico hasta que se aprueba.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
