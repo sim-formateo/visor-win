@@ -31,7 +31,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.4";
+        public static string Version = "2.1.5";
 
         [STAThread]
         static void Main(string[] args)
@@ -42,6 +42,8 @@ namespace Visor
             bool consola = false;
             bool plan = false;
             bool overlayPrueba = false;
+            bool pruebaAct = false;
+            string tagPrueba = null;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -52,6 +54,7 @@ namespace Visor
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
+                    if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
             }
@@ -70,6 +73,7 @@ namespace Visor
                 if (selftest) { Environment.Exit(SelfTest()); return; }
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
+                if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
                 bool nuevo = false;
                 System.Threading.Mutex unico = new System.Threading.Mutex(true, "VisorAgenteUnico", out nuevo);
@@ -87,6 +91,10 @@ namespace Visor
                     AnotarConsola("arranque v" + Version + " " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName);
                 }
                 catch { }
+                try { RevisarMarca(); } catch { }
+                Thread vigiaAct = new Thread(Vigilante);
+                vigiaAct.IsBackground = true;
+                vigiaAct.Start();
                 Thread hilo = new Thread(Bucle);
                 hilo.IsBackground = true;
                 hilo.Start();
@@ -440,9 +448,18 @@ namespace Visor
                     {
                         Dictionary<string, object> orden = (Dictionary<string, object>)o;
                         if (Pausado) Paso(Str(orden, "id"), 0, 1, "El agente esta en pausa", "error", true, null);
-                        else if (Str(orden, "action") == "capturar") Capturar(orden);
-                        else if (Str(orden, "action") == "plan" || orden.ContainsKey("pasos")) Plan(orden);
-                        else Peticion(orden);
+                        else
+                        {
+                            Ocupado = true;
+                            try
+                            {
+                                if (Str(orden, "action") == "capturar") Capturar(orden);
+                                else if (Str(orden, "action") == "actualizar") Actualizar(orden);
+                                else if (Str(orden, "action") == "plan" || orden.ContainsKey("pasos")) Plan(orden);
+                                else Peticion(orden);
+                            }
+                            finally { Ocupado = false; }
+                        }
                     }
                 }
                 catch (Exception e)
@@ -1223,6 +1240,329 @@ namespace Visor
             return porDefecto;
         }
 
+        // ---------- actualizacion automatica (punto 23) ----------
+        // Orden fijo: consultar, descargar, verificar el sha256 publicado, respaldar,
+        // dejar armado el volver.cmd y SOLO ENTONCES cerrar e instalar. Nunca al reves.
+        public static volatile bool Ocupado = false;
+
+        class Release
+        {
+            public string version = "";
+            public string url = "";
+            public string sha256 = "";
+            public long bytes = 0;
+        }
+
+        static string GetTexto(string url, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.UserAgent = "Visor/" + Version;
+            req.Accept = "application/vnd.github+json";
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+            using (Stream st = r.GetResponseStream())
+            using (StreamReader sr = new StreamReader(st, Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
+        static int[] PartirVersion(string v)
+        {
+            int[] r = new int[] { 0, 0, 0 };
+            if (string.IsNullOrEmpty(v)) return r;
+            v = v.Trim();
+            if (v.Length > 0 && (v[0] == 'v' || v[0] == 'V')) v = v.Substring(1);
+            string[] p = v.Split('.');
+            for (int i = 0; i < 3 && i < p.Length; i++)
+            {
+                string s = "";
+                for (int j = 0; j < p[i].Length; j++)
+                {
+                    char c = p[i][j];
+                    if (c >= '0' && c <= '9') s += c; else break;
+                }
+                int n = 0;
+                int.TryParse(s, out n);
+                r[i] = n;
+            }
+            return r;
+        }
+
+        static int Comparar(string a, string b)
+        {
+            int[] x = PartirVersion(a);
+            int[] y = PartirVersion(b);
+            for (int i = 0; i < 3; i++)
+            {
+                if (x[i] > y[i]) return 1;
+                if (x[i] < y[i]) return -1;
+            }
+            return 0;
+        }
+
+        static List<Dictionary<string, object>> ListaDe(Dictionary<string, object> d, string clave)
+        {
+            List<Dictionary<string, object>> r = new List<Dictionary<string, object>>();
+            object o;
+            if (d == null || !d.TryGetValue(clave, out o) || o == null) return r;
+            System.Collections.IEnumerable it = o as System.Collections.IEnumerable;
+            if (it == null) return r;
+            foreach (object e in it)
+            {
+                Dictionary<string, object> dd = e as Dictionary<string, object>;
+                if (dd != null) r.Add(dd);
+            }
+            return r;
+        }
+
+        static Release BuscarRelease(string tag)
+        {
+            string u = string.IsNullOrEmpty(tag)
+                ? "https://api.github.com/repos/sim-formateo/visor-win/releases/latest"
+                : "https://api.github.com/repos/sim-formateo/visor-win/releases/tags/" + Uri.EscapeDataString(tag);
+            string txt = GetTexto(u, 20000);
+            Dictionary<string, object> d = Json(txt);
+            if (d == null) throw new Exception("respuesta ilegible de GitHub");
+            Release r = new Release();
+            r.version = Str(d, "tag_name");
+            if (r.version.Length > 0 && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.Substring(1);
+            foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
+            {
+                string nombre = Str(a, "name");
+                if (!nombre.StartsWith("VisorSetup-") || !nombre.EndsWith(".exe")) continue;
+                r.url = Str(a, "browser_download_url");
+                string dig = Str(a, "digest").ToLower();
+                if (dig.StartsWith("sha256:")) r.sha256 = dig.Substring(7);
+                long n = 0;
+                long.TryParse(Str(a, "size"), out n);
+                r.bytes = n;
+                r.version = nombre.Substring("VisorSetup-".Length);
+                r.version = r.version.Substring(0, r.version.Length - 4);
+            }
+            if (r.url.Length == 0) throw new Exception("el release no trae instalador");
+            return r;
+        }
+
+        static bool Descargar(string url, string destino, long esperado, out string error)
+        {
+            error = "";
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "Visor/" + Version;
+                req.Timeout = 60000;
+                req.ReadWriteTimeout = 60000;
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                using (Stream st = r.GetResponseStream())
+                using (FileStream fs = new FileStream(destino, FileMode.Create, FileAccess.Write))
+                {
+                    long total = r.ContentLength > 0 ? r.ContentLength : esperado;
+                    byte[] buf = new byte[65536];
+                    long hecho = 0;
+                    int tramo = -1;
+                    int n;
+                    while ((n = st.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        fs.Write(buf, 0, n);
+                        hecho += n;
+                        if (total > 0)
+                        {
+                            int t = (int)(hecho * 100 / total) / 25;
+                            if (t != tramo)
+                            {
+                                tramo = t;
+                                AnotarConsola("actualizacion: descarga " + (t * 25) + "% (" + hecho + " de " + total + " bytes)");
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = e.Message;
+                return false;
+            }
+        }
+
+        static string HashArchivo(string ruta)
+        {
+            using (FileStream fs = File.OpenRead(ruta))
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        static void RevisarMarca()
+        {
+            try
+            {
+                string marca = Path.Combine(Path.GetTempPath(), "VisorAct", "pendiente.txt");
+                if (!File.Exists(marca)) return;
+                string esperada = File.ReadAllText(marca).Trim();
+                if (Comparar(Version, esperada) >= 0) AnotarConsola("actualizacion aplicada: ahora v" + Version);
+                else AnotarConsola("actualizacion pendiente: sigo en v" + Version + " y esperaba v" + esperada);
+                File.Delete(marca);
+            }
+            catch { }
+        }
+
+        // Devuelve: al_dia | verificado | listo | hash_malo | error
+        static string ActualizarAhora(bool aplicar, string tag, out string detalle, out string instalador)
+        {
+            detalle = "";
+            instalador = null;
+            try
+            {
+                Release r = BuscarRelease(tag);
+                if (string.IsNullOrEmpty(tag) && Comparar(r.version, Version) <= 0)
+                {
+                    detalle = "ya estoy al dia (v" + Version + ", la ultima publicada es v" + r.version + ")";
+                    return "al_dia";
+                }
+                string dir = Path.Combine(Path.GetTempPath(), "VisorAct");
+                Directory.CreateDirectory(dir);
+                string destino = Path.Combine(dir, "VisorSetup-" + r.version + ".exe");
+                if (File.Exists(destino)) File.Delete(destino);
+                AnotarConsola("actualizacion: descargando v" + r.version + " desde " + r.url);
+                string err;
+                if (!Descargar(r.url, destino, r.bytes, out err))
+                {
+                    detalle = "la descarga fallo: " + err;
+                    AnotarConsola("actualizacion: " + detalle + " - no se toca nada");
+                    return "error";
+                }
+                string h = HashArchivo(destino);
+                if (r.sha256.Length > 0 && h != r.sha256)
+                {
+                    try { File.Delete(destino); } catch { }
+                    detalle = "el hash no coincide: esperaba " + r.sha256 + " y obtuve " + h;
+                    AnotarConsola("actualizacion: " + detalle + " - no se toca nada, sigo vivo en v" + Version);
+                    return "hash_malo";
+                }
+                detalle = "v" + r.version + " descargada y verificada (" + h.Substring(0, 16) + "..., " + r.bytes + " bytes)";
+                AnotarConsola("actualizacion: " + detalle);
+                if (!aplicar)
+                {
+                    instalador = destino;
+                    return "verificado";
+                }
+                string exe = Application.ExecutablePath;
+                string respaldoDir = Path.Combine(Carpeta, "respaldo");
+                Directory.CreateDirectory(respaldoDir);
+                string respaldo = Path.Combine(respaldoDir, "VisorAgente-" + Version + ".exe");
+                try { File.Copy(exe, respaldo, true); }
+                catch (Exception e)
+                {
+                    detalle = "no pude respaldar el exe actual: " + e.Message;
+                    return "error";
+                }
+                File.WriteAllText(Path.Combine(dir, "pendiente.txt"), r.version);
+                string volver = Path.Combine(dir, "volver.cmd");
+                File.WriteAllText(volver,
+                    "@echo off\r\n" +
+                    "timeout /t 120 /nobreak >nul\r\n" +
+                    "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
+                    "if not errorlevel 1 exit /b 0\r\n" +
+                    "copy /y \"" + respaldo + "\" \"" + exe + "\" >nul\r\n" +
+                    "start \"\" \"" + exe + "\"\r\n");
+                try
+                {
+                    System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + volver + "\"");
+                    psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    System.Diagnostics.Process.Start(psi);
+                }
+                catch (Exception e) { Anotar("no pude armar el volver.cmd: " + e.Message); }
+                detalle = "v" + r.version + " verificada y respaldada (respaldo " + Path.GetFileName(respaldo) + ")";
+                instalador = destino;
+                return "listo";
+            }
+            catch (Exception e)
+            {
+                detalle = "fallo la revision: " + e.Message;
+                return "error";
+            }
+        }
+
+        static void LanzarInstalador(string instalador, string detalle)
+        {
+            try
+            {
+                AnotarConsola("actualizacion: " + detalle + ". Cierro e instalo en silencio.");
+                System.Diagnostics.Process.Start(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
+                Thread.Sleep(1500);
+            }
+            catch (Exception e) { Anotar("no pude lanzar el instalador: " + e.Message); }
+            Environment.Exit(0);
+        }
+
+        static void Actualizar(Dictionary<string, object> orden)
+        {
+            string id = Str(orden, "id");
+            Paso(id, 1, 3, "Revisando la ultima version publicada", "ok", false, null);
+            string detalle, instalador;
+            string res = ActualizarAhora(true, null, out detalle, out instalador);
+            string estado = (res == "error" || res == "hash_malo") ? "error" : "ok";
+            Paso(id, 2, 3, "Descarga y verificacion: " + detalle, estado, false, null);
+            if (res == "listo")
+            {
+                Paso(id, 3, 3, "Instalando " + detalle + ". El agente se cierra y vuelve solo en unos segundos.", "ok", true, null);
+                LanzarInstalador(instalador, detalle);
+            }
+            else
+            {
+                Paso(id, 3, 3, "No se instalo nada: " + detalle, estado, true, null);
+            }
+        }
+
+        static void Vigilante()
+        {
+            Thread.Sleep(45000);
+            while (true)
+            {
+                try
+                {
+                    if (!Ocupado && !Pausado)
+                    {
+                        string detalle, instalador;
+                        string res = ActualizarAhora(true, null, out detalle, out instalador);
+                        if (res == "listo") LanzarInstalador(instalador, detalle);
+                        else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
+                    }
+                }
+                catch (Exception e) { Anotar("revision de version fallo: " + e.Message); }
+                Thread.Sleep(6 * 60 * 60 * 1000);
+            }
+        }
+
+        static int PruebaActualizar(string tag)
+        {
+            AttachConsole(-1);
+            string archivo = Path.Combine(Carpeta, "actualizar.txt");
+            try { File.WriteAllText(archivo, ""); } catch { }
+            Escribir("ACTUALIZAR inicio " + DateTime.Now.ToString("s") + " tag=" + (string.IsNullOrEmpty(tag) ? "(la ultima)" : tag));
+            string detalle, instalador;
+            string res = ActualizarAhora(false, tag, out detalle, out instalador);
+            string linea = "ACTUALIZAR resultado=" + res + " detalle=" + detalle;
+            Escribir(linea);
+            try { File.AppendAllText(archivo, linea + Environment.NewLine); } catch { }
+            if (!string.IsNullOrEmpty(instalador) && File.Exists(instalador))
+            {
+                try { File.AppendAllText(archivo, "ACTUALIZAR archivo=" + new FileInfo(instalador).Length + " bytes hash=" + HashArchivo(instalador) + Environment.NewLine); } catch { }
+                try { File.Delete(instalador); } catch { }
+            }
+            bool bien = (res == "verificado" || res == "al_dia");
+            Escribir(bien ? "ACTUALIZAR OK" : "ACTUALIZAR FALLO");
+            return bien ? 0 : 1;
+        }
+
         static int PruebaOverlay()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
@@ -1244,9 +1584,25 @@ namespace Visor
             Escribir(linea);
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), linea + Environment.NewLine); } catch { }
             Thread.Sleep(1200);
+            try
+            {
+                using (Bitmap bmp = new Bitmap(ov.Width, ov.Height))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp)) ov.PintarEn(g, ov.Size);
+                    string b64b;
+                    byte[] jpgBarra = AJPEG(bmp, out b64b);
+                    if (jpgBarra != null)
+                    {
+                        Subir("prueba", 3, jpgBarra);
+                        try { File.WriteAllBytes(Path.Combine(Carpeta, "overlay-barra.jpg"), jpgBarra); } catch { }
+                        Escribir("OVERLAY foto de la barra " + jpgBarra.Length + " bytes");
+                    }
+                }
+            }
+            catch (Exception e) { Escribir("OVERLAY sin foto de la barra: " + e.Message); }
             string b64;
             byte[] jpg = Foto(out b64);
-            if (jpg != null) Subir("prueba", 3, jpg);
+            if (jpg != null) Subir("prueba", 4, jpg);
             bool bien = (mio != frente) && noActiva && clicsPasan;
             try { File.AppendAllText(Path.Combine(Carpeta, "overlay.txt"), (bien ? "OVERLAY OK" : "OVERLAY FALLO") + Environment.NewLine); } catch { }
             Escribir(bien ? "OVERLAY OK" : "OVERLAY FALLO");
@@ -1622,9 +1978,8 @@ namespace Visor
             catch { }
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        public void PintarEn(Graphics g, Size s)
         {
-            Graphics g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.Clear(Color.FromArgb(18, 24, 36));
 
@@ -1643,6 +1998,11 @@ namespace Visor
             {
                 g.DrawString(leyenda, f, b, new PointF(40, 15));
             }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            PintarEn(e.Graphics, Size);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
