@@ -37,6 +37,8 @@ jobs:
           if (Test-Path $f) { Get-Content $f } else { throw "no se escribio selftest.txt" }
           if ($p.ExitCode -ne 0) { throw "el selftest fallo con codigo $($p.ExitCode)" }
           if ((Get-Content $f -Raw) -notmatch 'SELFTEST OK') { throw "el selftest no dijo OK" }
+          "### Salida del selftest" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el registro de la tarea de inicio
         shell: pwsh
@@ -48,6 +50,7 @@ jobs:
           if (Test-Path $r) { Get-Content $r }
           schtasks /Query /TN "Visor agente" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada" }
+          schtasks /Query /TN "Visor agente" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           schtasks /Delete /TN "Visor agente" /F
 
       - name: Instalar Inno Setup
