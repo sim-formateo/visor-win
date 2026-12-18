@@ -171,28 +171,33 @@ jobs:
 
           # La terna: arrancar el agente instalado y comprobar en el portal que el
           # renglon, la linea de arranque y el binario dicen lo mismo.
-          $agente = Join-Path $env:LOCALAPPDATA 'Programs\Visor\VisorAgente.exe'
-          if (!(Test-Path $agente)) { $agente = Join-Path ${env:ProgramFiles} 'Visor\VisorAgente.exe' }
-          if (!(Test-Path $agente)) { throw "no encuentro el VisorAgente.exe instalado" }
-          Write-Host "arrancando $agente"
-          Start-Process -FilePath $agente
-          Start-Sleep -Seconds 12
-          $s = $null
-          Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"Visor-Azul-2026"}' -ContentType 'application/json' -SessionVariable s | Out-Null
-          $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
-          $yo = $est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }
-          if (!$yo) { throw "el agente instalado no aparece en el portal" }
-          Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
-          $log = ($yo.log | Select-Object -Last 1).l
-          Write-Host "TERNA log=$log"
-          "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          if ($yo.ver -ne '2.1.6') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.6" }
-          if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
-          if ($log -notmatch 'arranque v2\.1\.6') { throw "la linea de arranque no dice v2.1.6: $log" }
-          $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
-          Write-Host "instancias vivas: $vivos"
-          if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
+          try {
+            $agente = Join-Path $env:LOCALAPPDATA 'Programs\Visor\VisorAgente.exe'
+            if (!(Test-Path $agente)) { $agente = Join-Path ${env:ProgramFiles} 'Visor\VisorAgente.exe' }
+            if (!(Test-Path $agente)) { throw "no encuentro el VisorAgente.exe instalado" }
+            Write-Host "arrancando $agente"
+            Start-Process -FilePath $agente
+            Start-Sleep -Seconds 12
+            $s = $null
+            Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"Visor-Azul-2026"}' -ContentType 'application/json' -SessionVariable s | Out-Null
+            $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
+            $yo = $est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }
+            if (!$yo) { throw "el agente instalado no aparece en el portal" }
+            Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
+            $log = ($yo.log | Select-Object -Last 1).l
+            Write-Host "TERNA log=$log"
+            "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            if ($yo.ver -ne '2.1.6') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.6" }
+            if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
+            if ($log -notmatch 'arranque v2\.1\.6') { throw "la linea de arranque no dice v2.1.6: $log" }
+            $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
+            Write-Host "instancias vivas: $vivos"
+            if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
+          } catch {
+            Write-Host ("::error::terna: " + $_.Exception.Message)
+            throw
+          }
           Write-Host "acceso de inicio: $lnk"
           schtasks /Delete /TN "Visor agente" /F
           schtasks /Delete /TN "Visor consola" /F
