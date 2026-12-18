@@ -1753,9 +1753,17 @@ namespace Visor
             try
             {
                 System.Diagnostics.Process.Start("msedge.exe", "--new-window --start-maximized https://mauricio-pachangas.pages.dev");
-                edge = true;
-                for (int i = 0; i < 90; i++) { Application.DoEvents(); Thread.Sleep(100); }
-                Escribir("FONDO edge abierto");
+                for (int i = 0; i < 400; i++)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(100);
+                    if (i > 60 && System.Diagnostics.Process.GetProcessesByName("msedge").Length > 0 && i % 20 == 0)
+                    {
+                        if (i >= 200) break;
+                    }
+                }
+                edge = System.Diagnostics.Process.GetProcessesByName("msedge").Length > 0;
+                Escribir("FONDO edge procesos=" + System.Diagnostics.Process.GetProcessesByName("msedge").Length);
             }
             catch (Exception e) { Escribir("FONDO edge no se pudo abrir: " + e.Message); }
 
