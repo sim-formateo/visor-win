@@ -23,10 +23,13 @@ function render(){
       var ses='';
       if(a.sesion==='bloqueada'){ses='<span class="pill aviso">sesion bloqueada</span>'}
       else if(a.sesion==='abierta'){ses='<span class="pill">sesion abierta</span>'}
-      return '<div class="maq"><div style="min-width:0"><div style="font-size:13px">'+esc(a.name)+'</div><div class="small">'+esc(a.os||'')+'</div></div><div style="display:flex;gap:6px;align-items:center">'+ses+'<span class="pill '+cls+'">'+est+'</span><button class="pill btn-mini" data-pausar="'+esc(a.id)+'" data-valor="'+(a.paused?0:1)+'">'+acc+'</button></div></div>'
+      var olv=a.online?'':'<button class="pill btn-mini" data-olvidar="'+esc(a.id)+'">olvidar</button>';
+      return '<div class="maq"><div style="min-width:0"><div style="font-size:13px">'+esc(a.name)+'</div><div class="small">'+esc(a.os||'')+'</div></div><div style="display:flex;gap:6px;align-items:center">'+ses+'<span class="pill '+cls+'">'+est+'</span>'+olv+'<button class="pill btn-mini" data-pausar="'+esc(a.id)+'" data-valor="'+(a.paused?0:1)+'">'+acc+'</button></div></div>'
     }).join('');
     var bs=$('agents').querySelectorAll('[data-pausar]');
     for(var i=0;i<bs.length;i++){bs[i].onclick=function(){pausar(this.getAttribute('data-pausar'),this.getAttribute('data-valor')==='1')}}
+    var os=$('agents').querySelectorAll('[data-olvidar]');
+    for(var k=0;k<os.length;k++){os[k].onclick=function(){olvidar(this.getAttribute('data-olvidar'))}}
   }else{
     $('agents').innerHTML='<div class="small">Ninguna maquina conectada. Enciende el widget en la PC y espera unos segundos.</div>';
   }
@@ -45,6 +48,7 @@ function render(){
     $('orders').innerHTML='<div class="small">Sin ejecuciones todavia.</div>'
   }
 }
+async function olvidar(id){try{await fetch('/api/olvidar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent:id})})}catch(e){}load()}
 async function pausar(id,v){try{await fetch('/api/pause',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent:id,paused:v})})}catch(e){}load()}
 async function lanzar(accion){
   var a=$('agent').value;

@@ -8,6 +8,7 @@ export async function rutasAgente(p, req, env) {
     const id = String(b.id || "").slice(0, 64);
     if (!id) return json({ error: "sin id" }, 400);
     const now = Date.now();
+    if (b.selftest === true) return json({ order: null, selftest: true });
 
     // registro de la maquina: clave compartida, la escriben solo los agentes
     const e0 = await estado(env);

@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.0.1";
+        public static string Version = "2.0.2";
 
         [STAThread]
         static void Main(string[] args)
@@ -107,7 +107,7 @@ namespace Visor
             Escribir("SELFTEST equipo " + Equipo + " id " + Id);
             try
             {
-                string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(Environment.OSVersion.VersionString) + "\",\"ver\":\"" + Version + "\",\"paused\":false}";
+                string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(Environment.OSVersion.VersionString) + "\",\"ver\":\"" + Version + "\",\"selftest\":true,\"paused\":false}";
                 string resp = Post(Servidor + "/a/poll", cuerpo, 30000);
                 Escribir("SELFTEST respuesta " + Corto(resp));
                 string st = "conectado " + DateTime.Now.ToString("HH:mm:ss") + " (selftest)";
@@ -411,8 +411,8 @@ namespace Visor
             }
             catch (Exception e)
             {
-                UltimoError = e.Message;
-                Anotar("captura fallo (CopyFromScreen): " + e.Message);
+                UltimoError = "CopyFromScreen " + e.GetType().Name + " 0x" + e.HResult.ToString("X8") + ": " + e.Message;
+                Anotar("captura fallo (CopyFromScreen): " + UltimoError);
             }
             try
             {
@@ -425,8 +425,9 @@ namespace Visor
             }
             catch (Exception e2)
             {
-                if (UltimoError.Length == 0) UltimoError = e2.Message;
-                Anotar("captura fallo (BitBlt): " + e2.Message);
+                string b = "BitBlt " + e2.GetType().Name + " 0x" + e2.HResult.ToString("X8") + ": " + e2.Message;
+                UltimoError = (UltimoError.Length == 0) ? b : (UltimoError + " | " + b);
+                Anotar("captura fallo (BitBlt): " + b);
                 return null;
             }
         }

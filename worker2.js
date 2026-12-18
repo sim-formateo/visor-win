@@ -93,6 +93,15 @@ export default {
       return json({ ok: true, order: ord });
     }
 
+    if (p === "/api/olvidar" && req.method === "POST") {
+      if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
+      const b = await req.json().catch(() => ({}));
+      const id = String(b.agent || "");
+      const e = await estado(env);
+      if (id && (e.agents || {})[id]) { delete e.agents[id]; await kv.put("estado", JSON.stringify(e)); }
+      return json({ ok: true });
+    }
+
     if (p === "/api/pause" && req.method === "POST") {
       if (!(await auth(req, env))) return json({ error: "no autorizado" }, 401);
       const b = await req.json().catch(() => ({}));
