@@ -19,6 +19,14 @@ async function auth(req, env) {
   return t ? (await K(env).get("sess:" + t)) === "1" : false;
 }
 
+// Une la orden inmutable con lo que el agente fue reportando.
+async function juntar(kv, id) {
+  const base = await kv.get("ord:" + id, "json");
+  if (!base) return null;
+  const paso = (await kv.get("paso:" + id, "json")) || { status: base.status, steps: [] };
+  return { ...base, status: paso.status || base.status, steps: paso.steps || [] };
+}
+
 export default {
   async fetch(req, env) {
     const u = new URL(req.url), p = u.pathname;
@@ -60,9 +68,14 @@ export default {
       const agents = Object.values(e.agents || {})
         .filter((a) => now - Number(a.last || 0) < 600000)
         .map((a) => ({ ...a, online: now - a.last < 180000 }));
-      const orders = (e.orders || [])
-        .filter((o) => !(o.status === "queued" && now - Number(o.created || 0) > 600000))
-        .slice(0, 4);
+      const ids = (await kv.get("ultimas", "json")) || [];
+      const orders = [];
+      for (const id of ids.slice(0, 4)) {
+        const o = await juntar(kv, id);
+        if (!o) continue;
+        if (o.status === "queued" && now - Number(o.created || 0) > 600000) continue;
+        orders.push(o);
+      }
       return json({ agents, orders, now });
     }
 
@@ -72,11 +85,10 @@ export default {
       const ag = String(b.agent || ""), ac = String(b.action || "peticion").slice(0, 30);
       if (!ag) return json({ error: "falta agente" }, 400);
       const id = "o" + Date.now().toString(36);
-      const ord = { id, agent: ag, action: ac, prompt: String(b.prompt || "").slice(0, 600), status: "queued", created: Date.now(), steps: [] };
-      const e = await estado(env);
-      e.orders = [ord, ...(e.orders || [])].slice(0, 4);
-      await kv.put("estado", JSON.stringify(e));
-      await kv.put("order:" + id, JSON.stringify(ord), { expirationTtl: 3600 });
+      const ord = { id, agent: ag, action: ac, prompt: String(b.prompt || "").slice(0, 600), status: "queued", created: Date.now() };
+      await kv.put("ord:" + id, JSON.stringify(ord), { expirationTtl: 21600 });
+      const prev = (await kv.get("ultimas", "json")) || [];
+      await kv.put("ultimas", JSON.stringify([id, ...prev].slice(0, 6)));
       await kv.put("pend:" + ag, id, { expirationTtl: 3600 });
       return json({ ok: true, order: ord });
     }
@@ -98,6 +110,7 @@ export default {
     if (p === "/" || p === "/index.html") {
       return new Response((await auth(req, env)) ? PORTAL : LOGIN, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
+
     return new Response("no encontrado", { status: 404 });
-  },
+  }
 };
