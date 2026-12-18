@@ -1593,20 +1593,31 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(340, 58);
+            Size = new Size(360, 58);
             BackColor = Color.FromArgb(18, 24, 36);
             Opacity = 0.93;
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 26);
 
+            Label punto = new Label();
+            punto.AutoSize = false;
+            punto.TextAlign = ContentAlignment.MiddleCenter;
+            punto.Font = new Font("Segoe UI", 12f);
+            punto.ForeColor = Color.FromArgb(80, 220, 140);
+            punto.BackColor = Color.FromArgb(18, 24, 36);
+            punto.Location = new Point(10, 12);
+            punto.Size = new Size(26, 32);
+            punto.Text = "\u25CF";
+            Controls.Add(punto);
+
             texto = new Label();
             texto.AutoSize = false;
             texto.TextAlign = ContentAlignment.MiddleLeft;
-            texto.Font = new Font("Segoe UI", 10f);
-            texto.ForeColor = Color.FromArgb(235, 240, 250);
-            texto.BackColor = Color.Transparent;
-            texto.Location = new Point(16, 8);
-            texto.Size = new Size(308, 42);
+            texto.Font = new Font("Segoe UI", 10.5f);
+            texto.ForeColor = Color.FromArgb(240, 245, 252);
+            texto.BackColor = Color.FromArgb(18, 24, 36);
+            texto.Location = new Point(42, 8);
+            texto.Size = new Size(288, 42);
             texto.Text = "escuchando";
             Controls.Add(texto);
 
