@@ -65,12 +65,14 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-plan' -PassThru -Wait
-          Write-Host "codigo de salida: $($p.ExitCode)"
-          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
-          if (Test-Path $f) { Get-Content $f -TotalCount 60 }
-          if ($p.ExitCode -ne 0) { throw "la prueba del plan fallo con codigo $($p.ExitCode)" }
           $pl = Join-Path $env:LOCALAPPDATA 'Visor\plan.txt'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-plan' -PassThru
+          if (-not $p.WaitForExit(150000)) { Write-Host "no salio en 150 s, lo mato"; try { $p.Kill() } catch {} }
+          Write-Host "codigo de salida: $($p.ExitCode)"
+          if (Test-Path $pl) { Write-Host "--- plan.txt ---"; Get-Content $pl }
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
+          if (Test-Path $f) { Write-Host "--- selftest.txt ---"; Get-Content $f -TotalCount 40 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del plan fallo con codigo $($p.ExitCode)" }
           if (!(Test-Path $pl)) { throw "no se escribio plan.txt" }
           if ((Get-Content $pl -Raw) -notmatch 'PLAN OK') { Get-Content $pl; throw "el plan no dijo OK" }
           Copy-Item (Join-Path $env:LOCALAPPDATA 'Visor\prueba-*.jpg') . -ErrorAction SilentlyContinue
