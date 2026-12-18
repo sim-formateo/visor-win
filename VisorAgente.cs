@@ -41,6 +41,7 @@ namespace Visor
             bool instalar = false;
             bool consola = false;
             bool plan = false;
+            bool overlayPrueba = false;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -50,6 +51,7 @@ namespace Visor
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
+                    if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
             }
@@ -67,6 +69,7 @@ namespace Visor
                 if (consola) { Consola(); return; }
                 if (selftest) { Environment.Exit(SelfTest()); return; }
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
+                if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
 
                 bool nuevo = false;
                 System.Threading.Mutex unico = new System.Threading.Mutex(true, "VisorAgenteUnico", out nuevo);
@@ -91,6 +94,12 @@ namespace Visor
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 W = new Ventana();
+                try
+                {
+                    Overlay ov = new Overlay();
+                    ov.Show();
+                }
+                catch (Exception e) { Anotar("no se pudo mostrar el overlay: " + e.Message); }
                 Application.Run(W);
             }
             catch (Exception e)
@@ -913,6 +922,8 @@ namespace Visor
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
+        static extern int GetWindowLong(IntPtr h, int indice);
+        [DllImport("user32.dll")]
         static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")]
         static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
@@ -1210,6 +1221,36 @@ namespace Visor
                 try { return Convert.ToInt32(v); } catch { }
             }
             return porDefecto;
+        }
+
+        static int PruebaOverlay()
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
+            AttachConsole(-1);
+            Escribir("OVERLAY inicio " + DateTime.Now.ToString("s"));
+            Overlay ov = new Overlay();
+            ov.Show();
+            Thread.Sleep(1500);
+            IntPtr mio = ov.Handle;
+            IntPtr frente = GetForegroundWindow();
+            int estilo = 0;
+            try { estilo = GetWindowLong(ov.Handle, -20); } catch { }
+            bool noActiva = (estilo & 0x08000000) != 0;
+            bool clicsPasan = (estilo & 0x00000020) != 0;
+            bool capa = (estilo & 0x00080000) != 0;
+            string linea = "OVERLAY ventana=" + mio + " frente=" + frente + " iguales=" + (mio == frente ? "si" : "no")
+                + " noactivate=" + (noActiva ? "si" : "no") + " clicstrough=" + (clicsPasan ? "si" : "no") + " layered=" + (capa ? "si" : "no")
+                + " posicion=" + ov.Location.X + "," + ov.Location.Y;
+            Escribir(linea);
+            try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), linea + Environment.NewLine); } catch { }
+            Thread.Sleep(1200);
+            string b64;
+            byte[] jpg = Foto(out b64);
+            if (jpg != null) Subir("prueba", 3, jpg);
+            bool bien = (mio != frente) && noActiva && clicsPasan;
+            try { File.AppendAllText(Path.Combine(Carpeta, "overlay.txt"), (bien ? "OVERLAY OK" : "OVERLAY FALLO") + Environment.NewLine); } catch { }
+            Escribir(bien ? "OVERLAY OK" : "OVERLAY FALLO");
+            return bien ? 0 : 1;
         }
 
         static int PruebaPlan()
@@ -1532,6 +1573,82 @@ namespace Visor
                 ENTRADA[] par = new ENTRADA[] { abajo, arriba };
                 SendInput(2, par, Marshal.SizeOf(typeof(ENTRADA)));
                 Thread.Sleep(8);
+            }
+        }
+    }
+
+
+    // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
+    // y deja pasar los clics. Es donde se avisa que escucha y donde se dibuja la flechita.
+    class Overlay : Form
+    {
+        Label texto;
+        Timer reloj;
+        int fase = 0;
+        public string Estado = "escuchando";
+
+        public Overlay()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            TopMost = true;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Size = new Size(340, 58);
+            BackColor = Color.FromArgb(18, 24, 36);
+            Opacity = 0.93;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 26);
+
+            texto = new Label();
+            texto.AutoSize = false;
+            texto.TextAlign = ContentAlignment.MiddleLeft;
+            texto.Font = new Font("Segoe UI", 10f);
+            texto.ForeColor = Color.FromArgb(235, 240, 250);
+            texto.BackColor = Color.Transparent;
+            texto.Location = new Point(16, 8);
+            texto.Size = new Size(308, 42);
+            texto.Text = "escuchando";
+            Controls.Add(texto);
+
+            reloj = new Timer();
+            reloj.Interval = 120;
+            reloj.Tick += new EventHandler(Pulso);
+            reloj.Start();
+        }
+
+        void Pulso(object o, EventArgs e)
+        {
+            fase++;
+            if (Estado != "escuchando") { texto.Text = Estado; return; }
+            string barras = "";
+            int nivel = (fase % 6);
+            string[] formas = new string[] { "▁▃▅▇", "▃▅▇▅", "▅▇▅▃", "▇▅▃▁", "▅▃▁▃", "▃▁▃▅" };
+            barras = formas[nivel];
+            texto.Text = "escuchando " + barras;
+        }
+
+        public void Poner(string estado)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<string>(Poner), new object[] { estado }); return; }
+                Estado = estado;
+                texto.Text = estado;
+            }
+            catch { }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
+                cp.ExStyle |= 0x00000020; // WS_EX_TRANSPARENT: los clics pasan de largo
+                return cp;
             }
         }
     }
