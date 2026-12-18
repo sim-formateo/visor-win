@@ -1044,20 +1044,26 @@ namespace Visor
                 }
                 catch (Exception e) { ok = false; r = Corto(e.Message); }
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r + Environment.NewLine); } catch { }
-                Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
+                if (id != "local") Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
                 if (!ok)
                 {
-                    string b64f;
-                    byte[] jf = Foto(out b64f);
-                    if (jf != null) Subir(id, i + 2, jf);
-                    Paso(id, i + 2, total + 1, "Se detuvo aqui", "error", true, jf != null ? id + ":" + (i + 2) : null);
+                    if (id != "local")
+                    {
+                        string b64f;
+                        byte[] jf = Foto(out b64f);
+                        if (jf != null) Subir(id, i + 2, jf);
+                        Paso(id, i + 2, total + 1, "Se detuvo aqui", "error", true, jf != null ? id + ":" + (i + 2) : null);
+                    }
                     return;
                 }
             }
-            string b64;
-            byte[] jpg = Foto(out b64);
-            if (jpg != null) Subir(id, total + 1, jpg);
-            Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
+            if (id != "local")
+            {
+                string b64;
+                byte[] jpg = Foto(out b64);
+                if (jpg != null) Subir(id, total + 1, jpg);
+                Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
+            }
         }
 
         static int Num(Dictionary<string, object> d, string k, int porDefecto)
