@@ -716,8 +716,58 @@ namespace Visor
                 int p = Puntaje(l[i].nombre, q);
                 if (p > mejorP) { mejorP = p; mejor = l[i]; }
             }
-            if (mejorP < 45) return null;
-            return mejor;
+            if (mejorP >= 45) return mejor;
+            string[] exes = ExesDe(q);
+            for (int i = 0; i < exes.Length; i++)
+            {
+                string ruta = RutaDeExe(exes[i]);
+                if (ruta.Length > 0)
+                {
+                    App b = new App();
+                    b.nombre = consulta;
+                    b.ruta = ruta;
+                    b.aumid = false;
+                    return b;
+                }
+            }
+            return null;
+        }
+
+        static string[] ExesDe(string q)
+        {
+            if (q == "bloc de notas" || q == "notepad" || q == "notas" || q == "bloc") return new string[] { "notepad.exe" };
+            if (q == "paint" || q == "mspaint") return new string[] { "mspaint.exe" };
+            if (q == "word" || q == "winword") return new string[] { "winword.exe" };
+            if (q == "excel") return new string[] { "excel.exe" };
+            if (q == "powerpoint") return new string[] { "powerpnt.exe" };
+            if (q == "calculadora" || q == "calc" || q == "calculator") return new string[] { "calc.exe" };
+            if (q == "explorador" || q == "explorer" || q == "explorador de archivos") return new string[] { "explorer.exe" };
+            return new string[0];
+        }
+
+        static string RutaDeExe(string exe)
+        {
+            try
+            {
+                Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exe);
+                if (k != null)
+                {
+                    object v = k.GetValue("");
+                    if (v != null)
+                    {
+                        string p = Convert.ToString(v).Trim('"');
+                        if (File.Exists(p)) return p;
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                string p2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exe);
+                if (File.Exists(p2)) return p2;
+            }
+            catch { }
+            return "";
         }
 
         static string CorrerTexto(string exe, string args, int ms)
@@ -778,38 +828,36 @@ namespace Visor
             return mejor;
         }
 
+        static AutomationElement ultimaVentana = null;
+
         static string AbrirApp(string app)
         {
             App a = Resolver(app);
-            if (a == null) return "no encontre ninguna aplicacion que se llame " + app;
+            if (a == null) throw new Exception("no encontre ninguna aplicacion que se llame " + app);
             if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
             else System.Diagnostics.Process.Start(a.ruta);
-            IntPtr h = EsperarVentana(a.nombre, 20000);
-            if (h == IntPtr.Zero) return "lance " + a.nombre + " pero no aparecio su ventana en 20 s";
+            AutomationElement w = EsperarVentana(a.nombre, 20000);
+            if (w == null) throw new Exception("lance " + a.nombre + " pero no aparecio su ventana en 20 s");
+            ultimaVentana = w;
+            IntPtr h = new IntPtr(0);
+            try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
             TraerAlFrente(h);
-            return "abri " + a.nombre;
+            string titulo = "";
+            try { titulo = w.Current.Name; } catch { }
+            return "abri " + a.nombre + " (" + titulo + ")";
         }
 
-        static IntPtr EsperarVentana(string nombre, int ms)
+        static AutomationElement EsperarVentana(string nombre, int ms)
         {
             int fin = Environment.TickCount + ms;
             while (Environment.TickCount < fin)
             {
                 AutomationElement w = null;
                 try { w = BuscarVentana(nombre); } catch { }
-                if (w != null)
-                {
-                    if (w != null)
-                    {
-                        IntPtr h = (IntPtr)0;
-                        try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-                        if (h != IntPtr.Zero) return h;
-                        return new IntPtr(1);
-                    }
-                }
+                if (w != null) return w;
                 Thread.Sleep(700);
             }
-            return IntPtr.Zero;
+            return null;
         }
 
         static void TraerAlFrente(IntPtr h)
@@ -827,7 +875,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = BuscarVentana(ventana);
+                AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = BuscarControl(w, nombre);
                 if (e == null) throw new Exception("no encontre un control llamado " + nombre);
@@ -849,7 +897,7 @@ namespace Visor
                 AutomationElement destino = null;
                 if (!string.IsNullOrEmpty(campo))
                 {
-                    AutomationElement w = BuscarVentana(ventana);
+                    AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                     if (w == null) throw new Exception("no encontre la ventana " + ventana);
                     destino = BuscarControl(w, campo);
                     if (destino == null) throw new Exception("no encontre el campo " + campo);
@@ -875,7 +923,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = BuscarVentana(ventana);
+                AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 StringBuilder sb = new StringBuilder();
                 Volcar(w, sb, 0, 4);
@@ -912,7 +960,7 @@ namespace Visor
         {
             return ConTope(delegate()
             {
-                AutomationElement w = BuscarVentana(ventana);
+                AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = string.IsNullOrEmpty(elemento) ? w : BuscarControl(w, elemento);
                 if (e == null) throw new Exception("no encontre el area " + elemento);
@@ -992,9 +1040,9 @@ namespace Visor
             Dictionary<string, object> orden = new Dictionary<string, object>();
             orden["id"] = "local";
             List<object> pasos = new List<object>();
-            Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "bloc de notas"; pasos.Add(p1);
+            Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "notepad"; pasos.Add(p1);
             Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola"; pasos.Add(p2);
-            Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = "bloc de notas"; pasos.Add(p3);
+            Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = ""; pasos.Add(p3);
             orden["pasos"] = pasos.ToArray();
             int antes = 0;
             try { antes = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")).Length; } catch { }
