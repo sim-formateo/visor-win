@@ -567,28 +567,37 @@ namespace Visor
             mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
         }
 
-        static void Mover(int x, int y)
+        static void Raton(uint banderas, int x, int y)
         {
             Rectangle v = SystemInformation.VirtualScreen;
-            int ax = (int)((x - v.Left) * 65535L / Math.Max(1, v.Width));
-            int ay = (int)((y - v.Top) * 65535L / Math.Max(1, v.Height));
-            mouse_event(0x0001 | 0x8000, ax, ay, 0, IntPtr.Zero);
+            ENTRADA e = new ENTRADA();
+            e.type = 0;
+            e.mi.dx = (int)((x - v.Left) * 65535L / Math.Max(1, v.Width));
+            e.mi.dy = (int)((y - v.Top) * 65535L / Math.Max(1, v.Height));
+            e.mi.dwFlags = banderas;
+            ENTRADA[] a = new ENTRADA[] { e };
+            SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
+        }
+
+        static void Mover(int x, int y)
+        {
+            Raton(0x0001 | 0x8000, x, y);
         }
 
         static void Arrastrar(int x1, int y1, int x2, int y2)
         {
-            Mover(x1, y1);
-            Thread.Sleep(250);
-            mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
-            Thread.Sleep(250);
-            for (int i = 1; i <= 24; i++)
+            Raton(0x0001 | 0x8000, x1, y1);
+            Thread.Sleep(300);
+            Raton(0x0002, x1, y1);
+            Thread.Sleep(300);
+            for (int i = 1; i <= 20; i++)
             {
-                Mover(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24);
-                Thread.Sleep(40);
+                Raton(0x0001 | 0x8000, x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20);
+                Thread.Sleep(50);
             }
+            Thread.Sleep(300);
+            Raton(0x0004, x2, y2);
             Thread.Sleep(250);
-            mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
-            Thread.Sleep(200);
         }
 
         static string ConTope(Func<string> f, int ms, string que)
@@ -996,9 +1005,20 @@ namespace Visor
                     if (leido != null && leido.IndexOf(texto) >= 0) return "escribi y verifique " + texto.Length + " caracteres en el campo";
                     throw new Exception("escribi en el campo pero no se leyo de vuelta");
                 }
-                TeclearTexto(texto);
+                System.Windows.Rect rr = destino.Current.BoundingRectangle;
+                if (rr.Width > 2 && rr.Height > 2) Clic((int)(rr.Left + rr.Width / 2), (int)(rr.Top + rr.Height / 2));
                 Thread.Sleep(300);
-                return "escribi " + texto.Length + " caracteres a teclas (sin campo que se pueda leer de vuelta)";
+                TeclearTexto(texto);
+                Thread.Sleep(400);
+                string visto = "";
+                try
+                {
+                    object tp;
+                    if (destino.TryGetCurrentPattern(TextPattern.Pattern, out tp)) visto = ((TextPattern)tp).DocumentRange.GetText(400);
+                }
+                catch { }
+                if (visto != null && visto.IndexOf(texto) >= 0) return "escribi y verifique " + texto.Length + " caracteres";
+                throw new Exception("teclee pero el texto no aparece en el campo");
             }, 15000, "la ventana");
         }
 
