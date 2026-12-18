@@ -30,7 +30,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
-        public static string Version = "2.1.0";
+        public static string Version = "2.1.1";
 
         [STAThread]
         static void Main(string[] args)

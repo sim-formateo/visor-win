@@ -1,0 +1,104 @@
+name: build-installer
+
+on:
+  push:
+    paths:
+      - "VisorAgente.cs"
+      - "visor.iss"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar el agente
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
+          & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+            /r:System.Web.Extensions.dll /r:System.Management.dll VisorAgente.cs
+          if ($LASTEXITCODE -ne 0) { throw "csc fallo con codigo $LASTEXITCODE" }
+          Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
+
+      - name: Probar el binario contra el portal (selftest)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--selftest' -PassThru -Wait
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
+          Write-Host "codigo de salida: $($p.ExitCode)"
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio selftest.txt" }
+          if ($p.ExitCode -ne 0) { throw "el selftest fallo con codigo $($p.ExitCode)" }
+          if ((Get-Content $f -Raw) -notmatch 'SELFTEST OK') { throw "el selftest no dijo OK" }
+          "### Salida del selftest" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Probar el registro de la tarea de inicio
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--instalar' -PassThru -Wait
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
+          if (Test-Path $f) { Get-Content $f }
+          $r = Join-Path $env:LOCALAPPDATA 'Visor\resultado.txt'
+          if (Test-Path $r) { Get-Content $r }
+          schtasks /Query /TN "Visor agente" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada" }
+          schtasks /Query /TN "Visor agente" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          schtasks /Query /TN "Visor consola" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada" }
+          schtasks /Delete /TN "Visor agente" /F
+          schtasks /Delete /TN "Visor consola" /F
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compilar el instalador
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          & $iscc "visor.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
+          Get-ChildItem dist
+          if (!(Test-Path "dist/VisorSetup-2.1.1.exe")) { throw "no se genero dist/VisorSetup-2.1.1.exe" }
+
+      - name: Instalar el instalador en silencio y comprobar las tareas
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\VisorSetup-2.1.1.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "codigo del instalador: $($p.ExitCode)"
+          $r = Join-Path $env:LOCALAPPDATA 'Visor\resultado.txt'
+          if (Test-Path $r) { Get-Content $r } else { throw "el instalador no escribio resultado.txt" }
+          "### resultado.txt del instalador" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $r | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          schtasks /Query /TN "Visor agente" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada por el instalador" }
+          schtasks /Query /TN "Visor consola" /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada por el instalador" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Visor.lnk'
+          if (!(Test-Path $lnk)) { throw "el instalador no creo el acceso de inicio" }
+          Write-Host "acceso de inicio: $lnk"
+          schtasks /Delete /TN "Visor agente" /F
+          schtasks /Delete /TN "Visor consola" /F
+
+      - name: Guardar el EXE como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: VisorSetup
+          path: dist/VisorSetup-2.1.1.exe
+
+      - name: Publicar el EXE como release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: Visor 2.0.${{ github.run_number }}
+          body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
+          fail_on_unmatched_files: true
+          files: dist/VisorSetup-2.1.1.exe
