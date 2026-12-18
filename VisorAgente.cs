@@ -528,7 +528,7 @@ namespace Visor
                 catch (Exception e)
                 {
                     fallos++;
-                    Estado("sin conexion: " + Corto(e.Message));
+                    Estado("sin conexión con el portal; reintentando");
                     if (fallos == 3 && W != null) W.CambiarEstado("sin conexión temporal: reintentando");
                     if (fallos % 12 == 0) Anotar("poll fallo " + fallos + " veces: " + e.Message);
                     Thread.Sleep(Math.Min(60000, 5000 * fallos));
