@@ -413,8 +413,16 @@ jobs:
             Write-Host "TERNA arranque=$arranque"
             if ($arranque -notmatch ('arranque v' + [regex]::Escape($esperada))) { throw "la linea de arranque no dice v$esperada : $arranque" }
             if ($arranque -notmatch 'Windows') { throw "la linea de arranque no dice el sistema: $arranque" }
-            $conectado = $lineas | Where-Object { $_ -match 'conectado \d\d:\d\d:\d\d' } | Select-Object -Last 1
-            if (!$conectado) { throw "el agente no escribio 'conectado': no hay prueba de que hablo con el portal" }
+            # El agente sondea cada 5 s: se le da hasta 90 s para que escriba su primera
+            # conexion, en vez de leer una sola vez y darlo por fallido.
+            $conectado = $null
+            for ($k = 1; $k -le 18; $k++) {
+              $lineas = @(Get-Content $logAgente -Tail 800)
+              $conectado = $lineas | Where-Object { $_ -match 'conectado \d\d:\d\d:\d\d' } | Select-Object -Last 1
+              if ($conectado) { break }
+              Start-Sleep -Seconds 5
+            }
+            if (!$conectado) { throw "el agente no escribio 'conectado' en 90 s: no hay prueba de que hablo con el portal" }
             $hora = [regex]::Match($conectado, 'conectado (\d\d:\d\d:\d\d)').Groups[1].Value
             $t = [datetime]::ParseExact($hora, 'HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
             $ahora = Get-Date
