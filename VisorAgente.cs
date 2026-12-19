@@ -1110,6 +1110,43 @@ namespace Visor
             return null;
         }
 
+        // Busca en TODAS las ventanas abiertas (no solo la de al frente) una que tenga
+        // un boton de cerrar aviso. Sirve para cuando el aviso queda detras: se prueba
+        // primero la ventana al frente y despues las demas, de la mas nueva a la mas vieja.
+        internal static AutomationElement VentanaConBotonDeCerrar(out string boton)
+        {
+            boton = "";
+            AutomationElement raiz = AutomationElement.RootElement;
+            int yo = System.Diagnostics.Process.GetCurrentProcess().Id;
+            AutomationElementCollection todas = raiz.FindAll(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+            List<AutomationElement> orden = new List<AutomationElement>();
+            try
+            {
+                AutomationElement fg = AutomationElement.FromHandle(GetForegroundWindow());
+                if (fg != null) orden.Add(fg);
+            }
+            catch { }
+            for (int i = 0; i < todas.Count; i++)
+            {
+                AutomationElement e = todas[i];
+                int pid = 0;
+                try { pid = e.Current.ProcessId; } catch { continue; }
+                if (pid == yo) continue;
+                bool repetida = false;
+                for (int k = 0; k < orden.Count; k++) if (orden[k] == e) { repetida = true; break; }
+                if (!repetida) orden.Add(e);
+            }
+            for (int i = 0; i < orden.Count; i++)
+            {
+                string n = "";
+                AutomationElement b = null;
+                try { b = BotonDeCerrar(orden[i], out n); } catch { }
+                if (b != null) { boton = n; return orden[i]; }
+            }
+            return null;
+        }
+
         internal static AutomationElement ultimaVentana = null;
 
         internal static string AbrirApp(string app)
@@ -2667,6 +2704,14 @@ namespace Visor
                     string nombre = "";
                     AutomationElement b = null;
                     try { b = BotonDeCerrar(w, out nombre); } catch { }
+                    if (b == null)
+                    {
+                        // El aviso puede estar detras: se busca en todas las ventanas.
+                        string donde = "";
+                        AutomationElement otraVentana = null;
+                        try { otraVentana = VentanaConBotonDeCerrar(out donde); } catch { }
+                        if (otraVentana != null) { w = otraVentana; nombre = donde; b = BotonDeCerrar(w, out nombre); diario.Add("el aviso estaba en otra ventana"); }
+                    }
                     if (b != null)
                     {
                         acciones++;
