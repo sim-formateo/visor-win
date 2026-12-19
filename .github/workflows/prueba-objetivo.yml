@@ -66,3 +66,30 @@ jobs:
           name: objetivo
           path: objetivo-*.jpg
           if-no-files-found: warn
+      - name: Probar la actualizacion automatica contra el release publicado
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          # Se corre sobre una copia aparte: el exe se reemplaza a si mismo.
+          $dir = Join-Path $env:TEMP 'act'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item VisorAgente.exe (Join-Path $dir 'VisorAgente.exe') -Force
+          $antes = (Get-Item (Join-Path $dir 'VisorAgente.exe')).VersionInfo.FileVersion
+          Write-Host "version antes: $antes"
+          $p = Start-Process -FilePath (Join-Path $dir 'VisorAgente.exe') -ArgumentList @('--prueba-aplicar','v2.1.18') -PassThru -Wait
+          Write-Host "codigo de salida: $($p.ExitCode)"
+          # El reemplazo lo hace un .cmd que espera 3 s, mueve los archivos y arranca
+          # el nuevo: se le da tiempo y se comprueba la version del archivo en disco.
+          $bien = $false
+          for ($k = 1; $k -le 12; $k++) {
+            Start-Sleep -Seconds 5
+            $ahora = (Get-Item (Join-Path $dir 'VisorAgente.exe')).VersionInfo.FileVersion
+            Write-Host "lectura $k: version en disco = $ahora"
+            if ($ahora -like '2.1.18*') { $bien = $true; break }
+          }
+          Get-Process VisorAgente -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          "### actualizacion automatica" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "version antes: $antes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "version despues: $((Get-Item (Join-Path $dir 'VisorAgente.exe')).VersionInfo.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (-not $bien) { throw "la app no se actualizo sola al release publicado" }
+          "se actualizo sola: $antes -> 2.1.18" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
