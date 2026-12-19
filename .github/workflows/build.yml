@@ -205,7 +205,7 @@ jobs:
             Write-Host "TERNA log=$log"
             "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            $mver = Select-String -Path visor.iss -Pattern 'MyAppVersion=([0-9.]+)'
+            $mver = Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)'
             $esperada = $mver.Matches[0].Groups[1].Value
             Write-Host "version esperada, leida de visor.iss: $esperada"
             if ($yo.ver -ne $esperada) { throw "el renglon dice $($yo.ver) y deberia decir $esperada" }
@@ -243,12 +243,12 @@ jobs:
         shell: pwsh
         run: |
           $actual = ''
-          $m = Select-String -Path visor.iss -Pattern 'MyAppVersion=([0-9.]+)'
+          $m = Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)'
           if ($m) { $actual = $m.Matches[0].Groups[1].Value }
           $antes = ''
           try {
             $prev = git show HEAD~1:visor.iss 2>$null
-            $m2 = ($prev | Select-String -Pattern 'MyAppVersion=([0-9.]+)')
+            $m2 = ($prev | Select-String -Pattern 'MyAppVersion\s*"?([0-9.]+)')
             if ($m2) { $antes = $m2.Matches[0].Groups[1].Value }
           } catch { }
           Write-Host "version en visor.iss: actual=$actual anterior=$antes"
