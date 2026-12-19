@@ -92,7 +92,19 @@ namespace Visor
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
-                    if (args[i] == "--probar-objetivo") { probarObjetivo = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) textoObjetivo = args[i + 1]; }
+                    if (args[i] == "--probar-objetivo")
+                    {
+                        // La orden viene con espacios: se toma todo lo que sigue hasta el
+                        // siguiente interruptor, no solo la primera palabra.
+                        probarObjetivo = true;
+                        textoObjetivo = "";
+                        int k = i + 1;
+                        while (k < args.Length && !args[k].StartsWith("--"))
+                        {
+                            textoObjetivo += (textoObjetivo.Length > 0 ? " " : "") + args[k];
+                            k++;
+                        }
+                    }
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
