@@ -64,11 +64,13 @@ jobs:
           if (-not $r) { throw "el servidor no contesta en el puerto 8787" }
           Write-Host "health: $r"
           # El panel pide clave: se lee del archivo que deja el servidor y se entra.
-          $clave = (Get-Content (Join-Path $env:ProgramData "VisorServidor\clave.txt") -Raw).Trim()
+          $clave = (Get-Content (Join-Path $env:ProgramData "VisorServidor\clave-inicial.txt") -Raw).Trim()
           Write-Host "clave leida: $($clave.Length) caracteres"
           $ses = $null
           Invoke-RestMethod -Uri "http://localhost:8787/api/login" -Method Post -Body (@{ pw = $clave } | ConvertTo-Json) -ContentType 'application/json' -SessionVariable ses | Out-Null
           try { Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10 | Out-Null; throw "el panel contesto SIN clave" } catch { Write-Host "sin clave no deja entrar: bien" }
+          # un intento con clave equivocada tiene que fallar y quedar anotado
+          try { Invoke-RestMethod -Uri "http://localhost:8787/api/login" -Method Post -Body '{"pw":"equivocada"}' -ContentType 'application/json' | Out-Null; throw "acepto una clave equivocada" } catch { Write-Host "clave equivocada rechazada: bien" }
           $st = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -WebSession $ses -TimeoutSec 10
           Write-Host "state: maquinas=$(@($st.agents).Count) ordenes=$(@($st.orders).Count) ipPublica=$($st.ipPublica) ipLocal=$($st.ipLocal)"
           if (-not $st.ipLocal) { throw "no dijo la ip local" }
@@ -83,6 +85,15 @@ jobs:
           $txt = Get-Content $leeme -Raw
           if ($txt -notmatch "COMO SE ENTRA") { throw "el LEEME no explica como se entra" }
           if ($txt -notmatch "localhost:8787") { throw "el LEEME no trae la direccion local" }
+          $seg = Join-Path $env:ProgramData "VisorServidor\seguridad.log"
+          if (!(Test-Path $seg)) { throw "no hay bitacora de seguridad" }
+          $lineas = Get-Content $seg
+          Write-Host "seguridad: $($lineas.Count) lineas"; $lineas | Select-Object -Last 6 | Write-Host
+          if (-not ($lineas -match "fallo")) { throw "no quedo anotado el intento fallido" }
+          if (-not ($lineas -match "entro")) { throw "no quedo anotado el acceso bueno" }
+          $claveGuardada = Get-Content (Join-Path $env:ProgramData "VisorServidor\clave.txt") -Raw
+          if ($claveGuardada -match [regex]::Escape($clave)) { throw "la clave quedo en texto plano en clave.txt" }
+          if ($claveGuardada -notmatch "\$") { throw "la clave no esta guardada con sal y hash" }
           Get-Content $leeme | Select-Object -First 12 | Write-Host
           # desinstalar y comprobar que no queda nada
           $u = "C:\Program Files\Visor Servidor\unins000.exe"

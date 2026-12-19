@@ -15,6 +15,7 @@ using System.Net.Sockets;
 static class Servidor
 {
     const string Version = "1.0.1";
+    const int Iteraciones = 120000;
     static string Puerto = "8787";
     static string Carpeta = "";
     static string ArchivoDatos = "";
@@ -59,6 +60,15 @@ static class Servidor
             ArchivoDatos = Path.Combine(Carpeta, "datos.json");
             ArchivoIp = Path.Combine(Carpeta, "ip.txt");
             Cargar();
+            ArchivoClave = Path.Combine(Carpeta, "clave.txt");
+            // La contrasena se guarda con hash y sal. Si no hay ninguna, se genera una
+            // al azar, se guarda hasheada y se escribe UNA vez en el LEEME.
+            if (!ClavePuesta())
+            {
+                string nueva = "Visor-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                PonerClave(nueva);
+                try { File.WriteAllText(Path.Combine(Carpeta, "clave-inicial.txt"), nueva); } catch { }
+            }
             IpLocal = IpDeLaRed();
             try { if (File.Exists(ArchivoIp)) { string t = File.ReadAllText(ArchivoIp).Trim(); if (t.Length > 0) IpPublica = t; } } catch { }
             Thread vigia = new Thread(VigilarIp);
@@ -178,7 +188,13 @@ static class Servidor
                 + "  Desde fuera de la red:        http://" + IpPublica + ":" + Puerto + "   (solo si abres el puerto " + Puerto + " en el router)\r\n"
                 + "  OJO: abrir el puerto en el router deja este servicio al alcance de internet.\r\n"
                 + "  Para entrar desde fuera es mas seguro un tunel privado (Tailscale) que abrir el puerto.\r\n\r\n"
-                + "LA CLAVE\r\n  La clave del panel esta en " + Path.Combine(Carpeta, "clave.txt") + "\r\n\r\n"
+                + "LA CLAVE\r\n  La clave inicial del panel esta en " + Path.Combine(Carpeta, "clave-inicial.txt") + "\r\n"
+                + "  Se guarda cifrada con hash y sal; si la pierdes, borra ese archivo y clave.txt y el servicio\r\n"
+                + "  genera una nueva al arrancar.\r\n\r\n"
+                + "SEGURIDAD\r\n  Bitacora de accesos: " + Path.Combine(Carpeta, "seguridad.log") + "\r\n"
+                + "  Paises permitidos: crea " + Path.Combine(Carpeta, "paises.txt") + " con los codigos (por ejemplo MX US)\r\n"
+                + "  Rangos por pais: " + Path.Combine(Carpeta, "rangos.csv") + " con lineas inicio,fin,PAIS\r\n"
+                + "  Sin paises.txt no se filtra por pais. Con el, lo que no se pueda ubicar se bloquea.\r\n\r\n"
                 + "EL SERVICIO\r\n  Ver estado:  sc query \"Visor servidor\"\r\n  Detener:     sc stop \"Visor servidor\"\r\n  Arrancar:    sc start \"Visor servidor\"\r\n\r\n"
                 + "EL AGENTE\r\n  Corre al iniciar sesion y habla con http://localhost:" + Puerto + "\r\n  Ver la tarea:    schtasks /Query /TN \"Visor agente\"\r\n  Quitar la tarea: schtasks /Delete /F /TN \"Visor agente\"\r\n\r\n"
                 + "COMO SE DESINSTALA\r\n  Panel de control > Programas > Visor servidor > Desinstalar.\r\n\r\n"
@@ -336,8 +352,39 @@ static class Servidor
             if (p == "/api/login" && metodo == "POST")
             {
                 Dictionary<string, object> b = Cuerpo(c);
-                if (S(b, "pw") != Clave()) { Json(c, 401, new Dictionary<string, object> { { "error", "no autorizado" } }); return; }
-                c.Response.Headers.Add("Set-Cookie", "visor=" + Clave() + "; Path=/; Max-Age=2592000");
+                string ip = IpDe(c);
+                string pais = PaisDe(ip);
+                if (!PaisPermitido(pais))
+                {
+                    Seguridad(ip, pais, "login de pais no permitido", false);
+                    Json(c, 403, new Dictionary<string, object> { { "error", "este pais no esta permitido" } });
+                    return;
+                }
+                if (Ms() < bloqueadoHasta)
+                {
+                    Seguridad(ip, pais, "login bloqueado por intentos", false);
+                    Json(c, 429, new Dictionary<string, object> { { "error", "demasiados intentos: espera un momento" } });
+                    return;
+                }
+                if (!ClaveCorrecta(S(b, "pw")))
+                {
+                    fallos++;
+                    long espera = Math.Min(60000, 1000L * (1L << Math.Min(fallos, 6)));
+                    bloqueadoHasta = Ms() + espera;
+                    Seguridad(ip, pais, "clave incorrecta (intento " + fallos + ")", false);
+                    Json(c, 401, new Dictionary<string, object> { { "error", "no autorizado" } });
+                    return;
+                }
+                fallos = 0; bloqueadoHasta = 0;
+                string token = Convert.ToBase64String(Guid.NewGuid().ToByteArray()).Replace("+", "").Replace("/", "").Replace("=", "");
+                lock (candado)
+                {
+                    if (!datos.ContainsKey("sesiones")) datos["sesiones"] = new Dictionary<string, object>();
+                    ((Dictionary<string, object>)datos["sesiones"])[token] = Ms() + 43200000;  // 12 horas
+                }
+                Guardar();
+                Seguridad(ip, pais, "entro al panel", true);
+                c.Response.Headers.Add("Set-Cookie", "visor=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200");
                 Json(c, 200, new Dictionary<string, object> { { "ok", true } });
                 return;
             }
@@ -375,6 +422,24 @@ static class Servidor
                 return;
             }
 
+            if (p == "/api/seguridad")
+            {
+                if (!Autorizado(c)) { Json(c, 401, new Dictionary<string, object> { { "error", "pon la clave" } }); return; }
+                List<object> lineas = new List<object>();
+                try
+                {
+                    string f = Path.Combine(Carpeta, "seguridad.log");
+                    if (File.Exists(f))
+                    {
+                        string[] todas = File.ReadAllLines(f);
+                        for (int i = Math.Max(0, todas.Length - 60); i < todas.Length; i++) lineas.Add(todas[i]);
+                    }
+                }
+                catch { }
+                Json(c, 200, new Dictionary<string, object> { { "lineas", lineas }, { "paises", PaisesActivos() } });
+                return;
+            }
+
             if (p == "/api/order" && metodo == "POST")
             {
                 if (!Autorizado(c)) { Json(c, 401, new Dictionary<string, object> { { "error", "pon la clave" } }); return; }
@@ -404,17 +469,161 @@ static class Servidor
         }
     }
 
+    // ---- seguridad: contraseña con hash y sal (PBKDF2, lo que trae .NET sin
+    // dependencias), intentos fallidos con espera creciente, y bitacora aparte.
+    static string ArchivoClave = "";
+    static int fallos = 0;
+    static long bloqueadoHasta = 0;
+
+    static string Hash(string clave, string sal)
+    {
+        using (System.Security.Cryptography.Rfc2898DeriveBytes k =
+            new System.Security.Cryptography.Rfc2898DeriveBytes(clave, Convert.FromBase64String(sal), Iteraciones))
+            return Convert.ToBase64String(k.GetBytes(32));
+    }
+
+    // Formato del archivo: iteraciones$sal$hash  (nunca la clave en texto plano)
+    static bool ClavePuesta()
+    {
+        try { return File.Exists(ArchivoClave) && File.ReadAllText(ArchivoClave).Contains("$"); } catch { return false; }
+    }
+
+    static void PonerClave(string clave)
+    {
+        byte[] sal = new byte[16];
+        using (System.Security.Cryptography.RandomNumberGenerator r = System.Security.Cryptography.RandomNumberGenerator.Create()) r.GetBytes(sal);
+        string salB64 = Convert.ToBase64String(sal);
+        File.WriteAllText(ArchivoClave, Iteraciones + "$" + salB64 + "$" + Hash(clave, salB64));
+    }
+
+    static bool ClaveCorrecta(string clave)
+    {
+        try
+        {
+            string[] p = File.ReadAllText(ArchivoClave).Split('$');
+            if (p.Length != 3) return false;
+            string calculado = Hash(clave, p[1]);
+            // comparacion en tiempo constante: no se filtra por donde falla
+            if (calculado.Length != p[2].Length) return false;
+            int dif = 0;
+            for (int i = 0; i < calculado.Length; i++) dif |= calculado[i] ^ p[2][i];
+            return dif == 0;
+        }
+        catch { return false; }
+    }
+
+    static void Seguridad(string ip, string pais, string que, bool entro)
+    {
+        try
+        {
+            string f = Path.Combine(Carpeta, "seguridad.log");
+            try
+            {
+                FileInfo fi = new FileInfo(f);
+                if (fi.Exists && fi.Length > 2000000)
+                {
+                    if (File.Exists(f + ".1")) File.Delete(f + ".1");
+                    File.Move(f, f + ".1");
+                }
+            }
+            catch { }
+            File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\t" + ip + "\t" + pais + "\t" + que + "\t" + (entro ? "entro" : "fallo") + "\r\n");
+        }
+        catch { }
+    }
+
+    static string IpDe(HttpListenerContext c)
+    {
+        try
+        {
+            string x = c.Request.Headers["X-Forwarded-For"];
+            if (!string.IsNullOrEmpty(x)) return x.Split(',')[0].Trim();
+            return c.Request.RemoteEndPoint.Address.ToString();
+        }
+        catch { return "?"; }
+    }
+
+    // Paises permitidos: si existe paises.txt con una lista (codigos ISO o rangos
+    // "desde-hasta"), solo se deja entrar desde esos. Sin archivo, no se filtra.
+    static string PaisDe(string ip) { return Ubicar(ip); }
+
+    static string Ubicar(string ip)
+    {
+        try
+        {
+            string f = Path.Combine(Carpeta, "rangos.csv");
+            if (!File.Exists(f)) return "sin base";
+            long n = IpANumero(ip);
+            if (n < 0) return "sin base";
+            foreach (string linea in File.ReadAllLines(f))
+            {
+                string l = linea.Trim();
+                if (l == "" || l.StartsWith("#")) continue;
+                string[] p = l.Split(',');
+                if (p.Length < 3) continue;
+                long a = IpANumero(p[0].Trim()), b = IpANumero(p[1].Trim());
+                if (a < 0 || b < 0) continue;
+                if (n >= a && n <= b) return p[2].Trim();
+            }
+            return "desconocido";
+        }
+        catch { return "sin base"; }
+    }
+
+    static long IpANumero(string ip)
+    {
+        try
+        {
+            System.Net.IPAddress a = System.Net.IPAddress.Parse(ip);
+            byte[] b = a.GetAddressBytes();
+            if (b.Length != 4) return -1;
+            return ((long)b[0] << 24) | ((long)b[1] << 16) | ((long)b[2] << 8) | b[3];
+        }
+        catch { return -1; }
+    }
+
+    static bool PaisPermitido(string pais)
+    {
+        try
+        {
+            string f = Path.Combine(Carpeta, "paises.txt");
+            if (!File.Exists(f)) return true;   // sin lista no se filtra
+            string t = File.ReadAllText(f).ToUpper();
+            if (pais == "desconocido" || pais == "sin base")
+                return t.Contains("PERMITIR_DESCONOCIDO");
+            return t.Contains(pais.ToUpper());
+        }
+        catch { return true; }
+    }
+
     static bool Autorizado(HttpListenerContext c)
     {
         try
         {
-            string k = c.Request.QueryString["k"];
-            if (!string.IsNullOrEmpty(k) && k == Clave()) return true;
             Cookie ck = c.Request.Cookies["visor"];
-            if (ck != null && ck.Value == Clave()) return true;
+            if (ck == null || string.IsNullOrEmpty(ck.Value)) return false;
+            lock (candado)
+            {
+                if (!datos.ContainsKey("sesiones")) return false;
+                Dictionary<string, object> ses = (Dictionary<string, object>)datos["sesiones"];
+                if (!ses.ContainsKey(ck.Value)) return false;
+                long hasta = L(ses, ck.Value);
+                if (Ms() > hasta) { ses.Remove(ck.Value); return false; }
+                return true;
+            }
         }
-        catch { }
-        return false;
+        catch { return false; }
+    }
+
+    static string PaisesActivos()
+    {
+        try
+        {
+            string f = Path.Combine(Carpeta, "paises.txt");
+            if (!File.Exists(f)) return "sin filtro";
+            return File.ReadAllText(f).Trim().Replace("\r", " ").Replace("\n", " ");
+        }
+        catch { return "sin filtro"; }
     }
 
     static string Clave()
@@ -520,7 +729,7 @@ static class Servidor
             + "<div>Desde la red: <code>http://" + IpLocal + ":" + Puerto + "</code></div>"
             + "<div>Desde fuera: <code>http://" + IpPublica + ":" + Puerto + "</code> "
             + (IpPublica == "no disponible" ? "(sin internet o sin IP publica ahora mismo)" : "(hay que abrir el puerto " + Puerto + " en el router; mejor un tunel privado)") + "</div></div>"
-            + "<div class=c id=clave><b>Clave</b><div>La clave del panel esta en <code>C:\\ProgramData\\VisorServidor\\clave.txt</code></div>"
+            + "<div class=c id=clave><b>Clave</b><div>La clave inicial esta en <code>C:\\ProgramData\\VisorServidor\\clave-inicial.txt</code> y se guarda cifrada con hash y sal.</div>"
             + "<input id=ck placeholder='pega aqui la clave'><button onclick=entrar()>Entrar</button></div>"
             + "<div class=c><b>Maquinas</b><div id=maquinas>cargando...</div></div>"
             + "<div class=c><b>Mandar una orden</b><br><br>"
@@ -528,6 +737,7 @@ static class Servidor
             + "<textarea id=pt rows=3 placeholder='que quieres que haga'></textarea>"
             + "<button onclick=enviar()>Enviar</button> <span id=aviso></span></div>"
             + "<div class=c><b>Ordenes</b><div id=ordenes></div></div>"
+            + "<div class=c><b>Accesos (quien entro, desde donde, que hizo)</b><div id=seguridad>pon la clave</div></div>"
             + "<script>"
             + "async function entrar(){const k=document.getElementById('ck').value.trim();"
             + "await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pw:k})});ver();}"
@@ -538,6 +748,8 @@ static class Servidor
             + "if(!ag||!pt){document.getElementById('aviso').textContent='faltan datos';return;}"
             + "const r=await fetch('/api/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent:ag,prompt:pt,action:'objetivo'})});"
             + "document.getElementById('aviso').textContent=r.ok?'enviada':'no se pudo';document.getElementById('pt').value='';ver();}"
-            + "ver();setInterval(ver,5000);</script></html>";
+            + "async function verSeg(){const r=await fetch('/api/seguridad');if(r.status===401)return;const d=await r.json();"
+            + "document.getElementById('seguridad').innerHTML='<div>Paises permitidos: '+d.paises+'</div>'+(d.lineas||[]).slice(-12).reverse().map(l=>'<div><code>'+l+'</code></div>').join('');}"
+            + "ver();verSeg();setInterval(ver,5000);setInterval(verSeg,10000);</script></html>";
     }
 }
