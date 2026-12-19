@@ -152,7 +152,17 @@ namespace Visor
         // Mide: carga del modelo y una decision con imagen. Lee los tiempos de Ollama.
         internal static string OllamaMedir(out string error, out string enTarjeta)
         {
+            double segCarga, tokSeg, segTotal;
+            long vram, total;
+            string linea = OllamaMedir(out error, out enTarjeta, out segCarga, out tokSeg, out segTotal, out vram, out total);
+            return linea;
+        }
+
+        // La misma medicion, con los numeros aparte para poder armar la linea del paso.
+        internal static string OllamaMedir(out string error, out string enTarjeta, out double segCarga, out double tokSeg, out double segTotal, out long vramBytes, out long totalBytes)
+        {
             error = ""; enTarjeta = "no se pudo saber";
+            segCarga = 0; tokSeg = 0; segTotal = 0; vramBytes = 0; totalBytes = 0;
             try
             {
                 string imagen = ImagenDePrueba();
@@ -177,7 +187,9 @@ namespace Visor
                 long total = Num64(d, "total_duration");
                 long eval = Num64(d, "eval_duration");
                 long evalCount = Num64(d, "eval_count");
-                double tokSeg = eval > 0 ? (evalCount * 1000000000.0 / eval) : 0;
+                tokSeg = eval > 0 ? (evalCount * 1000000000.0 / eval) : 0;
+                segCarga = carga / 1000000000.0;
+                segTotal = total / 1000000000.0;
                 // En que se cargo: /api/ps dice cuanto ocupa en la tarjeta.
                 try
                 {
@@ -196,6 +208,7 @@ namespace Visor
                                 if (mm == null) continue;
                                 long vram = Num64(mm, "size_vram");
                                 long tam = Num64(mm, "size");
+                                vramBytes = vram; totalBytes = tam;
                                 if (tam > 0 && vram > 0)
                                     enTarjeta = vram >= tam * 0.9 ? ("sí, " + (vram / (1024 * 1024)) + " MB en la tarjeta") : ("parcial: " + (vram / (1024 * 1024)) + " MB en tarjeta de " + (tam / (1024 * 1024)) + " MB");
                                 break;
@@ -353,6 +366,44 @@ namespace Visor
                 }
             }
             catch (Exception e) { detalle = "no contestó: " + Corto(e.Message); return false; }
+        }
+
+
+        // La linea del paso medir_modelo, en una funcion aparte para poder probar el formato
+        // sin tener Ollama: lo que se prueba es que diga carga, velocidad, donde corre y total.
+        internal static string LineaDeMedicion(string nombre, double segCarga, double tokSeg, double segTotal, long vramBytes, long totalBytes)
+        {
+            string donde;
+            if (vramBytes <= 0 || totalBytes <= 0) donde = "en CPU";
+            else if (vramBytes >= totalBytes * 0.9) donde = "en la tarjeta (" + (vramBytes / (1024 * 1024)) + " MB de VRAM)";
+            else donde = "en la tarjeta solo en parte (" + (vramBytes / (1024 * 1024)) + " MB de VRAM de " + (totalBytes / (1024 * 1024)) + " MB), el resto en CPU";
+            return "modelo " + nombre + ": cargó en " + segCarga.ToString("0.0") + " s; " + tokSeg.ToString("0.0") + " tokens por segundo; " + donde + "; respuesta completa en " + segTotal.ToString("0.0") + " s";
+        }
+
+        // El paso "medir_modelo": llama a OllamaMedir como esta, con prompt e imagen fijos, y
+        // devuelve una linea. Si no se puede medir, se detiene con motivo: la orden sale en rojo.
+        internal static string MedirModelo(string nombre)
+        {
+            string modelo = (nombre == null || nombre.Trim().Length == 0) ? ModeloOllama : nombre.Trim();
+            if (!ModeloPermitido(modelo))
+                throw new Exception("ese modelo no está en la lista cerrada: solo " + ModeloOllama + ". No medí nada");
+
+            string listado, err;
+            if (!CorrerOllama("list", 30000, out listado, out err))
+                throw new Exception("no pude preguntar qué modelos hay: " + err);
+            if (!YaEstaEnLista(modelo, listado))
+                throw new Exception("el modelo " + modelo + " no está en esta máquina; primero hay que traerlo, no puedo medir lo que no está");
+
+            string enTarjeta;
+            double segCarga, tokSeg, segTotal;
+            long vram, total;
+            OllamaMedir(out err, out enTarjeta, out segCarga, out tokSeg, out segTotal, out vram, out total);
+            if (err.Length > 0)
+                throw new Exception("no pude medir: " + err);
+
+            string linea = LineaDeMedicion(modelo, segCarga, tokSeg, segTotal, vram, total);
+            AnotarConsola(linea);
+            return linea;
         }
 
         // El verbo "traer modelo": comprobar, no repetir, bajar, verificar que responde.
@@ -666,6 +717,118 @@ namespace Visor
 
             sb.AppendLine(fallos == 0 ? "PRUEBA TRAER MODELO OK" : ("PRUEBA TRAER MODELO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-traer-modelo.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Prueba del paso medir_modelo: el formato de la linea (con numeros inventados, que es
+        // lo que se puede probar sin Ollama), el tope, que un modelo que no esta se rechace,
+        // que sin Ollama se detenga con motivo y que por el ejecutor la orden salga en rojo.
+        internal static int PruebaMedirModelo()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA MEDIR MODELO " + DateTime.Now.ToString("s"));
+
+            // 1) El formato pedido: carga, velocidad, donde corre, total.
+            string lTarjeta = LineaDeMedicion(ModeloOllama, 3.2, 24.7, 48.6, 3400L * 1024 * 1024, 3500L * 1024 * 1024);
+            string esperadoTarjeta = "modelo " + ModeloOllama + ": cargó en 3.2 s; 24.7 tokens por segundo; en la tarjeta (3400 MB de VRAM); respuesta completa en 48.6 s";
+            bool okTarjeta = (lTarjeta == esperadoTarjeta);
+            sb.AppendLine((okTarjeta ? "ok   " : "FALLO") + "  linea en tarjeta: " + lTarjeta);
+            if (!okTarjeta) { sb.AppendLine("       esperaba: " + esperadoTarjeta); fallos++; }
+
+            string lCpu = LineaDeMedicion(ModeloOllama, 61.0, 4.5, 120.3, 0, 3500L * 1024 * 1024);
+            bool okCpu = lCpu.Contains("en CPU") && lCpu.Contains("cargó en 61.0 s") && lCpu.Contains("4.5 tokens por segundo") && lCpu.Contains("respuesta completa en 120.3 s");
+            sb.AppendLine((okCpu ? "ok   " : "FALLO") + "  linea en CPU: " + lCpu);
+            if (!okCpu) fallos++;
+
+            string lParcial = LineaDeMedicion(ModeloOllama, 5.0, 10.0, 20.0, 1000L * 1024 * 1024, 3500L * 1024 * 1024);
+            bool okParcial = lParcial.Contains("solo en parte") && lParcial.Contains("1000 MB") && lParcial.Contains("3500 MB");
+            sb.AppendLine((okParcial ? "ok   " : "FALLO") + "  linea a medias (parte en tarjeta): " + lParcial);
+            if (!okParcial) fallos++;
+
+            // 2) Tope propio del paso.
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["id"] = "tope-medir";
+            object[] pasos = new object[1];
+            Dictionary<string, object> p1 = new Dictionary<string, object>();
+            p1["tipo"] = "medir_modelo";
+            p1["modelo"] = ModeloOllama;
+            pasos[0] = p1;
+            o["pasos"] = pasos;
+            int tope = TopeDeOrden(o);
+            bool okTope = (tope == 600);
+            sb.AppendLine((okTope ? "ok   " : "FALLO") + "  tope de medir modelo: " + tope + " s (esperaba 600)");
+            if (!okTope) fallos++;
+
+            // 3) Nombre fuera de la lista: se rechaza antes de medir nada.
+            try
+            {
+                MedirModelo("llama3");
+                sb.AppendLine("FALLO  midio un modelo que no esta en la lista");
+                fallos++;
+            }
+            catch (Exception e)
+            {
+                bool dice = e.Message.Contains("lista cerrada");
+                sb.AppendLine((dice ? "ok   " : "FALLO") + "  rechaza llama3: " + e.Message);
+                if (!dice) fallos++;
+            }
+
+            // 4) Sin Ollama (o sin el modelo): se detiene con motivo, no devuelve numeros falsos.
+            string exeP = "";
+            try { exeP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+            bool hayOllama = exeP.Length > 0 && File.Exists(exeP);
+            try
+            {
+                string r = MedirModelo(ModeloOllama);
+                if (hayOllama) sb.AppendLine("ok   hay Ollama en esta maquina: " + r);
+                else { sb.AppendLine("FALLO  sin Ollama devolvio una medicion: " + r); fallos++; }
+            }
+            catch (Exception e)
+            {
+                if (hayOllama) sb.AppendLine("AVISO hay Ollama y la medicion se detuvo: " + e.Message);
+                else
+                {
+                    bool dice = e.Message.ToLower().Contains("ollama");
+                    sb.AppendLine((dice ? "ok   " : "FALLO") + "  sin Ollama se detiene con motivo: " + e.Message);
+                    if (!dice) fallos++;
+                }
+            }
+
+            // 5) El paso existe en el ejecutor y su linea queda en plan.txt.
+            string plan = Path.Combine(Carpeta, "plan.txt");
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            try
+            {
+                Dictionary<string, object> orden = new Dictionary<string, object>();
+                orden["id"] = "local";
+                object[] ps = new object[1];
+                Dictionary<string, object> q = new Dictionary<string, object>();
+                q["tipo"] = "medir_modelo";
+                q["modelo"] = ModeloOllama;
+                ps[0] = q;
+                orden["pasos"] = ps;
+                Plan(orden);
+                string txt = File.Exists(plan) ? File.ReadAllText(plan) : "";
+                bool corrio = txt.Contains("medir_modelo -> ");
+                bool conocido = !txt.Contains("paso desconocido");
+                sb.AppendLine((corrio ? "ok   " : "FALLO") + "  la orden con el paso medir_modelo corrio por el ejecutor");
+                sb.AppendLine((conocido ? "ok   " : "FALLO") + "  el ejecutor conoce el paso (no dice paso desconocido)");
+                if (!corrio) fallos++;
+                if (!conocido) fallos++;
+                if (!hayOllama)
+                {
+                    bool rojo = txt.Contains("FALLO:");
+                    sb.AppendLine((rojo ? "ok   " : "FALLO") + "  sin Ollama el paso sale en rojo, no en verde");
+                    if (!rojo) fallos++;
+                }
+                sb.AppendLine("plan.txt: " + txt.Replace("\r", "").Replace("\n", " | ").Trim());
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  la orden con medir_modelo reviento: " + e.Message); fallos++; }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA MEDIR MODELO OK" : ("PRUEBA MEDIR MODELO FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-medir-modelo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
             return fallos == 0 ? 0 : 1;
         }

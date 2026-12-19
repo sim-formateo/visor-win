@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.24")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.24")]
+[assembly: System.Reflection.AssemblyVersion("2.3.25")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.25")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -95,6 +95,7 @@ namespace Visor
             bool pruebaEstadoOllama = false;
             bool pruebaTraerModelo = false;
             bool pruebaReglaOro = false;
+            bool pruebaMedirModelo = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -137,6 +138,7 @@ namespace Visor
                     if (args[i] == "--prueba-estado-ollama") { pruebaEstadoOllama = true; }
                     if (args[i] == "--prueba-traer-modelo") { pruebaTraerModelo = true; }
                     if (args[i] == "--prueba-regla-oro") { pruebaReglaOro = true; }
+                    if (args[i] == "--prueba-medir-modelo") { pruebaMedirModelo = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -182,6 +184,7 @@ namespace Visor
                 if (pruebaEstadoOllama) { Environment.Exit(PruebaEstadoOllama()); return; }
                 if (pruebaTraerModelo) { Environment.Exit(PruebaTraerModelo()); return; }
                 if (pruebaReglaOro) { Environment.Exit(PruebaReglaOro()); return; }
+                if (pruebaMedirModelo) { Environment.Exit(PruebaMedirModelo()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -1941,6 +1944,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
+                    else if (tipo == "medir_modelo") r = MedirModelo(Str(p, "modelo"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                     // Un paso de lectura que trae dato es su propia comprobacion: lo que trajo
@@ -2029,7 +2033,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 bool ultimoSeComprueba = false;
                 Dictionary<string, object> pu = pasos[pasos.Length - 1] as Dictionary<string, object>;
                 string tu = pu == null ? "" : Str(pu, "tipo");
-                string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "uia_escribir", "traer_modelo" };
+                string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "uia_escribir", "traer_modelo", "medir_modelo" };
                 for (int k = 0; k < seComprueban.Length; k++) if (tu == seComprueban[k]) ultimoSeComprueba = true;
                 if (ultimoSeComprueba) verifica = true;
             }
@@ -2057,6 +2061,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             fallos += CasoRegla(sb, "abrir sin comprobar: rojo", false, "abrir", false, "abre Word", false);
             fallos += CasoRegla(sb, "cerrar al final: verde", true, "cerrar_app", false, "cierra Word", false);
             fallos += CasoRegla(sb, "traer modelo: verde", true, "traer_modelo", false, "trae el modelo", false);
+            fallos += CasoRegla(sb, "medir modelo: verde", true, "medir_modelo", false, "mide el modelo", false);
             fallos += CasoRegla(sb, "queda trabajo: rojo aunque lea", false, "leer_ocr", true, "haz la receta", true);
             fallos += CasoRegla(sb, "leer OCR sin dato: rojo", false, "leer_ocr", false, "lee la ventana", false);
             fallos += CasoRegla(sb, "leer OCR con dato: verde", true, "leer_ocr", true, "lee la ventana", false);

@@ -126,6 +126,9 @@ namespace Visor
                     // hasta 2 MB/s sostenidos, dieciséis veces menos de lo medido, y deja
                     // margen para la primera carga del modelo y la prueba de que responde.
                     if (t == "traer_modelo") return 1800;
+                    // Medir carga el modelo y hace una decision con imagen. La peticion a Ollama
+                    // ya se corta sola a los 180 s; 600 s dejan aire para la lista y la espera.
+                    if (t == "medir_modelo") return 600;
                     if (t == "office_escribir") { if (tope < 300) tope = 300; }
                 }
             }
