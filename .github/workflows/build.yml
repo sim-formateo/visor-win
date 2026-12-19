@@ -182,6 +182,15 @@ jobs:
           Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
           Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
           Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
+          # Las capturas tambien al portal, para poder verlas desde fuera del runner.
+          $k = 0
+          Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+            $k++
+            try {
+              Invoke-RestMethod -Uri "https://portal.14saa1.workers.dev/a/cap/ci:$k" -Method Post -InFile $_.FullName -ContentType 'image/jpeg' | Out-Null
+              Write-Host "captura subida al portal: ci:$k ($($_.Name), $($_.Length) bytes)"
+            } catch { Write-Host "no pude subir $($_.Name): $($_.Exception.Message)" }
+          }
           if (-not $todo) { throw "alguna de las tres ordenes no paso: no se publica" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
