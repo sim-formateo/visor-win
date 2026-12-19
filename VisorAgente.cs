@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.12")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.12")]
+[assembly: System.Reflection.AssemblyVersion("2.1.13")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.13")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3231,6 +3231,7 @@ namespace Visor
         public Ventana()
         {
             Text = "Visor";
+            try { Icon = IconoApp(); } catch { }
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
@@ -3481,6 +3482,19 @@ namespace Visor
             linea.Text = Programa.Pausado ? "en pausa" : "reanudando";
         }
 
+        static Icon IconoApp()
+        {
+            // El icono va dentro del ejecutable (/win32icon). Se toma de ahi para que el
+            // ejecutable, la ventana, la barra de tareas y la bandeja muestren el MISMO.
+            try
+            {
+                Icon i = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (i != null) return i;
+            }
+            catch { }
+            return IconoBandeja();
+        }
+
         static Icon IconoBandeja()
         {
             // Marca provisional mientras se elige el icono definitivo: cuadro oscuro
@@ -3510,7 +3524,7 @@ namespace Visor
             try
             {
                 bandeja = new NotifyIcon();
-                bandeja.Icon = IconoBandeja();
+                bandeja.Icon = IconoApp();
                 bandeja.Text = "Visor: agente de vision y accion";
                 menuBandeja = new ContextMenuStrip();
                 menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
