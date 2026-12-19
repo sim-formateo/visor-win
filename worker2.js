@@ -3,7 +3,8 @@ import { rutasAgente } from "./api2.js";
 import { json, estado } from "./lib2.js";
 
 const COOKIE = "vses";
-const PASS_SHA = "ac3585befd8e9f212b7666902e460162861d1eda32c6e0092ed6d0d5e8de95d1";
+// El hash de la clave del panel vive en el secreto PASS_SHA del worker, no en el codigo.
+const PASS_SHA = "";
 const K = (env) => env.VISOR;
 
 function cookie(req) {
@@ -80,7 +81,8 @@ export default {
 
     if (p === "/api/login" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      if ((await sha(String(b.pw || ""))) !== PASS_SHA) return json({ ok: false, error: "clave incorrecta" }, 401);
+      const passSha = String((env && env.PASS_SHA) || "").trim().toLowerCase();
+      if (!passSha || (await sha(String(b.pw || ""))) !== passSha) return json({ ok: false, error: "clave incorrecta" }, 401);
       const t = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
       await kv.put("sess:" + t, "1", { expirationTtl: 2592000 });
       return json({ ok: true }, 200, { "set-cookie": COOKIE + "=" + t + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" });
