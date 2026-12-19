@@ -10,6 +10,15 @@ export async function rutasAgente(p, req, env) {
     const now = Date.now();
     if (b.selftest === true) return json({ order: null, selftest: true });
 
+    // Cuota: una maquina con version vieja no puede hacer nada util y su sondeo cada 5
+    // segundos solo gasta. Se le contesta al instante, sin leer ni escribir nada.
+    const verMaquina = String(b.ver || "");
+    const partes = verMaquina.split(".").map((x) => parseInt(x, 10) || 0);
+    const peso = (partes[0] || 0) * 10000 + (partes[1] || 0) * 100 + (partes[2] || 0);
+    if (verMaquina && peso < 20108) {
+      return json({ order: null, minimo: "2.1.8", nota: "version vieja: actualiza el visor para volver a trabajar" });
+    }
+
     // registro de la maquina: clave compartida, la escriben solo los agentes
     const e0 = await estado(env);
     const prev = (e0.agents || {})[id];
