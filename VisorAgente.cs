@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.7")]
+[assembly: System.Reflection.AssemblyVersion("2.1.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -47,6 +47,7 @@ namespace Visor
             bool instalar = false;
             bool consola = false;
             bool plan = false;
+            bool ventana = false;
             bool overlayPrueba = false;
             bool pruebaAct = false;
             string tagPrueba = null;
@@ -59,6 +60,7 @@ namespace Visor
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
+                    if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
@@ -85,6 +87,7 @@ namespace Visor
                 if (consola) { Consola(); return; }
                 if (selftest) { Environment.Exit(SelfTest()); return; }
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
+                if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
@@ -122,8 +125,8 @@ namespace Visor
                 W = new Ventana();
                 try
                 {
-                    Overlay ov = new Overlay();
-                    ov.Show();
+                    // La pildora flotante ya no se muestra: el estado vive dentro de la ventana.
+                    // Se deja la clase porque la usa la prueba del overlay (--prueba-overlay).
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el overlay: " + e.Message); }
                 Application.Run(W);
@@ -1321,6 +1324,9 @@ namespace Visor
             public string url = "";
             public string sha256 = "";
             public long bytes = 0;
+            public string urlExe = "";
+            public string shaExe = "";
+            public long bytesExe = 0;
         }
 
         static string GetTexto(string url, int timeoutMs)
@@ -1400,6 +1406,14 @@ namespace Visor
             foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
             {
                 string nombre = Str(a, "name");
+                if (nombre == "VisorAgente.exe")
+                {
+                    r.urlExe = Str(a, "browser_download_url");
+                    string digE = Str(a, "digest").ToLower();
+                    if (digE.StartsWith("sha256:")) r.shaExe = digE.Substring(7);
+                    long nE = 0; long.TryParse(Str(a, "size"), out nE); r.bytesExe = nE;
+                    continue;
+                }
                 if (!nombre.StartsWith("VisorSetup-") || !nombre.EndsWith(".exe")) continue;
                 r.url = Str(a, "browser_download_url");
                 string dig = Str(a, "digest").ToLower();
@@ -1421,8 +1435,9 @@ namespace Visor
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.UserAgent = "Visor/" + Version;
-                req.Timeout = 60000;
-                req.ReadWriteTimeout = 60000;
+                // 2 MB por una conexion lenta pueden pasar de un minuto: no se corta a los 60 s.
+                req.Timeout = 240000;
+                req.ReadWriteTimeout = 240000;
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
                 using (Stream st = r.GetResponseStream())
                 using (FileStream fs = new FileStream(destino, FileMode.Create, FileAccess.Write))
@@ -1496,6 +1511,64 @@ namespace Visor
                     detalle = "ya estoy al dia (v" + Version + ", la ultima publicada es v" + r.version + ")";
                     return "al_dia";
                 }
+                // Camino bueno: el release trae el exe suelto y el agente vive en la carpeta
+                // del usuario, asi que se reemplaza solo: sin instalador, sin administrador y
+                // sin aviso. Se baja con otro nombre, se verifica, se respalda el actual y
+                // solo entonces se pone en su lugar; si algo falla, no se toca nada.
+                if (r.urlExe.Length > 0)
+                {
+                    string dirE = Path.Combine(Path.GetTempPath(), "VisorAct");
+                    Directory.CreateDirectory(dirE);
+                    string nuevo = Path.Combine(dirE, "VisorAgente-" + r.version + ".exe");
+                    if (File.Exists(nuevo)) { try { File.Delete(nuevo); } catch { } }
+                    AnotarConsola("actualizacion: bajando el exe v" + r.version + " (" + r.bytesExe + " bytes)");
+                    string errE;
+                    if (!Descargar(r.urlExe, nuevo, r.bytesExe, out errE))
+                    {
+                        detalle = "la descarga del exe fallo: " + errE;
+                        AnotarConsola("actualizacion: " + detalle + " - no se toca nada");
+                        return "error";
+                    }
+                    Estado("validando la descarga (hash)");
+                    string hE = HashArchivo(nuevo);
+                    if (r.shaExe.Length > 0 && hE != r.shaExe)
+                    {
+                        try { File.Delete(nuevo); } catch { }
+                        detalle = "el hash del exe no coincide: esperaba " + r.shaExe + " y obtuve " + hE;
+                        AnotarConsola("actualizacion: " + detalle + " - no se toca nada, sigo vivo en v" + Version);
+                        return "hash_malo";
+                    }
+                    if (!aplicar) { instalador = nuevo; return "verificado"; }
+                    string exeAct = Application.ExecutablePath;
+                    string respaldoE = Path.Combine(Carpeta, "respaldo", "VisorAgente-" + Version + ".exe");
+                    try { Directory.CreateDirectory(Path.Combine(Carpeta, "respaldo")); File.Copy(exeAct, respaldoE, true); }
+                    catch (Exception e) { detalle = "no pude respaldar el exe actual: " + e.Message; return "error"; }
+                    string lado = Path.Combine(Path.GetDirectoryName(exeAct), "VisorAgente.nuevo.exe");
+                    try { File.Copy(nuevo, lado, true); }
+                    catch (Exception e) { detalle = "no pude dejar el exe nuevo al lado del actual: " + e.Message; return "error"; }
+                    Estado("reemplazando el exe y reiniciando");
+                    string guion = Path.Combine(dirE, "reemplazar.cmd");
+                    File.WriteAllText(guion,
+                        "@echo off\r\n" +
+                        "timeout /t 3 /nobreak >nul\r\n" +
+                        "move /y \"" + exeAct + "\" \"" + exeAct + ".viejo\" >nul 2>&1\r\n" +
+                        "move /y \"" + lado + "\" \"" + exeAct + "\" >nul 2>&1\r\n" +
+                        "if exist \"" + exeAct + "\" (del \"" + exeAct + ".viejo\" >nul 2>&1) else (move /y \"" + exeAct + ".viejo\" \"" + exeAct + "\" >nul 2>&1)\r\n" +
+                        "start \"\" \"" + exeAct + "\"\r\n");
+                    try
+                    {
+                        System.Diagnostics.ProcessStartInfo psiE = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + guion + "\"");
+                        psiE.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                        psiE.CreateNoWindow = true;
+                        psiE.UseShellExecute = false;
+                        System.Diagnostics.Process.Start(psiE);
+                    }
+                    catch (Exception e) { detalle = "no pude arrancar el reemplazo: " + e.Message; return "error"; }
+                    detalle = "v" + r.version + " descargada, verificada y dejada al lado (" + hE.Substring(0, 16) + "..., " + r.bytesExe + " bytes)";
+                    instalador = nuevo;
+                    return "listo_exe";
+                }
+
                 string dir = Path.Combine(Path.GetTempPath(), "VisorAct");
                 Directory.CreateDirectory(dir);
                 string destino = Path.Combine(dir, "VisorSetup-" + r.version + ".exe");
@@ -1627,8 +1700,9 @@ namespace Visor
                     AnotarConsola("actualizacion: pedida desde la ventana");
                     string detalle, instalador;
                     string res = ActualizarAhora(true, null, out detalle, out instalador);
-                    if (res != "listo") Actualizando = false;
-                    if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
+                    if (res != "listo" && res != "listo_exe") Actualizando = false;
+                    if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
+                    else if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
                     else if (res == "al_dia") Estado("ya estás al día");
                     else Estado("no pude actualizar: " + detalle);
                 }
@@ -1651,8 +1725,9 @@ namespace Visor
                         string detalle, instalador;
                         Actualizando = true;
                         string res = ActualizarAhora(true, null, out detalle, out instalador);
-                        if (res != "listo") Actualizando = false;
+                        if (res != "listo" && res != "listo_exe") Actualizando = false;
                         if (res == "listo") LanzarInstalador(instalador, detalle);
+                        else if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
                         else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
                     }
                     else
@@ -1899,6 +1974,39 @@ namespace Visor
                 if (jpg != null) File.WriteAllBytes(Path.Combine(Carpeta, nombre), jpg);
             }
             catch { }
+        }
+
+
+        // Retrato de la ventana para revisarla sin depender de la pantalla de nadie:
+        // se abre, se deja asentar y se dibuja a si misma en un jpg. El vidrio del
+        // sistema no sale en esta foto (lo compone Windows por detras); lo que si
+        // sale es la jerarquia, los textos y que no haya parches rectangulares.
+        static int PruebaVentana()
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                W = new Ventana();
+                W.Show();
+                Application.DoEvents();
+                Thread.Sleep(2500);
+                Application.DoEvents();
+                string archivo = Path.Combine(Carpeta, "prueba-ventana.jpg");
+                using (Bitmap b = new Bitmap(W.Width, W.Height))
+                {
+                    W.DrawToBitmap(b, new Rectangle(0, 0, W.Width, W.Height));
+                    b.Save(archivo, ImageFormat.Jpeg);
+                }
+                try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
+                AnotarConsola("ventana: retrato guardado en " + archivo);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Anotar("retrato de la ventana fallo: " + e.Message);
+                return 1;
+            }
         }
 
         static int PruebaPlanReal()
@@ -2521,6 +2629,36 @@ namespace Visor
         }
     }
 
+    // Vidrio real de Windows 11: pide al compositor el fondo translucido con desenfoque
+    // (backdrop acrilico). En Windows 10 el acrilico clasico ya se pide en Overlay.Acrilico.
+    static class Vidrio
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct MARGINS { public int Left; public int Right; public int Top; public int Bottom; }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref MARGINS m);
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tam);
+
+        public static bool Sistema(IntPtr h)
+        {
+            try
+            {
+                MARGINS m = new MARGINS();
+                m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
+                DwmExtendFrameIntoClientArea(h, ref m);
+                int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
+                DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
+                int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
+                int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
+                return r == 0;
+            }
+            catch { return false; }
+        }
+    }
+
     class Ventana : Form
     {
         Label titulo, linea, detalle, sesion;
@@ -2535,7 +2673,9 @@ namespace Visor
             Size = new Size(420, 250);
             TopMost = true;
             ShowInTaskbar = true;
-            BackColor = Color.FromArgb(15, 23, 36);
+            // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
+            // El vidrio (desenfoque real) se pide aparte al sistema y se pinta encima.
+            BackColor = Color.FromArgb(18, 25, 38);
             ForeColor = Color.FromArgb(234, 240, 250);
             Font = new Font("Segoe UI", 9f);
             DoubleBuffered = true;
@@ -2547,6 +2687,7 @@ namespace Visor
             titulo = new Label();
             titulo.Text = "VISOR";
             titulo.Font = new Font("Segoe UI Semibold", 15f);
+            titulo.BackColor = Color.Transparent;
             titulo.ForeColor = Color.FromArgb(234, 240, 250);
             titulo.Location = new Point(18, 12);
             titulo.Size = new Size(200, 28);
@@ -2554,6 +2695,7 @@ namespace Visor
 
             Label sub = new Label();
             sub.Text = "agente de vision y accion";
+            sub.BackColor = Color.Transparent;
             sub.ForeColor = Color.FromArgb(126, 144, 172);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
@@ -2561,6 +2703,7 @@ namespace Visor
 
             linea = new Label();
             linea.Text = "iniciando";
+            linea.BackColor = Color.Transparent;
             linea.ForeColor = Color.FromArgb(220, 230, 245);
             linea.Location = new Point(20, 72);
             linea.Size = new Size(350, 20);
@@ -2569,6 +2712,7 @@ namespace Visor
             sesion = new Label();
             sesion.Text = "";
             sesion.Font = new Font("Segoe UI", 8f);
+            sesion.BackColor = Color.Transparent;
             sesion.ForeColor = Color.FromArgb(255, 180, 120);
             sesion.Location = new Point(20, 110);
             sesion.Size = new Size(360, 28);
@@ -2576,6 +2720,7 @@ namespace Visor
 
             detalle = new Label();
             detalle.Text = "";
+            detalle.BackColor = Color.Transparent;
             detalle.ForeColor = Color.FromArgb(126, 144, 172);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
@@ -2592,6 +2737,8 @@ namespace Visor
             boton.Font = new Font("Segoe UI Semibold", 9.5f);
             boton.Cursor = Cursors.Hand;
             using (GraphicsPath rb = Overlay.Redondo(new Rectangle(0, 0, boton.Width, boton.Height), 10)) boton.Region = new Region(rb);
+            boton.FlatAppearance.MouseOverBackColor = Color.FromArgb(64, 118, 240);
+            boton.FlatAppearance.MouseDownBackColor = Color.FromArgb(34, 76, 186);
             boton.Click += new EventHandler(Pulsar);
             Controls.Add(boton);
 
@@ -2601,11 +2748,13 @@ namespace Visor
             cerrar.Size = new Size(100, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
-            cerrar.BackColor = Color.FromArgb(44, 52, 70);
-            cerrar.ForeColor = Color.FromArgb(230, 238, 250);
+            cerrar.BackColor = Color.FromArgb(18, 25, 38);
+            cerrar.ForeColor = Color.FromArgb(150, 165, 190);
             cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
             cerrar.Cursor = Cursors.Hand;
             using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
+            cerrar.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 40, 58);
+            cerrar.FlatAppearance.MouseDownBackColor = Color.FromArgb(24, 32, 48);
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 
@@ -2620,6 +2769,8 @@ namespace Visor
             actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
             actualizar.Cursor = Cursors.Hand;
             using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
+            actualizar.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 70, 94);
+            actualizar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 60);
             actualizar.Click += new EventHandler(BuscarActualizacion);
             Controls.Add(actualizar);
 
@@ -2636,6 +2787,7 @@ namespace Visor
 
             Label mover = new Label();
             mover.Text = "";
+            mover.BackColor = Color.Transparent;
             mover.Location = new Point(0, 0);
             mover.Size = new Size(380, 44);
             mover.MouseDown += new MouseEventHandler(ArrastrarVentana);
@@ -2660,6 +2812,7 @@ namespace Visor
         {
             base.OnHandleCreated(e);
             try { Overlay.Acrilico(Handle); } catch { }
+            try { Vidrio.Sistema(Handle); } catch { }
         }
 
         void PintarVentana(object o, PaintEventArgs e)
@@ -2668,7 +2821,7 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(60, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
                     g.SetClip(p);
