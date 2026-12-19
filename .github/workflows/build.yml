@@ -158,9 +158,14 @@ jobs:
           }
           if (-not (Probar 'Entra a cuentas de usuario' 'objetivo cumplido')) { $todo = $false }
           if (-not (Probar 'Abre las opciones de energia' 'objetivo cumplido')) { $todo = $false }
+          # Cerrar lo que abrieron las dos ordenes anteriores, para que el aviso
+          # de la tercera sea de verdad la ventana de al frente.
+          Get-Process SystemSettings -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Get-Process ApplicationFrameHost -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 3
           # Un aviso de verdad: una ventana con su boton Aceptar.
           Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
-          Start-Sleep -Seconds 5
+          Start-Sleep -Seconds 6
           if (-not (Probar 'Cierra el aviso que estorba' 'objetivo cumplido')) { $todo = $false }
           Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
           Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
