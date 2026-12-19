@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.15")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.15")]
+[assembly: System.Reflection.AssemblyVersion("2.1.16")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.16")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -580,8 +580,8 @@ namespace Visor
                             {
                                 if (Str(orden, "action") == "capturar") Capturar(orden);
                                 else if (Str(orden, "action") == "actualizar") Actualizar(orden);
-                                else if (Str(orden, "action") == "plan" || orden.ContainsKey("pasos")) Plan(orden);
-                                else Peticion(orden);
+                                else if (Str(orden, "action") == "prueba") Peticion(orden);
+                                else Plan(orden);   // toda orden real entra por aqui: con pasos se ejecutan, sin pasos se resuelve el objetivo
                             }
                             finally { Ocupado = false; }
                         }
@@ -1426,6 +1426,17 @@ namespace Visor
             object bruto;
             object[] pasos = null;
             if (orden != null && orden.TryGetValue("pasos", out bruto)) pasos = bruto as object[];
+            // Regla dura: el plan que se ejecuta tiene que ser el de la orden que acaba de
+            // entrar. Un plan viejo ejecutado sobre una orden nueva es un verde falso.
+            string pasosDe = Str(orden, "pasosDe");
+            string pedido = Str(orden, "prompt");
+            if (!string.IsNullOrEmpty(pasosDe) && !string.IsNullOrEmpty(pedido) && Plano(pasosDe) != Plano(pedido))
+            {
+                string aviso = "La orden que llego es \"" + pedido + "\" y este plan se armo para \"" + pasosDe + "\". No lo ejecuto: seria hacer otra cosa y decir que se hizo la que pediste.";
+                if (id != "local") Paso(id, 1, 1, aviso, "error", true, null);
+                else AnotarConsola("PLAN RECHAZADO " + aviso);
+                return;
+            }
             if (pasos == null || pasos.Length == 0)
             {
                 // Objetivo sin pasos: el agente mira y actua por su cuenta.
