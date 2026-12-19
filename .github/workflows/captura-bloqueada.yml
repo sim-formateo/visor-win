@@ -84,10 +84,19 @@ jobs:
         run: |
           $fallos = 0
           .\VisorCaptura.exe --instalar
-          Start-Sleep -Seconds 3
-          $q = (& sc.exe query VisorCaptura) -join "`n"
+          $q = ""
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 1
+            $q = (& sc.exe query VisorCaptura) -join "`n"
+            if ($q -match 'RUNNING') { break }
+          }
           Write-Host $q
-          if ($q -notmatch 'RUNNING') { Write-Host "::error::el servicio no quedo corriendo"; $fallos++ }
+          if ($q -notmatch 'RUNNING') {
+            Write-Host "::error::el servicio no llego a RUNNING en 20 s"
+            Write-Host "--- configuracion ---"
+            & sc.exe qc VisorCaptura | Out-String | Write-Host
+            $fallos++
+          }
           & sc.exe stop VisorCaptura | Out-Null
           Start-Sleep -Seconds 4
           $q2 = (& sc.exe query VisorCaptura) -join "`n"
