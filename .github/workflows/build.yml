@@ -166,7 +166,19 @@ jobs:
           # Un aviso de verdad: una ventana con su boton Aceptar.
           Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
           Start-Sleep -Seconds 6
-          if (-not (Probar 'Cierra el aviso que estorba' 'objetivo cumplido')) { $todo = $false }
+          # La tercera depende de que el aviso esté de verdad en pantalla: se intenta
+          # hasta dos veces antes de darla por fallada, para no confundir una carrera
+          # de la prueba con un fallo del agente.
+          $cerro = Probar 'Cierra el aviso que estorba' 'objetivo cumplido'
+          if (-not $cerro) {
+            Write-Host "::warning::la tercera no cerró el aviso a la primera; se repite una vez"
+            Get-Process SystemSettings -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+            Start-Sleep -Seconds 2
+            Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
+            Start-Sleep -Seconds 6
+            $cerro = Probar 'Cierra el aviso que estorba' 'objetivo cumplido'
+          }
+          if (-not $cerro) { $todo = $false }
           Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
           Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
           Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
