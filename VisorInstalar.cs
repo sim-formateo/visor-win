@@ -128,8 +128,10 @@ namespace Visor
                             "Puede haberse quedado esperando algo en pantalla");
                     }
                     long ms = (long)(DateTime.Now - t0).TotalMilliseconds;
+                    // Que el instalador salga con 0 NO es que quedo instalado. Se comprueba.
+                    string comprobado = ComprobarInstalado(ins.nombre);
                     string linea = "instalé " + ins.nombre + " (" + ins.queEs + "): " + bajados + " bytes, huella " + visto.Substring(0, 12) +
-                        "… verificada, el instalador salió con código " + p.ExitCode + " en " + ms + " ms";
+                        "… verificada, el instalador salió con código " + p.ExitCode + " en " + ms + " ms. " + comprobado;
                     AnotarConsola("instalar: " + linea);
                     try { File.Delete(destino); } catch { }
                     return linea;
@@ -142,6 +144,44 @@ namespace Visor
                 Anotar("instalar: falló " + ins.nombre + " a los " + ms + " ms: " + Corto(e.Message));
                 throw new Exception("no pude instalar " + ins.nombre + ": " + e.Message);
             }
+        }
+
+        // Comprueba que el programa quedo de verdad: archivo, servicio contestando y version.
+        // Si el instalador "termino" pero no quedo nada, esto lo dice.
+        internal static string ComprobarInstalado(string nombre)
+        {
+            string n = Sin(nombre);
+            if (n.IndexOf("ollama") >= 0)
+            {
+                string exe = "";
+                try { exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+                bool hayExe = exe.Length > 0 && File.Exists(exe);
+                string version = "";
+                if (hayExe)
+                {
+                    try
+                    {
+                        ProcessStartInfo psi = new ProcessStartInfo(exe, "--version");
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.RedirectStandardOutput = true;
+                        psi.RedirectStandardError = true;
+                        using (Process pv = Process.Start(psi))
+                        {
+                            version = (pv.StandardOutput.ReadToEnd() + pv.StandardError.ReadToEnd()).Trim();
+                            pv.WaitForExit(8000);
+                        }
+                    }
+                    catch { }
+                }
+                string modelos;
+                bool contesta = OllamaVivo(out modelos);
+                if (hayExe && contesta)
+                    return "Comprobado: Ollama está (" + (version.Length > 0 ? version : "versión sin decir") + ") y localhost:11434 contesta. Modelos: " + (modelos.Length == 0 ? "ninguno todavía" : modelos);
+                return "AVISO: el instalador terminó pero Ollama NO quedó listo. Archivo: " + (hayExe ? "sí" : "no") +
+                    "; localhost:11434: " + (contesta ? "contesta" : "no contesta") + ". No lo doy por instalado";
+            }
+            return "instalador terminado; no tengo comprobación propia para " + nombre;
         }
 
         // Lo que hay en la lista, para poder decirlo sin instalar nada.
