@@ -9,6 +9,7 @@ on:
       - "VisorTareas.cs"
       - "VisorVentana.cs"
       - "VisorCamara.cs"
+      - "VisorOcr.cs"
       - "visor.iss"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -65,7 +66,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -150,6 +151,21 @@ jobs:
           "### Camara" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la camara no se detuvo sola o no dijo el motivo" }
+
+      - name: Probar el OCR de Windows (imagen con "hola" y guion que falla con motivo)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ocr.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-ocr' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-ocr.txt" }
+          "### OCR" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -eq 2) {
+            Write-Host "::warning::esta maquina no trae motor de OCR: el reconocimiento NO se probo aqui; solo se probo que el guion falla con motivo"
+          }
+          elseif ($p.ExitCode -ne 0) { throw "la prueba del OCR fallo: el guion no encontro el texto o no dijo el motivo" }
 
       - name: Probar las tareas programadas
         timeout-minutes: 3

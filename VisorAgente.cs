@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.8")]
+[assembly: System.Reflection.AssemblyVersion("2.3.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -85,6 +85,7 @@ namespace Visor
             bool pruebaTareas = false;
             bool pruebaReemplazo = false;
             bool pruebaCamara = false;
+            bool pruebaOcr = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -114,6 +115,7 @@ namespace Visor
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
+                    if (args[i] == "--prueba-ocr") { pruebaOcr = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -147,6 +149,7 @@ namespace Visor
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
                 if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
                 if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
+                if (pruebaOcr) { Environment.Exit(PruebaOcr()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -590,6 +593,14 @@ namespace Visor
                         bool si = false;
                         try { si = Convert.ToBoolean(pideCamara); } catch { }
                         if (si) PedirFoto();
+                    }
+                    // El portal pide leer la pantalla con OCR: viene como "ocr": true.
+                    object pideOcr;
+                    if (d != null && d.TryGetValue("ocr", out pideOcr) && pideOcr != null)
+                    {
+                        bool siOcr = false;
+                        try { siOcr = Convert.ToBoolean(pideOcr); } catch { }
+                        if (siOcr) OcrAviso();
                     }
                     object o;
                     if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
@@ -1791,8 +1802,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_todo") r = MinimizarTodo();
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
+                    else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
+                    string verOcr = Str(p, "verificar_con_ocr");
+                    if (ok && (verOcr == "si" || verOcr == "true" || verOcr == "1" || verOcr == "sí"))
+                    {
+                        string espera = Str(p, "espera_texto");
+                        if (espera.Length == 0) espera = Str(p, "texto_esperado");
+                        if (espera.Length == 0) espera = Str(p, "texto");
+                        string motivo = VerificarOcr(espera, Str(p, "ventana"));
+                        if (motivo.Length > 0) { ok = false; r = r + " · " + motivo; }
+                        else if (espera.Length > 0) r = r + " · el OCR confirma \"" + espera + "\"";
+                    }
                 }
                 catch (Exception e) { ok = false; r = Corto(e.Message); }
                 cron.Stop();
