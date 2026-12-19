@@ -398,7 +398,7 @@ namespace Visor
             catch { }
         }
 
-        static void AnotarConsola(string linea)
+        internal static void AnotarConsola(string linea)
         {
             linea = Instancia + " " + linea;
             try { Console.WriteLine(linea); } catch { }
@@ -559,7 +559,7 @@ namespace Visor
             }
         }
 
-        static string Corto(string s)
+        internal static string Corto(string s)
         {
             if (s == null) return "";
             if (s.Length > 120) return s.Substring(0, 120);
@@ -637,7 +637,7 @@ namespace Visor
             SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
         }
 
-        static void TeclearTexto(string texto)
+        internal static void TeclearTexto(string texto)
         {
             if (texto == null) return;
             for (int i = 0; i < texto.Length; i++)
@@ -670,7 +670,7 @@ namespace Visor
             return 0;
         }
 
-        static string Teclas(string combo)
+        internal static string Teclas(string combo)
         {
             if (string.IsNullOrEmpty(combo)) return "sin teclas";
             string[] partes = combo.Split('+');
@@ -928,7 +928,7 @@ namespace Visor
             return salida;
         }
 
-        static AutomationElement BuscarVentana(string nombre)
+        internal static AutomationElement BuscarVentana(string nombre)
         {
             AutomationElement raiz = AutomationElement.RootElement;
             AutomationElementCollection todas = raiz.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
@@ -969,7 +969,7 @@ namespace Visor
             return null;
         }
 
-        static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
+        internal static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
         {
             if (raiz == null) return null;
             AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
@@ -991,9 +991,9 @@ namespace Visor
             return mejor;
         }
 
-        static AutomationElement ultimaVentana = null;
+        internal static AutomationElement ultimaVentana = null;
 
-        static string AbrirApp(string app)
+        internal static string AbrirApp(string app)
         {
             App a = Resolver(app);
             if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
@@ -1011,7 +1011,7 @@ namespace Visor
             return "abri " + a.nombre + " (" + titulo + ")";
         }
 
-        static AutomationElement EsperarVentana(string nombre, int ms)
+        internal static AutomationElement EsperarVentana(string nombre, int ms)
         {
             int fin = Environment.TickCount + ms;
             while (Environment.TickCount < fin)
@@ -1039,7 +1039,7 @@ namespace Visor
         [DllImport("kernel32.dll")]
         static extern uint GetCurrentThreadId();
 
-        static bool TraerAlFrente(IntPtr h)
+        internal static bool TraerAlFrente(IntPtr h)
         {
             if (h == IntPtr.Zero) return false;
             try { ShowWindow(h, 9); } catch { }
@@ -1074,7 +1074,7 @@ namespace Visor
             return false;
         }
 
-        static string UiaPulsar(string nombre, string ventana)
+        internal static string UiaPulsar(string nombre, string ventana)
         {
             return ConTope(delegate()
             {
@@ -1319,7 +1319,7 @@ namespace Visor
             }
         }
 
-        static int Num(Dictionary<string, object> d, string k, int porDefecto)
+        internal static int Num(Dictionary<string, object> d, string k, int porDefecto)
         {
             object v;
             if (d != null && d.TryGetValue(k, out v) && v != null)
@@ -1393,7 +1393,7 @@ namespace Visor
             return 0;
         }
 
-        static List<Dictionary<string, object>> ListaDe(Dictionary<string, object> d, string clave)
+        internal static List<Dictionary<string, object>> ListaDe(Dictionary<string, object> d, string clave)
         {
             List<Dictionary<string, object>> r = new List<Dictionary<string, object>>();
             object o;
@@ -2307,7 +2307,7 @@ namespace Visor
                 return sr.ReadToEnd();
         }
 
-        static Dictionary<string, object> Json(string s)
+        internal static Dictionary<string, object> Json(string s)
         {
             try
             {
@@ -2318,7 +2318,7 @@ namespace Visor
             catch { return null; }
         }
 
-        static string Str(Dictionary<string, object> d, string k)
+        internal static string Str(Dictionary<string, object> d, string k)
         {
             object v;
             if (d != null && d.TryGetValue(k, out v) && v != null) return Convert.ToString(v);
@@ -2373,6 +2373,7 @@ namespace Visor
                 Thread.Sleep(8);
             }
         }
+    }
 
 
         // ---------- recetario (puntos 26 y 29) ----------
@@ -2494,38 +2495,38 @@ namespace Visor
                 try { if (File.Exists(Archivo)) txt = File.ReadAllText(Archivo); } catch { }
                 if (string.IsNullOrEmpty(txt)) txt = Incluidas;
                 Dictionary<string, object> raiz = null;
-                try { raiz = Json(txt); } catch { }
+                try { raiz = Programa.Json(txt); } catch { }
                 if (raiz == null) return lista;
-                List<Dictionary<string, object>> rs = ListaDe(raiz, "recetas");
+                List<Dictionary<string, object>> rs = Programa.ListaDe(raiz, "recetas");
                 for (int i = 0; i < rs.Count; i++)
                 {
                     Dictionary<string, object> d = rs[i];
                     Receta r = new Receta();
-                    r.id = Str(d, "id");
-                    r.app = Str(d, "app");
-                    r.titulo = Str(d, "titulo");
-                    r.fuente = Str(d, "fuente");
-                    r.probadaEn = Str(d, "probada_en");
+                    r.id = Programa.Str(d, "id");
+                    r.app = Programa.Str(d, "app");
+                    r.titulo = Programa.Str(d, "titulo");
+                    r.fuente = Programa.Str(d, "fuente");
+                    r.probadaEn = Programa.Str(d, "probada_en");
                     object pr;
                     if (d.TryGetValue("probada", out pr) && pr is bool) r.probada = (bool)pr;
                     object ds;
                     if (d.TryGetValue("disparadores", out ds) && ds is object[])
                         foreach (object o in (object[])ds) if (o != null) r.disparadores.Add(o.ToString().ToLower());
-                    List<Dictionary<string, object>> ps = ListaDe(d, "pasos");
+                    List<Dictionary<string, object>> ps = Programa.ListaDe(d, "pasos");
                     for (int k = 0; k < ps.Count; k++)
                     {
                         Dictionary<string, object> q = ps[k];
                         PasoReceta p = new PasoReceta();
-                        p.n = Num(q, "n", k + 1);
-                        p.que = Str(q, "que");
-                        p.tipo = Str(q, "tipo");
-                        p.app = Str(q, "app");
-                        p.texto = Str(q, "texto");
-                        p.teclas = Str(q, "teclas");
-                        p.control = Str(q, "control");
-                        p.ventana = Str(q, "ventana");
-                        p.titulo = Str(q, "titulo");
-                        p.segundos = Num(q, "segundos", 15);
+                        p.n = Programa.Num(q, "n", k + 1);
+                        p.que = Programa.Str(q, "que");
+                        p.tipo = Programa.Str(q, "tipo");
+                        p.app = Programa.Str(q, "app");
+                        p.texto = Programa.Str(q, "texto");
+                        p.teclas = Programa.Str(q, "teclas");
+                        p.control = Programa.Str(q, "control");
+                        p.ventana = Programa.Str(q, "ventana");
+                        p.titulo = Programa.Str(q, "titulo");
+                        p.segundos = Programa.Num(q, "segundos", 15);
                         object op;
                         if (q.TryGetValue("opcional", out op) && op is bool) p.opcional = (bool)op;
                         r.pasos.Add(p);
@@ -2579,7 +2580,7 @@ namespace Visor
                 Receta r = PorId(id);
                 if (r == null) r = PorTexto(id + " " + texto);
                 if (r == null)
-                    throw new SinReceta("no tengo receta para esto: " + Corto(string.IsNullOrEmpty(id) ? texto : id) +
+                    throw new SinReceta("no tengo receta para esto: " + Programa.Corto(string.IsNullOrEmpty(id) ? texto : id) +
                         ". No improviso. Se que hay: " + Lista());
                 for (int i = 0; i < r.pasos.Count; i++)
                 {
@@ -2590,10 +2591,10 @@ namespace Visor
                     {
                         if (p.opcional)
                         {
-                            AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional no se pudo: " + Corto(e.Message));
+                            Programa.AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional no se pudo: " + Programa.Corto(e.Message));
                             continue;
                         }
-                        string causa = Corto(e.Message);
+                        string causa = Programa.Corto(e.Message);
                         AnotarFallo(r.id, p.n, p.que, causa);
                         throw new Exception("la receta " + r.id + " fallo en el paso " + p.n + " (" + p.que + "): " + causa);
                     }
@@ -2602,13 +2603,13 @@ namespace Visor
                     {
                         if (p.opcional)
                         {
-                            AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional sin el estado esperado: " + mal);
+                            Programa.AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional sin el estado esperado: " + mal);
                             continue;
                         }
                         AnotarFallo(r.id, p.n, p.que, mal);
                         throw new Exception("la receta " + r.id + " fallo en el paso " + p.n + " (" + p.que + "): " + mal);
                     }
-                    AnotarConsola("RECETA " + r.id + " paso " + p.n + " ok: " + hecho);
+                    Programa.AnotarConsola("RECETA " + r.id + " paso " + p.n + " ok: " + hecho);
                 }
                 return "receta " + r.id + " (" + (r.probada ? "probada" : "sin probar en esta maquina") + "): " +
                     r.pasos.Count + " pasos, cada uno con el estado esperado";
@@ -2618,35 +2619,35 @@ namespace Visor
             {
                 string t = p.texto == null ? "" : p.texto;
                 if (t.IndexOf("{texto}") >= 0) t = t.Replace("{texto}", texto == null ? "" : texto);
-                if (p.tipo == "abrir") return AbrirApp(p.app);
-                if (p.tipo == "pulsar") return UiaPulsar(p.control, p.ventana);
-                if (p.tipo == "teclas") return Teclas(p.teclas);
+                if (p.tipo == "abrir") return Programa.AbrirApp(p.app);
+                if (p.tipo == "pulsar") return Programa.UiaPulsar(p.control, p.ventana);
+                if (p.tipo == "teclas") return Programa.Teclas(p.teclas);
                 if (p.tipo == "teclear")
                 {
-                    AutomationElement w = BuscarVentana(string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana);
+                    AutomationElement w = Programa.BuscarVentana(string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana);
                     if (w != null)
                     {
-                        ultimaVentana = w;
+                        Programa.ultimaVentana = w;
                         IntPtr hw = IntPtr.Zero;
                         try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-                        if (hw != IntPtr.Zero) TraerAlFrente(hw);
+                        if (hw != IntPtr.Zero) Programa.TraerAlFrente(hw);
                         Thread.Sleep(500);
                     }
-                    TeclearTexto(t);
+                    Programa.TeclearTexto(t);
                     Thread.Sleep(500);
                     return "teclee " + t.Length + " caracteres";
                 }
                 if (p.tipo == "enfocar")
                 {
                     string nombre = string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana;
-                    AutomationElement w = EsperarVentana(nombre, Math.Max(3, p.segundos) * 1000);
+                    AutomationElement w = Programa.EsperarVentana(nombre, Math.Max(3, p.segundos) * 1000);
                     if (w == null) throw new Exception("no aparecio la ventana " + nombre);
-                    ultimaVentana = w;
+                    Programa.ultimaVentana = w;
                     IntPtr hw = IntPtr.Zero;
                     try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
                     string titulo = "";
                     try { titulo = w.Current.Name; } catch { }
-                    if (hw != IntPtr.Zero && !TraerAlFrente(hw))
+                    if (hw != IntPtr.Zero && !Programa.TraerAlFrente(hw))
                         throw new Exception("la ventana \"" + titulo + "\" esta abierta pero no la pude poner al frente");
                     Thread.Sleep(400);
                     return "al frente: " + titulo;
@@ -2669,7 +2670,7 @@ namespace Visor
                 while (Environment.TickCount < fin)
                 {
                     AutomationElement w = null;
-                    try { w = BuscarVentana(nombre); } catch { }
+                    try { w = Programa.BuscarVentana(nombre); } catch { }
                     if (w != null)
                     {
                         string titulo = "";
@@ -2679,7 +2680,7 @@ namespace Visor
                         else if (!string.IsNullOrEmpty(p.control))
                         {
                             AutomationElement c = null;
-                            try { c = BuscarControl(w, p.control); } catch { }
+                            try { c = Programa.BuscarControl(w, p.control); } catch { }
                             if (c == null) ultimo = "la ventana \"" + titulo + "\" esta abierta pero no encuentro \"" + p.control + "\" dentro";
                             else return "";
                         }
@@ -2690,7 +2691,6 @@ namespace Visor
                 return ultimo;
             }
         }
-    }
 
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
