@@ -122,8 +122,8 @@ namespace Visor
                 W = new Ventana();
                 try
                 {
-                    Overlay ov = new Overlay();
-                    ov.Show();
+                    // La pildora flotante ya no se muestra: el estado vive dentro de la ventana.
+                    // Se deja la clase porque la usa la prueba del overlay (--prueba-overlay).
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el overlay: " + e.Message); }
                 Application.Run(W);
@@ -2593,6 +2593,36 @@ namespace Visor
         }
     }
 
+    // Vidrio real de Windows 11: pide al compositor el fondo translucido con desenfoque
+    // (backdrop acrilico). En Windows 10 el acrilico clasico ya se pide en Overlay.Acrilico.
+    static class Vidrio
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct MARGINS { public int Left; public int Right; public int Top; public int Bottom; }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref MARGINS m);
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tam);
+
+        public static bool Sistema(IntPtr h)
+        {
+            try
+            {
+                MARGINS m = new MARGINS();
+                m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
+                DwmExtendFrameIntoClientArea(h, ref m);
+                int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
+                DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
+                int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
+                int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
+                return r == 0;
+            }
+            catch { return false; }
+        }
+    }
+
     class Ventana : Form
     {
         Label titulo, linea, detalle, sesion;
@@ -2607,7 +2637,9 @@ namespace Visor
             Size = new Size(420, 250);
             TopMost = true;
             ShowInTaskbar = true;
-            BackColor = Color.FromArgb(15, 23, 36);
+            // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
+            // El vidrio (desenfoque real) se pide aparte al sistema y se pinta encima.
+            BackColor = Color.FromArgb(18, 25, 38);
             ForeColor = Color.FromArgb(234, 240, 250);
             Font = new Font("Segoe UI", 9f);
             DoubleBuffered = true;
@@ -2619,6 +2651,7 @@ namespace Visor
             titulo = new Label();
             titulo.Text = "VISOR";
             titulo.Font = new Font("Segoe UI Semibold", 15f);
+            titulo.BackColor = Color.Transparent;
             titulo.ForeColor = Color.FromArgb(234, 240, 250);
             titulo.Location = new Point(18, 12);
             titulo.Size = new Size(200, 28);
@@ -2626,6 +2659,7 @@ namespace Visor
 
             Label sub = new Label();
             sub.Text = "agente de vision y accion";
+            sub.BackColor = Color.Transparent;
             sub.ForeColor = Color.FromArgb(126, 144, 172);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
@@ -2633,6 +2667,7 @@ namespace Visor
 
             linea = new Label();
             linea.Text = "iniciando";
+            linea.BackColor = Color.Transparent;
             linea.ForeColor = Color.FromArgb(220, 230, 245);
             linea.Location = new Point(20, 72);
             linea.Size = new Size(350, 20);
@@ -2641,6 +2676,7 @@ namespace Visor
             sesion = new Label();
             sesion.Text = "";
             sesion.Font = new Font("Segoe UI", 8f);
+            sesion.BackColor = Color.Transparent;
             sesion.ForeColor = Color.FromArgb(255, 180, 120);
             sesion.Location = new Point(20, 110);
             sesion.Size = new Size(360, 28);
@@ -2648,6 +2684,7 @@ namespace Visor
 
             detalle = new Label();
             detalle.Text = "";
+            detalle.BackColor = Color.Transparent;
             detalle.ForeColor = Color.FromArgb(126, 144, 172);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
@@ -2664,6 +2701,8 @@ namespace Visor
             boton.Font = new Font("Segoe UI Semibold", 9.5f);
             boton.Cursor = Cursors.Hand;
             using (GraphicsPath rb = Overlay.Redondo(new Rectangle(0, 0, boton.Width, boton.Height), 10)) boton.Region = new Region(rb);
+            boton.FlatAppearance.MouseOverBackColor = Color.FromArgb(64, 118, 240);
+            boton.FlatAppearance.MouseDownBackColor = Color.FromArgb(34, 76, 186);
             boton.Click += new EventHandler(Pulsar);
             Controls.Add(boton);
 
@@ -2673,11 +2712,13 @@ namespace Visor
             cerrar.Size = new Size(100, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
-            cerrar.BackColor = Color.FromArgb(44, 52, 70);
-            cerrar.ForeColor = Color.FromArgb(230, 238, 250);
+            cerrar.BackColor = Color.FromArgb(18, 25, 38);
+            cerrar.ForeColor = Color.FromArgb(150, 165, 190);
             cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
             cerrar.Cursor = Cursors.Hand;
             using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
+            cerrar.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 40, 58);
+            cerrar.FlatAppearance.MouseDownBackColor = Color.FromArgb(24, 32, 48);
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 
@@ -2692,6 +2733,8 @@ namespace Visor
             actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
             actualizar.Cursor = Cursors.Hand;
             using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
+            actualizar.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 70, 94);
+            actualizar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 60);
             actualizar.Click += new EventHandler(BuscarActualizacion);
             Controls.Add(actualizar);
 
@@ -2732,6 +2775,7 @@ namespace Visor
         {
             base.OnHandleCreated(e);
             try { Overlay.Acrilico(Handle); } catch { }
+            try { Vidrio.Sistema(Handle); } catch { }
         }
 
         void PintarVentana(object o, PaintEventArgs e)
