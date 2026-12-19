@@ -13,8 +13,8 @@ using System.Windows.Forms;
 using System.Windows.Automation;
 using System.Globalization;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.17")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.17")]
+[assembly: System.Reflection.AssemblyVersion("2.1.18")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.18")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -36,6 +36,9 @@ namespace Visor
         public static string Id;
         public static string Equipo;
         public static volatile bool Pausado = false;
+        // Solo para pruebas: simula que no hay pantalla, para ejercitar el camino de
+        // escritura por mensajes en una maquina que si tiene escritorio.
+        public static volatile bool ForzarSinPantalla = false;
         public static Ventana W;
         public static Overlay Aviso = null;
         public static string Version = "0.0.0";
@@ -89,6 +92,7 @@ namespace Visor
                 for (int i = 0; i < args.Length; i++)
                 {
                     if (args[i] == "--selftest") selftest = true;
+                    if (args[i] == "--sin-pantalla") ForzarSinPantalla = true;
                     if (args[i] == "--limpiar") limpiar = true;
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
@@ -168,6 +172,13 @@ namespace Visor
                 Thread hilo = new Thread(Bucle);
                 hilo.IsBackground = true;
                 hilo.Start();
+                Thread revisaTareas = new Thread(delegate()
+                {
+                    try { AnotarConsola("tareas del sistema: " + EstadoTareasConsola()); }
+                    catch { }
+                });
+                revisaTareas.IsBackground = true;
+                revisaTareas.Start();
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -345,14 +356,19 @@ namespace Visor
         static void Consola()
         {
             AttachConsole(-1);
-            string sello = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            string r = ConsolaAhora();
+            AnotarConsola(r);
+        }
+
+        // Devuelve a la consola las sesiones desconectadas y cuenta que hizo.
+        // Se usa desde --consola (la tarea del sistema) y desde el boton de la ventana.
+        static string ConsolaAhora()
+        {
+            StringBuilder sb = new StringBuilder();
             IntPtr info;
             int cuenta;
             if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta))
-            {
-                AnotarConsola(sello + " no se pudieron listar las sesiones");
-                return;
-            }
+                return "no pude listar las sesiones de Windows";
             int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
             int desconectadas = 0;
             for (int i = 0; i < cuenta; i++)
@@ -365,15 +381,79 @@ namespace Visor
                     desconectadas++;
                     string tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "tscon.exe");
                     int r = Correr(tscon, si.SessionId + " /dest:console");
-                    AnotarConsola(sello + " sesion " + si.SessionId + " desconectada usuario " + usuario + " -> tscon codigo " + r);
-                }
-                else
-                {
+                    sb.Append("sesion ").Append(si.SessionId).Append(" (").Append(usuario).Append(") -> tscon codigo ").Append(r).Append("; ");
                 }
             }
             WTSFreeMemory(info);
-            // Si no hubo nada que hacer, no se escribe: cada linea cuesta una
-            // escritura en KV y el cupo diario es de 1,000.
+            if (desconectadas == 0) return "no hay sesiones desconectadas que devolver a la consola";
+            return "devueltas a la consola: " + sb.ToString();
+        }
+
+        static bool SoyAdmin()
+        {
+            try
+            {
+                System.Security.Principal.WindowsIdentity id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                System.Security.Principal.WindowsPrincipal pr = new System.Security.Principal.WindowsPrincipal(id);
+                return pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        // Boton "Consola" de la ventana: devuelve la sesion a la consola para que la
+        // captura vuelva a funcionar. Si hace falta permiso de administrador, lo pide
+        // con la ventana normal de Windows (un boton: Si).
+        public static void TraerAConsola()
+        {
+            if (!SoyAdmin())
+            {
+                try
+                {
+                    System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, "--consola");
+                    psi.UseShellExecute = true;
+                    psi.Verb = "runas";
+                    System.Diagnostics.Process.Start(psi);
+                    Estado("pidiendo permiso para devolver la sesion a la consola");
+                    AnotarBitacora("consola: pedi permiso de administrador (acepta la ventana de Windows)");
+                }
+                catch (Exception e)
+                {
+                    AnotarBitacora("consola: no se dio el permiso (" + Corto(e.Message) + ")");
+                    Estado("no pude: no se dio el permiso de administrador");
+                }
+                return;
+            }
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Estado("devolviendo la sesion a la consola");
+                    string r = ConsolaAhora();
+                    AnotarConsola("consola: " + r);
+                    AnotarBitacora("consola: " + r);
+                    Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
+                }
+                catch (Exception e) { AnotarBitacora("consola fallo: " + Corto(e.Message)); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Dice si las tareas que devuelven la sesion a la consola estan puestas.
+        public static string EstadoTareasConsola()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                string[] nombres = new string[] { "Visor agente", "Visor consola", "Visor consola 2min" };
+                for (int i = 0; i < nombres.Length; i++)
+                {
+                    int r = Correr("schtasks.exe", "/Query /TN \"" + nombres[i] + "\"");
+                    sb.Append(nombres[i]).Append(r == 0 ? ": puesta. " : ": NO esta. ");
+                }
+                return sb.ToString().Trim();
+            }
+            catch (Exception e) { return "no pude consultar las tareas: " + Corto(e.Message); }
         }
 
         static string NombreEstado(int e)
@@ -730,6 +810,8 @@ namespace Visor
         static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")]
         static extern bool ScreenToClient(IntPtr h, ref POINT p);
         [StructLayout(LayoutKind.Sequential)]
@@ -1264,25 +1346,81 @@ namespace Visor
             return null;
         }
 
+        // Una ventana que solo dice "Abriendo", "Cargando" o parecido es el splash:
+        // no es donde se escribe. Se descarta y se sigue esperando la de verdad.
+        static bool EsSplash(string titulo)
+        {
+            string t = Plano(titulo);
+            string[] malas = new string[] { "abriendo", "opening", "iniciando", "starting", "cargando", "loading", "un momento", "please wait" };
+            for (int i = 0; i < malas.Length; i++) if (t.IndexOf(malas[i]) >= 0) return true;
+            return false;
+        }
+
+        // Espera la ventana real de la aplicacion: la del proceso que acabamos de lanzar
+        // o la que lleva su nombre en el titulo, y nunca un splash.
+        static AutomationElement EsperarVentanaReal(string nombre, int pid, List<string> antes, int ms)
+        {
+            int fin = Environment.TickCount + ms;
+            AutomationElement candidata = null;
+            while (Environment.TickCount < fin)
+            {
+                try
+                {
+                    AutomationElementCollection todas = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+                    for (int i = 0; i < todas.Count; i++)
+                    {
+                        AutomationElement e = todas[i];
+                        string n = "";
+                        int id = 0;
+                        try { n = e.Current.Name; id = e.Current.ProcessId; } catch { continue; }
+                        if (string.IsNullOrEmpty(n)) continue;
+                        if (EsSplash(n)) continue;
+                        bool mismo = (pid != 0 && id == pid);
+                        int puntaje = Puntaje(n, nombre);
+                        if (mismo && puntaje >= 45) return e;
+                        if (puntaje >= 45) { if (candidata == null) candidata = e; }
+                        else if (mismo && candidata == null) candidata = e;
+                        else if (!antes.Contains(n) && puntaje >= 20 && candidata == null) candidata = e;
+                    }
+                }
+                catch { }
+                if (candidata != null)
+                {
+                    // Se le da un respiro por si el titulo cambia (Word: "Abriendo" -> documento).
+                    Thread.Sleep(1200);
+                    try
+                    {
+                        string t2 = candidata.Current.Name;
+                        if (!string.IsNullOrEmpty(t2) && !EsSplash(t2)) return candidata;
+                    }
+                    catch { return candidata; }
+                }
+                Thread.Sleep(600);
+            }
+            return candidata;
+        }
+
         internal static string AbrirApp(string app)
         {
             App a = Resolver(app);
             if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
             List<string> antes = TitulosVentanas();
-            if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
-            else System.Diagnostics.Process.Start(a.ruta);
-            AutomationElement w = EsperarVentana(a.nombre, 25000);
-            bool porTitulo = w != null;
-            if (w == null) w = VentanaNueva(antes, 15000);
-            if (w == null) throw new Exception("lance " + a.nombre + " pero no aparecio ninguna ventana suya en 40 s");
+            System.Diagnostics.Process p = null;
+            if (a.aumid) p = System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
+            else p = System.Diagnostics.Process.Start(a.ruta);
+            int pid = 0;
+            try { if (p != null) pid = p.Id; } catch { }
+            AutomationElement w = EsperarVentanaReal(a.nombre, pid, antes, 45000);
+            if (w == null) throw new Exception("lance " + a.nombre + " y espere 45 s su ventana, y solo aparecio un aviso de que estaba abriendo");
             ultimaVentana = w;
             IntPtr h = new IntPtr(0);
             try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
             bool alFrente = TraerAlFrente(h);
             string titulo = "";
             try { titulo = w.Current.Name; } catch { }
-            if (!alFrente) throw new Exception("abri " + a.nombre + " (" + titulo + ") pero no logre ponerla al frente, no escribo para no equivocarme de ventana");
-            return "abri " + a.nombre + " (" + titulo + ")" + (porTitulo ? "" : " [por la ventana nueva]");
+            if (!alFrente && HayPantalla())
+                throw new Exception("abri " + a.nombre + " (" + titulo + ") pero no logre ponerla al frente, no escribo para no equivocarme de ventana");
+            return "abri " + a.nombre + " (" + titulo + ")";
         }
 
         internal static AutomationElement EsperarVentana(string nombre, int ms)
@@ -2588,6 +2726,7 @@ namespace Visor
 
         static bool HayPantalla()
         {
+            if (ForzarSinPantalla) return false;
             // Prueba real y barata, por el mismo camino que usa la captura: copiar un
             // trozo minimo de 16x16. GetDC puede contestar que si y aun asi no haber
             // pantalla de verdad (sesion bloqueada o monitor apagado). Eso se detecta
@@ -2923,24 +3062,95 @@ namespace Visor
             }
             t = t.Trim().Trim('"');
             if (t.Length == 0) return "Me pediste escribir, pero no dijiste que texto.";
+
+            // Con pantalla manda la ventana al frente. Sin pantalla (Escritorio Remoto
+            // desconectado) no hay "al frente" que valga: se usa la ultima ventana que
+            // abrimos, que es donde el usuario quiere escribir.
+            bool hayPantalla = HayPantalla();
             AutomationElement w = null;
-            try { w = AutomationElement.FromHandle(GetForegroundWindow()); } catch { }
-            if (w == null) return "No hay una ventana al frente donde escribir. Abre el documento primero.";
             string titulo = "";
-            IntPtr h = IntPtr.Zero;
-            try { titulo = w.Current.Name; h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-            if (string.IsNullOrEmpty(titulo))
-                return "La ventana al frente no dice su nombre; no escribo a ciegas para no mandar el texto a otra parte.";
-            if (h != IntPtr.Zero) { try { TraerAlFrente(h); Thread.Sleep(350); } catch { } }
-            TeclearTexto(t);
-            Thread.Sleep(800);
+            if (!hayPantalla && ultimaVentana != null) w = ultimaVentana;
+            if (w == null) { try { w = AutomationElement.FromHandle(GetForegroundWindow()); } catch { } }
+            try { if (w != null) titulo = w.Current.Name; } catch { }
+            if (w == null || string.IsNullOrEmpty(titulo) || EsSplash(titulo))
+            {
+                // La de al frente no sirve (sin nombre o es el splash): la ultima que abrimos.
+                if (ultimaVentana != null)
+                {
+                    w = ultimaVentana;
+                    try { titulo = w.Current.Name; } catch { titulo = ""; }
+                }
+            }
+            if (w == null || string.IsNullOrEmpty(titulo))
+                return "No encontre una ventana con nombre donde escribir. Abre el documento primero y dime el titulo.";
+            // Si es la pantalla de inicio de Word, no hay documento: se crea uno.
+            try
+            {
+                AutomationElement inicio = ControlQueDice(w, "documento en blanco", null);
+                if (inicio != null)
+                {
+                    IntPtr hi = new IntPtr(w.Current.NativeWindowHandle);
+                    TraerAlFrente(hi);
+                    Thread.Sleep(300);
+                    Teclas("ctrl+n");
+                    AutomationElement doc = EsperarVentanaReal("Documento", 0, TitulosVentanas(), 20000);
+                    if (doc != null) { w = doc; titulo = doc.Current.Name; ultimaVentana = doc; }
+                }
+            }
+            catch { }
+
+            string detalle = "";
+            if (!EscribirEnVentana(w, t, out detalle))
+                return "No escribi nada en \"" + titulo + "\": " + detalle + ".";
             hecho = true;
+            Thread.Sleep(900);
             string visto = LeerDocumento(w);
+            string donde = "\"" + titulo + "\"";
             if (!string.IsNullOrEmpty(visto) && visto.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
-                return "escribi " + t.Length + " caracteres en \"" + titulo + "\" y comprobe que llegaron";
+                return "escribi " + t.Length + " caracteres en " + donde + " y comprobe que llegaron (" + detalle + ")";
             if (string.IsNullOrEmpty(visto))
-                return "escribi " + t.Length + " caracteres en \"" + titulo + "\", pero esa ventana no deja leer su contenido y no puedo comprobar que llegaran";
-            return "escribi en \"" + titulo + "\" pero el texto no aparece en el documento; revisa la ventana";
+                return "escribi " + t.Length + " caracteres en " + donde + " por " + detalle + ", pero esa ventana no deja leer su contenido y no puedo comprobar que llegaran";
+            return "escribi en " + donde + " por " + detalle + " pero el texto no aparece en el documento; revisa la ventana";
+        }
+
+        // Escribe en una ventana sin depender de la captura de pantalla:
+        // con pantalla, por teclado; sin pantalla, mandando los caracteres como mensajes
+        // a la ventana del texto, que no necesita un escritorio dibujado para llegar.
+        static bool EscribirEnVentana(AutomationElement w, string texto, out string detalle)
+        {
+            detalle = "";
+            if (w == null || string.IsNullOrEmpty(texto)) { detalle = "no hay ventana o no hay texto"; return false; }
+            if (HayPantalla())
+            {
+                try
+                {
+                    IntPtr h = IntPtr.Zero;
+                    try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                    if (h != IntPtr.Zero) { TraerAlFrente(h); Thread.Sleep(300); }
+                    TeclearTexto(texto);
+                    detalle = "teclado, con pantalla disponible";
+                    return true;
+                }
+                catch (Exception e) { detalle = "el teclado fallo (" + Corto(e.Message) + ")"; }
+            }
+            AutomationElement ctl = null;
+            try { ctl = BuscarPorTipo(w, ControlType.Document); } catch { }
+            if (ctl == null) { try { ctl = BuscarPorTipo(w, ControlType.Edit); } catch { } }
+            if (ctl == null) ctl = w;
+            IntPtr hc = IntPtr.Zero;
+            try { hc = new IntPtr(ctl.Current.NativeWindowHandle); } catch { }
+            if (hc == IntPtr.Zero) { detalle = "la ventana no expone un control de texto con ventana propia"; return false; }
+            try
+            {
+                for (int i = 0; i < texto.Length; i++)
+                {
+                    PostMessage(hc, 0x0102, (IntPtr)texto[i], (IntPtr)1);   // WM_CHAR
+                    if (i % 8 == 7) Thread.Sleep(15);
+                }
+                detalle = "mensajes a la ventana, sin pantalla";
+                return true;
+            }
+            catch (Exception e) { detalle = "los mensajes fallaron (" + Corto(e.Message) + ")"; return false; }
         }
 
         static string Objetivo(string texto, string ordenId)
@@ -4306,7 +4516,7 @@ namespace Visor
         Label titulo, sub, linea, sesion, aviso, equis;
         TextBox orden;
         Label marca;
-        Button mic, enviar, bitacora, pausar, actualizar, salir;
+        Button mic, enviar, bitacora, pausar, actualizar, salir, consola;
         Panel nivel;
         TextBox registro;
         NotifyIcon bandeja = null;
@@ -4413,11 +4623,13 @@ namespace Visor
             aviso.ForeColor = Color.FromArgb(126, 144, 172);
             aviso.TextAlign = ContentAlignment.MiddleRight;
 
-            pausar = Boton("Pausar", 18, 236, 110, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            pausar = Boton("Pausar", 18, 236, 92, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
             pausar.Click += new EventHandler(Pulsar);
-            actualizar = Boton("Actualizar", 136, 236, 130, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            actualizar = Boton("Actualizar", 118, 236, 104, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
             actualizar.Click += new EventHandler(BuscarActualizacion);
-            salir = Boton("Salir", 274, 236, 90, 34, Color.FromArgb(18, 25, 38), Color.FromArgb(150, 165, 190));
+            consola = Boton("Consola", 230, 236, 96, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            consola.Click += new EventHandler(delegate(object o, EventArgs e) { Programa.TraerAConsola(); });
+            salir = Boton("Salir", 334, 236, 76, 34, Color.FromArgb(18, 25, 38), Color.FromArgb(150, 165, 190));
             salir.Click += new EventHandler(Salir);
 
             registro = new TextBox();
@@ -4741,7 +4953,7 @@ namespace Visor
             if (!pantallaOk)
             {
                 sesion.ForeColor = Color.FromArgb(255, 180, 120);
-                sesion.Text = "sin pantalla: reconecta el Escritorio Remoto o espera el traspaso a la consola";
+                sesion.Text = "sin pantalla (Escritorio Remoto desconectado): puedo escribir, no capturar. Pulsa Consola.";
             }
             else if (textoEstado != "")
             {
@@ -4849,6 +5061,7 @@ namespace Visor
                 menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
                 menuBandeja.Items.Add("Pausar o reanudar", null, new EventHandler(delegate(object o, EventArgs e) { Pulsar(null, null); }));
                 menuBandeja.Items.Add("Actualizar", null, new EventHandler(delegate(object o, EventArgs e) { Programa.ForzarActualizacion(); }));
+                menuBandeja.Items.Add("Traer la sesion a consola", null, new EventHandler(delegate(object o, EventArgs e) { Programa.TraerAConsola(); }));
                 itemModo = new ToolStripMenuItem("Modo: " + Programa.Modo());
                 itemModo.Click += new EventHandler(delegate(object o, EventArgs e)
                 {
