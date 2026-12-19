@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.7")]
+[assembly: System.Reflection.AssemblyVersion("2.1.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1321,6 +1321,9 @@ namespace Visor
             public string url = "";
             public string sha256 = "";
             public long bytes = 0;
+            public string urlExe = "";
+            public string shaExe = "";
+            public long bytesExe = 0;
         }
 
         static string GetTexto(string url, int timeoutMs)
@@ -1400,6 +1403,14 @@ namespace Visor
             foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
             {
                 string nombre = Str(a, "name");
+                if (nombre == "VisorAgente.exe")
+                {
+                    r.urlExe = Str(a, "browser_download_url");
+                    string digE = Str(a, "digest").ToLower();
+                    if (digE.StartsWith("sha256:")) r.shaExe = digE.Substring(7);
+                    long nE = 0; long.TryParse(Str(a, "size"), out nE); r.bytesExe = nE;
+                    continue;
+                }
                 if (!nombre.StartsWith("VisorSetup-") || !nombre.EndsWith(".exe")) continue;
                 r.url = Str(a, "browser_download_url");
                 string dig = Str(a, "digest").ToLower();
@@ -1496,6 +1507,64 @@ namespace Visor
                     detalle = "ya estoy al dia (v" + Version + ", la ultima publicada es v" + r.version + ")";
                     return "al_dia";
                 }
+                // Camino bueno: el release trae el exe suelto y el agente vive en la carpeta
+                // del usuario, asi que se reemplaza solo: sin instalador, sin administrador y
+                // sin aviso. Se baja con otro nombre, se verifica, se respalda el actual y
+                // solo entonces se pone en su lugar; si algo falla, no se toca nada.
+                if (r.urlExe.Length > 0)
+                {
+                    string dirE = Path.Combine(Path.GetTempPath(), "VisorAct");
+                    Directory.CreateDirectory(dirE);
+                    string nuevo = Path.Combine(dirE, "VisorAgente-" + r.version + ".exe");
+                    if (File.Exists(nuevo)) { try { File.Delete(nuevo); } catch { } }
+                    AnotarConsola("actualizacion: bajando el exe v" + r.version + " (" + r.bytesExe + " bytes)");
+                    string errE;
+                    if (!Descargar(r.urlExe, nuevo, r.bytesExe, out errE))
+                    {
+                        detalle = "la descarga del exe fallo: " + errE;
+                        AnotarConsola("actualizacion: " + detalle + " - no se toca nada");
+                        return "error";
+                    }
+                    Estado("validando la descarga (hash)");
+                    string hE = HashArchivo(nuevo);
+                    if (r.shaExe.Length > 0 && hE != r.shaExe)
+                    {
+                        try { File.Delete(nuevo); } catch { }
+                        detalle = "el hash del exe no coincide: esperaba " + r.shaExe + " y obtuve " + hE;
+                        AnotarConsola("actualizacion: " + detalle + " - no se toca nada, sigo vivo en v" + Version);
+                        return "hash_malo";
+                    }
+                    if (!aplicar) { instalador = nuevo; return "verificado"; }
+                    string exeAct = Application.ExecutablePath;
+                    string respaldoE = Path.Combine(Carpeta, "respaldo", "VisorAgente-" + Version + ".exe");
+                    try { Directory.CreateDirectory(Path.Combine(Carpeta, "respaldo")); File.Copy(exeAct, respaldoE, true); }
+                    catch (Exception e) { detalle = "no pude respaldar el exe actual: " + e.Message; return "error"; }
+                    string lado = Path.Combine(Path.GetDirectoryName(exeAct), "VisorAgente.nuevo.exe");
+                    try { File.Copy(nuevo, lado, true); }
+                    catch (Exception e) { detalle = "no pude dejar el exe nuevo al lado del actual: " + e.Message; return "error"; }
+                    Estado("reemplazando el exe y reiniciando");
+                    string guion = Path.Combine(dirE, "reemplazar.cmd");
+                    File.WriteAllText(guion,
+                        "@echo off\r\n" +
+                        "timeout /t 3 /nobreak >nul\r\n" +
+                        "move /y \"" + exeAct + "\" \"" + exeAct + ".viejo\" >nul 2>&1\r\n" +
+                        "move /y \"" + lado + "\" \"" + exeAct + "\" >nul 2>&1\r\n" +
+                        "if exist \"" + exeAct + "\" (del \"" + exeAct + ".viejo\" >nul 2>&1) else (move /y \"" + exeAct + ".viejo\" \"" + exeAct + "\" >nul 2>&1)\r\n" +
+                        "start \"\" \"" + exeAct + "\"\r\n");
+                    try
+                    {
+                        System.Diagnostics.ProcessStartInfo psiE = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + guion + "\"");
+                        psiE.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                        psiE.CreateNoWindow = true;
+                        psiE.UseShellExecute = false;
+                        System.Diagnostics.Process.Start(psiE);
+                    }
+                    catch (Exception e) { detalle = "no pude arrancar el reemplazo: " + e.Message; return "error"; }
+                    detalle = "v" + r.version + " descargada, verificada y dejada al lado (" + hE.Substring(0, 16) + "..., " + r.bytesExe + " bytes)";
+                    instalador = nuevo;
+                    return "listo_exe";
+                }
+
                 string dir = Path.Combine(Path.GetTempPath(), "VisorAct");
                 Directory.CreateDirectory(dir);
                 string destino = Path.Combine(dir, "VisorSetup-" + r.version + ".exe");
@@ -1627,8 +1696,9 @@ namespace Visor
                     AnotarConsola("actualizacion: pedida desde la ventana");
                     string detalle, instalador;
                     string res = ActualizarAhora(true, null, out detalle, out instalador);
-                    if (res != "listo") Actualizando = false;
-                    if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
+                    if (res != "listo" && res != "listo_exe") Actualizando = false;
+                    if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
+                    else if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
                     else if (res == "al_dia") Estado("ya estás al día");
                     else Estado("no pude actualizar: " + detalle);
                 }
@@ -1651,8 +1721,9 @@ namespace Visor
                         string detalle, instalador;
                         Actualizando = true;
                         string res = ActualizarAhora(true, null, out detalle, out instalador);
-                        if (res != "listo") Actualizando = false;
+                        if (res != "listo" && res != "listo_exe") Actualizando = false;
                         if (res == "listo") LanzarInstalador(instalador, detalle);
+                        else if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
                         else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
                     }
                     else
