@@ -43,8 +43,9 @@
           "ventana": "Documento",
           "titulo": "Documento",
           "segundos": 25,
-          "probado": true,
-          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
+          "probado": false,
+          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8",
+          "causa": "la ventana de la pantalla de inicio de Word se titula 'Documento5 - Word' y contiene la palabra 'Documento', asi que el paso la dio por buena. Hay que exigir que la ventana NO muestre la galeria de plantillas y que sea la ventana al frente."
         },
         {
           "n": 4,
@@ -54,11 +55,13 @@
           "ventana": "Documento",
           "segundos": 10,
           "probado": false,
-          "causa": "Con el agente 2.1.8 escribir en Word falla: hace clic en la hoja y teclea, pero el texto no aparece en el documento (queda en 0 palabras) y la verificacion lo detecta. El paso 'teclear' con foco verificado, que es el que lo resuelve, va en el 2.1.9 y sigue sin publicar."
+          "causa": "escribio y su verificacion leyo el texto en la pantalla de inicio, no en un documento abierto. La verificacion tiene que leer la ventana al frente y comprobar que hay hoja."
         }
       ],
-      "probado_en": "2026-12-18 19:15, DESKTOP-U4U1AEP (su maquina), agente 2.1.8",
-      "resultado": "Pasos 1 a 3 probados en su maquina con captura: abre Word, pulsa Documento en blanco y queda la hoja lista (Documento1 - Word, pagina 1 de 1). Paso 4 (escribir) FALLA con el agente 2.1.8."
+      "probado_en": "2026-12-18 19:53, DESKTOP-U4U1AEP, agente 2.1.10 (intento fallido)",
+      "resultado": "18dic 20:26 — NO probada en el runner: en la maquina del flujo de compilacion no hay Word instalado, asi que la receta se detiene en el paso 1 diciendo que no encuentra Word (que es lo correcto y no un verde falso). Donde si se puede probar: en una maquina con Word instalado y abierto en su pantalla de inicio, con la sesion desbloqueada. El paso 4 solo cuenta como probado si la captura muestra el texto en la hoja del documento, no en la ventana.",
+      "probada_en": "",
+      "probar_en": "maquina con Word instalado, sesion desbloqueada, Word cerrado antes de empezar"
     },
     {
       "id": "word-guardar",
