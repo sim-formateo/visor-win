@@ -2,5 +2,17 @@
   "name": "portal",
   "main": "worker2.js",
   "compatibility_date": "2026-12-01",
-  "kv_namespaces": [{ "binding": "VISOR", "id": "eec3520fef434a4380561429ff7b460c" }]
+  "kv_namespaces": [
+    {
+      "binding": "VISOR",
+      "id": "eec3520fef434a4380561429ff7b460c"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "BUZON",
+      "database_name": "buzon",
+      "database_id": "825ff9fd-008f-4995-9672-57f8b0c2e216"
+    }
+  ]
 }
