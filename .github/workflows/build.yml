@@ -224,7 +224,7 @@ jobs:
           "### Equipo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - name: Probar Ollama (aqui no esta: tiene que decirlo, no fingir)
+      - name: Probar Ollama (aqui no esta, y tiene que decirlo sin fingir)
         timeout-minutes: 4
         shell: pwsh
         run: |
