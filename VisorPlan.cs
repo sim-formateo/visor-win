@@ -274,6 +274,184 @@ namespace Visor
             return sb.ToString();
         }
 
+
+        // ---------- la cadena: OpenRouter, Ollama, reglas ----------
+        // El orden lo decidió el usuario: OpenRouter primero, Ollama local si aquel falla,
+        // y las reglas como último recurso. Las tres etapas pasan por las mismas
+        // validaciones: verbos de la lista cerrada, verificación obligatoria, formato como
+        // acción y tope de 8 pasos. Ninguna etapa se salta el filtro.
+
+        // La etapa de OpenRouter NO la llama el agente: la llave vive en el portal y nunca
+        // toca la máquina del usuario. El agente le pide el plan al portal y el portal habla
+        // con OpenRouter. Si el portal falla, tarda o no tiene llave, se cae a Ollama local.
+
+        internal const string RutaPlanPortal = "/a/plan";
+
+        // Una etapa de la cadena. Devuelve el texto del plan y, aparte, el razonamiento.
+        // Devuelve null o lanza si la etapa no puede: quien llama cae a la siguiente.
+        internal delegate string LlamarEtapa(string prompt, string orden, string pantalla, out string razonamiento);
+
+        // La llamada al portal. Contrato:
+        //   POST /a/plan  {id, ver, orden, verbos, pantalla, prompt}
+        //   -> 200 {pasos:[...], porque:"...", razonamiento:"...", modelo:"..."}
+        //   -> 429 cuota, 401/403 llave, 5xx error del portal: los tres son "no pude planear".
+        internal static string LlamarPortalPlan(string prompt, string orden, string pantalla, out string razonamiento)
+        {
+            razonamiento = "";
+            string cuerpo = "{\"id\":" + JsonTexto(Id) + ",\"ver\":" + JsonTexto(Version) +
+                ",\"orden\":" + JsonTexto(orden == null ? "" : orden) +
+                ",\"verbos\":" + JsonTexto(ListaDeVerbos()) +
+                ",\"pantalla\":" + JsonTexto(pantalla == null ? "" : pantalla) +
+                ",\"prompt\":" + JsonTexto(prompt == null ? "" : prompt) + "}";
+            byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(Servidor + RutaPlanPortal);
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Timeout = 25000;
+            req.ReadWriteTimeout = 25000;
+            req.ContentLength = datos.Length;
+            try
+            {
+                using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+                using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    string resp = sr.ReadToEnd();
+                    Dictionary<string, object> d = Json(resp);
+                    if (d == null) throw new Exception("el portal devolvió algo que no es JSON");
+                    razonamiento = Str(d, "razonamiento");
+                    object o;
+                    if (d.TryGetValue("plan", out o) && o is Dictionary<string, object>) d = (Dictionary<string, object>)o;
+                    string modelo = Str(d, "modelo");
+                    if (modelo.Length > 0) ultimoModeloPortal = modelo;
+                    object pasos;
+                    if (!d.TryGetValue("pasos", out pasos)) return "";
+                    return resp;
+                }
+            }
+            catch (System.Net.WebException we)
+            {
+                int codigo = 0;
+                try { codigo = (int)((System.Net.HttpWebResponse)we.Response).StatusCode; } catch { }
+                string detalle = "";
+                try
+                {
+                    using (System.Net.HttpWebResponse r2 = (System.Net.HttpWebResponse)we.Response)
+                    using (StreamReader sr2 = new StreamReader(r2.GetResponseStream(), Encoding.UTF8))
+                        detalle = sr2.ReadToEnd();
+                }
+                catch { }
+                string que = codigo == 429 ? "cuota agotada (HTTP 429)" :
+                    (codigo == 401 || codigo == 403 ? "el portal no tiene la llave o la rechazó (HTTP " + codigo + ")" :
+                    (codigo > 0 ? "HTTP " + codigo : "no contestó a tiempo o se cortó la conexión"));
+                throw new Exception("el portal no pudo planear: " + que + (detalle.Length > 0 ? ": " + Corto(detalle) : ""));
+            }
+        }
+
+        internal static string ultimoModeloPortal = "";
+
+        // La cadena completa. Devuelve los pasos ya validados, y en quien dice quién planeó.
+        // openrouter u ollama pueden venir en null: esa etapa no está disponible.
+        internal static object[] PlanificarCadena(string orden, string pantalla, LlamarEtapa openrouter, LlamarEtapa ollama, out string quien, out string como)
+        {
+            quien = "reglas"; como = "";
+            if (string.IsNullOrEmpty(orden)) { como = "no hay orden que planear"; return null; }
+            string prompt = PromptDePlan(orden, pantalla);
+            string motivoAnterior = "";
+
+            if (openrouter != null)
+            {
+                System.Diagnostics.Stopwatch r1 = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    string razonamiento;
+                    string texto = openrouter(prompt, orden, pantalla, out razonamiento);
+                    r1.Stop();
+                    if (razonamiento != null && razonamiento.Trim().Length > 0)
+                    {
+                        string rz = razonamiento.Length > 2000 ? razonamiento.Substring(0, 2000) + " …(recortado)" : razonamiento;
+                        AnotarConsola("razonamiento: " + rz);
+                    }
+                    object[] pasos = PlanDeTexto(texto, out como);
+                    if (pasos != null)
+                    {
+                        quien = "portal/" + (ultimoModeloPortal.Length > 0 ? ultimoModeloPortal : "openrouter");
+                        como = "plan de " + quien + " con " + pasos.Length + " pasos en " + r1.ElapsedMilliseconds + " ms" + (como.Length > 0 ? " (" + como + ")" : "");
+                        AnotarConsola("planificador: " + como);
+                        return pasos;
+                    }
+                    motivoAnterior = "portal: " + como + " (" + r1.ElapsedMilliseconds + " ms)";
+                }
+                catch (Exception e)
+                {
+                    r1.Stop();
+                    motivoAnterior = "portal: " + Corto(e.Message) + " (" + r1.ElapsedMilliseconds + " ms)";
+                }
+            }
+            else motivoAnterior = "portal: no disponible";
+
+            if (ollama != null)
+            {
+                System.Diagnostics.Stopwatch r2 = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    string razonamiento;
+                    string texto = ollama(prompt, orden, pantalla, out razonamiento);
+                    r2.Stop();
+                    object[] pasos = PlanDeTexto(texto, out como);
+                    if (pasos != null)
+                    {
+                        quien = "ollama/" + ModeloOllama;
+                        como = "plan de " + quien + " con " + pasos.Length + " pasos en " + r2.ElapsedMilliseconds + " ms; antes, " + motivoAnterior;
+                        AnotarConsola("planificador: " + como);
+                        return pasos;
+                    }
+                    motivoAnterior = motivoAnterior + "; ollama: " + como + " (" + r2.ElapsedMilliseconds + " ms)";
+                }
+                catch (Exception e)
+                {
+                    r2.Stop();
+                    motivoAnterior = motivoAnterior + "; ollama: " + Corto(e.Message) + " (" + r2.ElapsedMilliseconds + " ms)";
+                }
+            }
+            else motivoAnterior = motivoAnterior + "; ollama: no disponible";
+
+            System.Diagnostics.Stopwatch r3 = System.Diagnostics.Stopwatch.StartNew();
+            r3.Stop();
+            quien = "reglas";
+            como = "planificador: reglas (" + motivoAnterior + "; reglas en " + r3.ElapsedMilliseconds + " ms)";
+            AnotarConsola(como);
+            return null;
+        }
+
+        // Del texto de cualquier etapa al plan validado. Es el mismo filtro para las tres.
+        internal static object[] PlanDeTexto(string respuesta, out string como)
+        {
+            como = "";
+            if (respuesta == null || respuesta.Trim().Length == 0) { como = "contestó vacío"; return null; }
+            string crudo = respuesta.Length > 2000 ? respuesta.Substring(0, 2000) + " …(recortado)" : respuesta;
+            AnotarConsola("plan del modelo: " + crudo);
+            string json = ExtraerJson(respuesta);
+            if (json.Length == 0) { como = "no devolvió JSON"; return null; }
+            Dictionary<string, object> plan = null;
+            try { plan = Json(json); } catch { }
+            if (plan == null) { como = "el JSON no se pudo leer"; return null; }
+            string motivo = RevisarPlan(plan);
+            if (motivo.Length > 0) { como = motivo; return null; }
+            object o;
+            plan.TryGetValue("pasos", out o);
+            object[] pasos = o as object[];
+            if (pasos == null)
+            {
+                List<object> lista = new List<object>();
+                foreach (object x in (System.Collections.IEnumerable)o) lista.Add(x);
+                pasos = lista.ToArray();
+            }
+            string porque = Str(plan, "porque");
+            if (porque.Length > 0) como = porque;
+            return pasos;
+        }
+
         // Lo que hay al frente, para que el modelo sepa dónde está parado.
         internal static string EstadoParaPlan()
         {
@@ -292,10 +470,13 @@ namespace Visor
             catch { return ""; }
         }
 
-        // Planificar: modelo primero, reglas despues. Devuelve null si toca usar reglas.
+        // Planificar: la cadena completa (OpenRouter, Ollama, reglas). Devuelve null si toca reglas.
         internal static object[] Planificar(string orden, out string como)
         {
-            return PlanificarConModelo(orden, EstadoParaPlan(), LlamarModeloLocal, out como);
+            string quien;
+            LlamarEtapa portal = LlamarPortalPlan;
+            LlamarEtapa local = delegate(string p, string o, string pa, out string raz) { raz = ""; return LlamarModeloLocal(p); };
+            return PlanificarCadena(orden, EstadoParaPlan(), portal, local, out quien, out como);
         }
 
         // Prueba del planificador con el modelo simulado: aqui se prueba lo que el codigo
@@ -398,6 +579,64 @@ namespace Visor
             bool okReglas = promptReglas.Contains("El mínimo de pasos posible") && promptReglas.Contains("Un verbo por paso") && promptReglas.Contains("No repitas el mismo paso") && promptReglas.Contains("Abre Word y escribe hola mundo en mayúsculas") && promptReglas.Contains("ocho pasos es el máximo");
             sb.AppendLine((okReglas ? "ok   " : "FALLO") + "  el prompt trae las reglas y el ejemplo exacto");
             if (!okReglas) fallos++;
+
+
+            // 8) La cadena: portal, Ollama, reglas. Los cuatro casos que pidió el usuario.
+            string buenPlan = "{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Word\"}],\"porque\":\"abrir y comprobar\"}";
+            string quien, comoCadena;
+
+            LlamarEtapa portalOk = delegate(string p, string o, string pa, out string raz) { raz = "pienso que hay que abrir Word"; ultimoModeloPortal = "deepseek/deepseek-r1:free"; return buenPlan; };
+            LlamarEtapa ollamaOk = delegate(string p, string o, string pa, out string raz) { raz = ""; return buenPlan; };
+            object[] c1 = PlanificarCadena("abre Word", "", portalOk, ollamaOk, out quien, out comoCadena);
+            bool okC1 = c1 != null && quien.StartsWith("portal/") && comoCadena.Contains("portal/");
+            sb.AppendLine((okC1 ? "ok   " : "FALLO") + "  cadena: planea el portal -> " + quien + " | " + comoCadena);
+            if (!okC1) fallos++;
+
+            LlamarEtapa portal429 = delegate(string p, string o, string pa, out string raz) { raz = ""; throw new Exception("el portal no pudo planear: cuota agotada (HTTP 429)"); };
+            object[] c2 = PlanificarCadena("abre Word", "", portal429, ollamaOk, out quien, out comoCadena);
+            bool okC2 = c2 != null && quien.StartsWith("ollama/") && comoCadena.Contains("429");
+            sb.AppendLine((okC2 ? "ok   " : "FALLO") + "  429 del portal: cae a Ollama -> " + quien + " | " + comoCadena);
+            if (!okC2) fallos++;
+
+            LlamarEtapa portalLento = delegate(string p, string o, string pa, out string raz) { raz = ""; throw new Exception("el portal no pudo planear: no contestó a tiempo o se cortó la conexión"); };
+            object[] c3 = PlanificarCadena("abre Word", "", portalLento, ollamaOk, out quien, out comoCadena);
+            bool okC3 = c3 != null && quien.StartsWith("ollama/") && comoCadena.Contains("no contestó");
+            sb.AppendLine((okC3 ? "ok   " : "FALLO") + "  portal lento: cae a Ollama -> " + quien + " | " + comoCadena);
+            if (!okC3) fallos++;
+
+            LlamarEtapa portalMalo = delegate(string p, string o, string pa, out string raz) { raz = ""; return "{\"pasos\":[{\"tipo\":\"teletransportar\"}],\"porque\":\"x\"}"; };
+            object[] c4 = PlanificarCadena("abre Word", "", portalMalo, ollamaOk, out quien, out comoCadena);
+            bool okC4 = c4 != null && quien.StartsWith("ollama/") && comoCadena.Contains("no existe");
+            sb.AppendLine((okC4 ? "ok   " : "FALLO") + "  plan inválido del portal: cae a Ollama -> " + quien + " | " + comoCadena);
+            if (!okC4) fallos++;
+
+            object[] c5 = PlanificarCadena("abre Word", "", null, ollamaOk, out quien, out comoCadena);
+            bool okC5 = c5 != null && quien.StartsWith("ollama/") && comoCadena.Contains("no disponible");
+            sb.AppendLine((okC5 ? "ok   " : "FALLO") + "  sin portal: arranca en Ollama -> " + quien + " | " + comoCadena);
+            if (!okC5) fallos++;
+
+            LlamarEtapa ollamaCaido = delegate(string p, string o, string pa, out string raz) { raz = ""; throw new Exception("connection refused"); };
+            object[] c6 = PlanificarCadena("abre Word", "", portal429, ollamaCaido, out quien, out comoCadena);
+            bool okC6 = c6 == null && quien == "reglas" && comoCadena.Contains("planificador: reglas");
+            sb.AppendLine((okC6 ? "ok   " : "FALLO") + "  los dos caen: reglas -> " + quien + " | " + comoCadena);
+            if (!okC6) fallos++;
+
+            // El razonamiento se guarda y no se ejecuta.
+            string consolaCadena = "";
+            try
+            {
+                string f = Path.Combine(Carpeta, "consola.log");
+                if (File.Exists(f))
+                {
+                    string[] todo = File.ReadAllLines(f);
+                    int desde = Math.Max(0, todo.Length - 60);
+                    for (int i = desde; i < todo.Length; i++) consolaCadena += todo[i] + "\n";
+                }
+            }
+            catch { }
+            bool okRaz = consolaCadena.Contains("razonamiento: pienso que hay que abrir Word") && !buenPlan.Contains("razonamiento");
+            sb.AppendLine((okRaz ? "ok   " : "FALLO") + "  el razonamiento se guarda aparte y no va en el plan");
+            if (!okRaz) fallos++;
 
             // 6) El prompt lleva la lista cerrada y la orden, y no deja inventar.
             string prompt = PromptDePlan(orden, "ventana al frente: \"Documento1\"");
