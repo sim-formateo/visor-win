@@ -394,7 +394,8 @@ namespace Visor
             if (!ok5c) fallos++;
 
             // 5d) El prompt trae las reglas nuevas y el ejemplo exacto.
-            bool okReglas = prompt.Contains("El mínimo de pasos posible") && prompt.Contains("Un verbo por paso") && prompt.Contains("No repitas el mismo paso") && prompt.Contains("Abre Word y escribe hola mundo en mayúsculas") && prompt.Contains("ocho pasos es el máximo");
+            string promptReglas = PromptDePlan(orden, "");
+            bool okReglas = promptReglas.Contains("El mínimo de pasos posible") && promptReglas.Contains("Un verbo por paso") && promptReglas.Contains("No repitas el mismo paso") && promptReglas.Contains("Abre Word y escribe hola mundo en mayúsculas") && promptReglas.Contains("ocho pasos es el máximo");
             sb.AppendLine((okReglas ? "ok   " : "FALLO") + "  el prompt trae las reglas y el ejemplo exacto");
             if (!okReglas) fallos++;
 
