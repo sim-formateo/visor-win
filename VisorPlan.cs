@@ -26,6 +26,11 @@ namespace Visor
         // Para poder probar el planificador sin modelo: la prueba inyecta una respuesta falsa.
         internal delegate string LlamarModelo(string prompt);
 
+        // Lo que costo el ultimo plan: tokens generados y milisegundos. Va a la bitacora.
+        internal static int ultimosTokensPlan = 0;
+        internal static int ultimosTokensPrompt = 0;
+        internal static int ultimoMsPlan = 0;
+
         // La lista cerrada, con los campos que usa cada verbo. Es la misma que ejecuta el
         // agente: si algo no esta aqui, el ejecutor tampoco lo sabe hacer.
         internal static string ListaDeVerbos()
@@ -121,7 +126,7 @@ namespace Visor
                 pasos = lista.ToArray();
             }
             if (pasos.Length == 0) return "el plan viene vacío";
-            if (pasos.Length > 12) return "el plan trae más de 12 pasos; eso no es una orden, es un programa";
+            if (pasos.Length > 8) return "plan demasiado largo para la orden: " + pasos.Length + " pasos; el tope es 8";
             bool comprueba = false;
             for (int i = 0; i < pasos.Length; i++)
             {
@@ -156,19 +161,30 @@ namespace Visor
         internal static string PromptDePlan(string orden, string pantalla)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("Eres el planificador de Visor, un agente que opera Windows.");
-            sb.AppendLine("Recibes una orden en español y devuelves SOLO un JSON, sin explicaciones fuera del JSON.");
+            sb.AppendLine("Eres el planificador de Visor, un agente que opera Windows. Recibes una orden en español y devuelves SOLO un JSON.");
             sb.AppendLine("Formato exacto: {\"pasos\":[{\"tipo\":\"...\",...}],\"porque\":\"una frase\"}");
             sb.AppendLine("Usa únicamente estos verbos, con estos campos:");
             sb.Append(ListaDeVerbos());
-            sb.AppendLine("Reglas que no puedes romper:");
-            sb.AppendLine("1. No inventes verbos ni campos.");
-            sb.AppendLine("2. Al menos un paso tiene que comprobar el resultado (leer, cerrar, escribir por automatización, medir).");
-            sb.AppendLine("3. El texto que hay que escribir va en el campo texto, tal cual debe quedar. Si la orden pide mayúsculas o minúsculas, usa el campo formato y no escribas esas palabras dentro del texto.");
-            sb.AppendLine("4. Si la orden no se puede cumplir con estos verbos, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
+            sb.AppendLine("Reglas del plan, en orden de importancia:");
+            sb.AppendLine("1. El mínimo de pasos posible. Si la orden se resuelve en dos pasos, son dos. Si en tres, son tres.");
+            sb.AppendLine("2. Un verbo por paso. Nunca dos acciones en el mismo paso.");
+            sb.AppendLine("3. No repitas el mismo paso. Si abres Word una vez, no lo abras otra vez.");
+            sb.AppendLine("4. No enumeres teclas una por una: si hay que teclear, usa el verbo que escribe el texto completo.");
+            sb.AppendLine("5. Al menos un paso tiene que comprobar el resultado: leer la ventana o el OCR, cerrar, escribir por automatización, o medir.");
+            sb.AppendLine("6. El texto que hay que escribir va en el campo texto, tal cual debe quedar. Si la orden pide mayúsculas o minúsculas, usa el campo formato y no escribas esas palabras dentro del texto.");
+            sb.AppendLine("7. No inventes verbos ni campos. Si la orden no se puede cumplir con estos verbos, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
+            sb.AppendLine("8. Nada de planes largos: ocho pasos es el máximo, y una orden normal no pasa de tres.");
+            sb.AppendLine();
+            sb.AppendLine("Ejemplo 1. Orden: \"Abre Word y escribe hola mundo en mayúsculas\"");
+            sb.AppendLine("{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"},{\"tipo\":\"office_escribir\",\"app\":\"Word\",\"texto\":\"hola mundo\",\"formato\":\"mayusculas\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Word\"}],\"porque\":\"abro Word, escribo el texto en mayúsculas y compruebo la ventana\"}");
+            sb.AppendLine("Ejemplo 2. Orden: \"Cierra Word\"");
+            sb.AppendLine("{\"pasos\":[{\"tipo\":\"cerrar_app\",\"app\":\"Word\"}],\"porque\":\"cerrar ya comprueba que la ventana desaparezca\"}");
+            sb.AppendLine("Ejemplo 3. Orden: \"Abre el Bloc de notas y escribe la lista de la compra\"");
+            sb.AppendLine("{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Notepad\"},{\"tipo\":\"uia_escribir\",\"texto\":\"lista de la compra\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Notepad\"}],\"porque\":\"abro, escribo y compruebo\"}");
             sb.AppendLine();
             if (!string.IsNullOrEmpty(pantalla)) sb.AppendLine("Lo que hay en pantalla ahora: " + pantalla);
             sb.AppendLine("Orden del usuario: " + orden);
+            sb.AppendLine("Responde solo con el JSON.");
             return sb.ToString();
         }
 
@@ -183,6 +199,10 @@ namespace Visor
             try { respuesta = llamar(prompt); }
             catch (Exception e) { como = "el modelo no contestó (" + Corto(e.Message) + "); se planea con reglas"; return null; }
             if (respuesta == null || respuesta.Trim().Length == 0) { como = "el modelo contestó vacío; se planea con reglas"; return null; }
+            // Se guarda siempre lo que propuso el modelo, tal cual, para poder corregir el
+            // prompt con datos y no a ciegas. Recortado para no llenar la bitacora.
+            string crudo = respuesta.Length > 2000 ? respuesta.Substring(0, 2000) + " …(recortado)" : respuesta;
+            AnotarConsola("plan del modelo: " + crudo);
 
             string json = ExtraerJson(respuesta);
             if (json.Length == 0) { como = "el modelo no devolvió JSON; se planea con reglas"; return null; }
@@ -218,10 +238,19 @@ namespace Visor
             req.ReadWriteTimeout = 60000;
             req.ContentLength = datos.Length;
             using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+            System.Diagnostics.Stopwatch reloj = System.Diagnostics.Stopwatch.StartNew();
             using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
             using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
             {
                 Dictionary<string, object> d = Json(sr.ReadToEnd());
+                reloj.Stop();
+                if (d != null)
+                {
+                    ultimosTokensPlan = (int)Num64(d, "eval_count");
+                    ultimosTokensPrompt = (int)Num64(d, "prompt_eval_count");
+                    ultimoMsPlan = (int)reloj.ElapsedMilliseconds;
+                    AnotarConsola("plan del modelo: " + ultimosTokensPlan + " tokens generados (" + ultimosTokensPrompt + " de entrada) en " + ultimoMsPlan + " ms");
+                }
                 return d == null ? "" : Str(d, "response");
             }
         }
@@ -331,6 +360,43 @@ namespace Visor
             bool ok5 = r5 != null && r5.Length == 2 && como.Contains("plan del modelo con 2 pasos");
             sb.AppendLine((ok5 ? "ok   " : "FALLO") + "  plan bueno: " + como);
             if (!ok5) fallos++;
+
+
+            // 5b) Plan demasiado largo: nueve pasos se rechazan con su motivo.
+            StringBuilder largo = new StringBuilder("{\"pasos\":[");
+            for (int i = 0; i < 9; i++) { if (i > 0) largo.Append(","); largo.Append("{\"tipo\":\"esperar\",\"ms\":100}"); }
+            largo.Append("],\"porque\":\"x\"}");
+            string jsonLargo = largo.ToString();
+            LlamarModelo demasiado = delegate(string p) { return jsonLargo; };
+            object[] r5b = PlanificarConModelo(orden, "", demasiado, out como);
+            bool ok5b = r5b == null && como.Contains("demasiado largo") && como.Contains("tope es 8");
+            sb.AppendLine((ok5b ? "ok   " : "FALLO") + "  plan de 9 pasos: " + como);
+            if (!ok5b) fallos++;
+
+            // 5c) El plan crudo del modelo queda en la bitacora, tambien cuando se acepta.
+            LlamarModelo marcado = delegate(string p) { return "{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Word\"}],\"porque\":\"marca-de-prueba\"}"; };
+            string comoM;
+            object[] r5c = PlanificarConModelo(orden, "", marcado, out comoM);
+            string consolaPlan = "";
+            try
+            {
+                string f = Path.Combine(Carpeta, "consola.log");
+                if (File.Exists(f))
+                {
+                    string[] todo = File.ReadAllLines(f);
+                    int desde = Math.Max(0, todo.Length - 40);
+                    for (int i = desde; i < todo.Length; i++) consolaPlan += todo[i] + "\n";
+                }
+            }
+            catch { }
+            bool ok5c = r5c != null && consolaPlan.Contains("plan del modelo:") && consolaPlan.Contains("marca-de-prueba");
+            sb.AppendLine((ok5c ? "ok   " : "FALLO") + "  el plan crudo del modelo queda en la bitácora");
+            if (!ok5c) fallos++;
+
+            // 5d) El prompt trae las reglas nuevas y el ejemplo exacto.
+            bool okReglas = prompt.Contains("El mínimo de pasos posible") && prompt.Contains("Un verbo por paso") && prompt.Contains("No repitas el mismo paso") && prompt.Contains("Abre Word y escribe hola mundo en mayúsculas") && prompt.Contains("ocho pasos es el máximo");
+            sb.AppendLine((okReglas ? "ok   " : "FALLO") + "  el prompt trae las reglas y el ejemplo exacto");
+            if (!okReglas) fallos++;
 
             // 6) El prompt lleva la lista cerrada y la orden, y no deja inventar.
             string prompt = PromptDePlan(orden, "ventana al frente: \"Documento1\"");
