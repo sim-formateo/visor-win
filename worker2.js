@@ -185,8 +185,11 @@ function planificar(texto) {
       const textoOrden = String(b.prompt || "").slice(0, 600);
       const ord = { id, agent: ag, action: ac, prompt: textoOrden, status: "queued", created: Date.now() };
       if (ac === "peticion" || ac === "plan") {
+        // Si el plan viene ya armado (por ejemplo una receta con sus pasos y su
+        // estado esperado), se respeta tal cual: el portal no lo reescribe.
+        const pedidos = Array.isArray(b.pasos) && b.pasos.length ? b.pasos : null;
         const clave = "receta:" + sinAcentos(textoOrden).slice(0, 120);
-        let pasos = await kv.get(clave, "json");
+        let pasos = pedidos || (await kv.get(clave, "json"));
         if (!pasos || !pasos.length) {
           pasos = planificar(textoOrden);
           if (pasos.length) await kv.put(clave, JSON.stringify(pasos), { expirationTtl: 2592000 });
