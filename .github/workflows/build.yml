@@ -125,6 +125,18 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de voz fallo: la decision no es la que debe" }
 
+      - name: Probar el reemplazo del exe (el fallo que se vio en su PC)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-reemplazo.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-reemplazo' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-reemplazo.txt" }
+          "### Reemplazo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el reemplazo del exe no funciona: el archivo no cambio" }
+
       - name: Probar las tareas programadas
         timeout-minutes: 3
         shell: pwsh

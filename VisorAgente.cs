@@ -83,6 +83,7 @@ namespace Visor
             bool overlayPrueba = false;
             bool pruebaVoz = false;
             bool pruebaTareas = false;
+            bool pruebaReemplazo = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -110,6 +111,7 @@ namespace Visor
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
+                    if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -141,6 +143,7 @@ namespace Visor
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
+                if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -1908,6 +1911,73 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { }
         }
 
+        // El guion que reemplaza el exe. Se arma aqui, aparte, para poder probarlo
+        // con archivos de mentira (--prueba-reemplazo) sin tocar el programa de verdad.
+        // Espera a que el proceso muera antes de mover: mover un exe en uso siempre falla.
+        internal static string GuionReemplazo(string exeAct, string lado, bool reiniciar)
+        {
+            string img = Path.GetFileName(exeAct);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("@echo off\r\n");
+            sb.Append("set intentos=0\r\n");
+            sb.Append(":espera\r\n");
+            sb.Append("tasklist /fi \"imagename eq " + img + "\" 2>nul | find /i \"" + img + "\" >nul\r\n");
+            sb.Append("if errorlevel 1 goto reemplaza\r\n");
+            sb.Append("set /a intentos+=1\r\n");
+            sb.Append("if %intentos% GEQ 20 goto reemplaza\r\n");
+            sb.Append("ping -n 2 127.0.0.1 >nul\r\n");
+            sb.Append("goto espera\r\n");
+            sb.Append(":reemplaza\r\n");
+            sb.Append("move /y \"" + exeAct + "\" \"" + exeAct + ".viejo\" >nul 2>&1\r\n");
+            sb.Append("move /y \"" + lado + "\" \"" + exeAct + "\" >nul 2>&1\r\n");
+            sb.Append("if exist \"" + exeAct + "\" (del \"" + exeAct + ".viejo\" >nul 2>&1) else (move /y \"" + exeAct + ".viejo\" \"" + exeAct + "\" >nul 2>&1)\r\n");
+            if (reiniciar) sb.Append("start \"\" \"" + exeAct + "\"\r\n");
+            return sb.ToString();
+        }
+
+        // Prueba del reemplazo con archivos de mentira: el programa viejo tiene que quedar
+        // cambiado por el nuevo y no quedar basura. Es el fallo que se vio en su PC: decia
+        // "dejada al lado" y el archivo no cambiaba.
+        internal static int PruebaReemplazo()
+        {
+            StringBuilder log = new StringBuilder();
+            int fallos = 0;
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "VisorPruebaReemplazo");
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                Directory.CreateDirectory(dir);
+                string exe = Path.Combine(dir, "falso.exe");
+                string lado = Path.Combine(dir, "falso.nuevo.exe");
+                File.WriteAllText(exe, "VIEJO");
+                File.WriteAllText(lado, "NUEVO");
+                string guion = Path.Combine(dir, "reemplazar.cmd");
+                File.WriteAllText(guion, GuionReemplazo(exe, lado, false));
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + guion + "\"");
+                psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                System.Diagnostics.Process pr = System.Diagnostics.Process.Start(psi);
+                pr.WaitForExit(30000);
+                string quedo = File.Exists(exe) ? File.ReadAllText(exe) : "(no existe)";
+                bool cambio = quedo == "NUEVO";
+                bool sinBasura = !File.Exists(lado) && !File.Exists(exe + ".viejo");
+                log.AppendLine((cambio ? "ok   " : "FALLO") + "  el exe quedo reemplazado: \"" + quedo + "\"");
+                log.AppendLine((sinBasura ? "ok   " : "FALLO") + "  no quedo basura (nuevo ni viejo al lado)");
+                if (!cambio) fallos++;
+                if (!sinBasura) fallos++;
+                log.AppendLine(fallos == 0 ? "PRUEBA REEMPLAZO OK" : ("PRUEBA REEMPLAZO FALLOS " + fallos));
+            }
+            catch (Exception e)
+            {
+                log.AppendLine("FALLO la prueba del reemplazo: " + e.Message);
+                fallos++;
+            }
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-reemplazo.txt"), log.ToString()); } catch { }
+            Console.Write(log.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
         // Devuelve: al_dia | verificado | listo | hash_malo | error
         static string ActualizarAhora(bool aplicar, string tag, out string detalle, out string instalador)
         {
@@ -1962,21 +2032,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     // Se espera a que el proceso muera de verdad (hasta 20 s) en vez de contar
                     // segundos a ciegas: "timeout" no sirve sin consola, y mover un exe en uso
                     // siempre falla. Si el archivo no se puede mover, no se toca nada.
-                    File.WriteAllText(guion,
-                        "@echo off\r\n" +
-                        "set intentos=0\r\n" +
-                        ":espera\r\n" +
-                        "tasklist /fi \"imagename eq VisorAgente.exe\" 2>nul | find /i \"VisorAgente.exe\" >nul\r\n" +
-                        "if errorlevel 1 goto reemplaza\r\n" +
-                        "set /a intentos+=1\r\n" +
-                        "if %intentos% GEQ 20 goto reemplaza\r\n" +
-                        "ping -n 2 127.0.0.1 >nul\r\n" +
-                        "goto espera\r\n" +
-                        ":reemplaza\r\n" +
-                        "move /y \"" + exeAct + "\" \"" + exeAct + ".viejo\" >nul 2>&1\r\n" +
-                        "move /y \"" + lado + "\" \"" + exeAct + "\" >nul 2>&1\r\n" +
-                        "if exist \"" + exeAct + "\" (del \"" + exeAct + ".viejo\" >nul 2>&1) else (move /y \"" + exeAct + ".viejo\" \"" + exeAct + "\" >nul 2>&1)\r\n" +
-                        "start \"\" \"" + exeAct + "\"\r\n");
+                    File.WriteAllText(guion, GuionReemplazo(exeAct, lado, true));
                     try
                     {
                         System.Diagnostics.ProcessStartInfo psiE = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + guion + "\"");
