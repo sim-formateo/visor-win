@@ -8,6 +8,7 @@ using System.Net;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.ServiceProcess;
 
 static class Servidor
 {
@@ -19,12 +20,29 @@ static class Servidor
     static readonly object candado = new object();
     static JavaScriptSerializer js = new JavaScriptSerializer();
 
+    // Servicio de Windows de verdad: el sistema espera que el proceso se registre
+    // como servicio en los primeros segundos o lo mata. Un exe suelto registrado con
+    // sc create arranca y se queda en STOPPED sin decir por que.
+    class MiServicio : ServiceBase
+    {
+        Thread hilo = null;
+        public MiServicio() { ServiceName = "Visor servidor"; CanStop = true; CanShutdown = true; AutoLog = true; }
+        protected override void OnStart(string[] args)
+        {
+            hilo = new Thread(delegate() { try { Escuchar(); } catch (Exception e) { Anotar("servicio caido: " + e.Message); } });
+            hilo.IsBackground = true;
+            hilo.Start();
+        }
+        protected override void OnStop() { try { Environment.Exit(0); } catch { } }
+    }
+
     static void Main(string[] args)
     {
+        bool comoServicio = false;
         if (args != null)
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--servicio") { }
+                if (args[i] == "--servicio") comoServicio = true;
                 if (args[i] == "--puerto" && i + 1 < args.Length) Puerto = args[i + 1];
                 if (args[i].StartsWith("http://")) { try { Puerto = new Uri(args[i]).Port.ToString(); } catch { } }
             }
@@ -35,6 +53,19 @@ static class Servidor
             Directory.CreateDirectory(Path.Combine(Carpeta, "capturas"));
             ArchivoDatos = Path.Combine(Carpeta, "datos.json");
             Cargar();
+            if (comoServicio) { ServiceBase.Run(new MiServicio()); return; }
+            Escuchar();
+        }
+        catch (Exception e)
+        {
+            Anotar("servidor caido: " + e.Message);
+            Environment.Exit(1);
+        }
+    }
+
+    static void Escuchar()
+    {
+        {
             string url = "http://localhost:" + Puerto + "/";
             HttpListener l = new HttpListener();
             l.Prefixes.Add(url);
@@ -54,11 +85,6 @@ static class Servidor
                 HttpListenerContext c = l.GetContext();
                 ThreadPool.QueueUserWorkItem(delegate(object o) { Atender((HttpListenerContext)o); }, c);
             }
-        }
-        catch (Exception e)
-        {
-            Anotar("servidor caido: " + e.Message);
-            Environment.Exit(1);
         }
     }
 
