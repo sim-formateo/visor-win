@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.2")]
+[assembly: System.Reflection.AssemblyVersion("2.3.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1621,7 +1621,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (nivelPlan == 3)
                         throw new RequierePermiso("me detuve en el paso " + (i + 1) + ": eso es trabajo abierto del usuario y no lo toco sin que me lo diga");
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
-                    else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"));
+                    else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"), id);
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
                     else if (tipo == "uia_escribir") r = UiaEscribir2(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
@@ -3419,6 +3419,27 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             public static string Correr(string id, string texto)
             {
+                return Correr(id, texto, null);
+            }
+
+            // Cada paso de la receta se reporta al portal por separado, con su tiempo, para
+            // que el registro diga donde se va cada segundo sin tener que leer la bitacora.
+            // Van en una banda de numeros aparte (1000 + paso) para no pisar los pasos de la
+            // orden que manda el portal.
+            static void ReportarPaso(string orden, Receta r, int n, string que, string hecho, bool ok, long ms)
+            {
+                if (string.IsNullOrEmpty(orden) || orden == "local") return;
+                try
+                {
+                    Programa.Paso(orden, 1000 + n, 1000 + r.pasos.Count,
+                        "receta " + r.id + " paso " + n + ": " + que + " -> " + hecho + " (" + ms + " ms)",
+                        ok ? "ok" : "error", false, null);
+                }
+                catch { }
+            }
+
+            public static string Correr(string id, string texto, string orden)
+            {
                 Receta r = PorId(id);
                 if (r == null) r = PorTexto(id + " " + texto);
                 if (r == null)
@@ -3433,30 +3454,38 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (nivelPaso == 3)
                         throw new RequierePermiso("me detuve en el paso " + pa.n + " (" + pa.que + "): eso es trabajo abierto del usuario y no lo toco sin que me lo diga");
                     string hecho = "";
+                    System.Diagnostics.Stopwatch cronReceta = System.Diagnostics.Stopwatch.StartNew();
                     try { hecho = Ejecutar(pa, texto); }
                     catch (Exception e)
                     {
+                        cronReceta.Stop();
                         if (pa.opcional)
                         {
                             Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " opcional no se pudo: " + Programa.Corto(e.Message));
+                            ReportarPaso(orden, r, pa.n, pa.que, "opcional no se pudo: " + Programa.Corto(e.Message), false, cronReceta.ElapsedMilliseconds);
                             continue;
                         }
                         string causa = Programa.Corto(e.Message);
                         AnotarFallo(r.id, pa.n, pa.que, causa);
+                        ReportarPaso(orden, r, pa.n, pa.que, "fallo: " + causa, false, cronReceta.ElapsedMilliseconds);
                         throw new Exception("la receta " + r.id + " fallo en el paso " + pa.n + " (" + pa.que + "): " + causa);
                     }
                     string mal = Verificar(pa);
+                    cronReceta.Stop();
                     if (!string.IsNullOrEmpty(mal))
                     {
                         if (pa.opcional)
                         {
                             Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " opcional sin el estado esperado: " + mal);
+                            ReportarPaso(orden, r, pa.n, pa.que, "opcional sin el estado esperado: " + mal, false, cronReceta.ElapsedMilliseconds);
                             continue;
                         }
                         AnotarFallo(r.id, pa.n, pa.que, mal);
+                        ReportarPaso(orden, r, pa.n, pa.que, "fallo: " + mal, false, cronReceta.ElapsedMilliseconds);
                         throw new Exception("la receta " + r.id + " fallo en el paso " + pa.n + " (" + pa.que + "): " + mal);
                     }
                     Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " ok: " + hecho);
+                    ReportarPaso(orden, r, pa.n, pa.que, hecho, true, cronReceta.ElapsedMilliseconds);
                 }
                 return "receta " + r.id + " (" + (r.probada ? "probada" : "sin probar en esta maquina") + "): " +
                     r.pasos.Count + " pasos, cada uno con el estado esperado";
@@ -3522,7 +3551,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             static string Verificar(PasoReceta pa)
             {
                 if (string.IsNullOrEmpty(pa.ventana) && string.IsNullOrEmpty(pa.titulo) && string.IsNullOrEmpty(pa.control)) return "";
-                int fin = Environment.TickCount + Math.Max(3, pa.segundos) * 1000;
+                // Un paso opcional es "si esta, lo uso". Si no esta, no tiene sentido gastarle
+                // el tope entero: se le dan 1.5 s y se sigue. Medido en su maquina: el paso 2
+                // de word-documento-nuevo se comia 13 de los 18 segundos de la receta.
+                int topeVerificar = pa.opcional ? 1500 : Math.Max(3, pa.segundos) * 1000;
+                int fin = Environment.TickCount + topeVerificar;
                 string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;
                 string ultimo = "no aparecio la ventana " + nombre;
                 while (Environment.TickCount < fin)
