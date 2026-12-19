@@ -95,7 +95,9 @@ export default {
       // cada 5 segundos: la ultima vez que se le vio se guarda en memoria del worker y
       // se usa para mostrarlo fresco, sin escribir nada en KV.
       const visto = globalThis.__vistoVisor || {};
+      const BLOQUEADAS = ["pc-c4deac549a"];
       for (const a of Object.values(e.agents || {})) {
+        if (BLOQUEADAS.indexOf(a.id) >= 0) continue;
         const ultimo = Math.max(Number(a.last || 0), Number(visto[a.id] || 0));
         if (!(now - ultimo < 1800000)) continue;
         const lg = (await kv.get("log:" + a.id, "json")) || [];

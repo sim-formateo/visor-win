@@ -3,6 +3,10 @@ import { json, estado } from "./lib2.js";
 export async function rutasAgente(p, req, env) {
   const kv = env.VISOR;
 
+  // Maquinas que no son del usuario y no deben aparecer en su panel ni gastar cuota.
+  // Se contestan al instante, sin leer ni escribir nada.
+  const BLOQUEADAS = ["pc-c4deac549a"];
+
   if (p === "/a/poll" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.id || "").slice(0, 64);
@@ -16,6 +20,7 @@ export async function rutasAgente(p, req, env) {
 
     // Cuota: una maquina con version vieja no puede hacer nada util y su sondeo cada 5
     // segundos solo gasta. Se le contesta al instante, sin leer ni escribir nada.
+    if (BLOQUEADAS.indexOf(id) >= 0) return json({ order: null, bloqueada: true, nota: "esta maquina no esta en la lista del usuario" });
     const verMaquina = String(b.ver || "");
     const partes = verMaquina.split(".").map((x) => parseInt(x, 10) || 0);
     const peso = (partes[0] || 0) * 10000 + (partes[1] || 0) * 100 + (partes[2] || 0);
@@ -48,9 +53,11 @@ export async function rutasAgente(p, req, env) {
         if (now - Number(e0.agents[k].last || 0) > 1800000) delete e0.agents[k];
       }
       e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", ver: String(b.ver || (prev && prev.ver) || "").slice(0, 12), last: now, paused: (prev && prev.paused === true) || b.paused === true, cand: firma, candN: cand === firma ? candN + 1 : 1 };
-      await kv.put("estado", JSON.stringify(e0));
+      try { await kv.put("estado", JSON.stringify(e0)); }
+      catch (e) { sinGuardar = true; }
     }
 
+    let sinGuardar = false;
     // entrega: primero el pendiente, y si no hay, la orden mas vieja que siga en cola.
     // Cuota: el resultado se guarda 10 segundos en la memoria del propio worker, para
     // que los sondeos seguidos (cada 5 s) no lean KV cinco veces cada uno.
@@ -77,7 +84,7 @@ export async function rutasAgente(p, req, env) {
       }
       COLA.set(id, { at: now, pid, pend: vinoDePend });
     }
-    if (!pid) return json({ order: null });
+    if (!pid) return json({ order: null, guarda: !sinGuardar });
     const ord = await kv.get("ord:" + pid, "json");
     if (!ord) {
       if (vinoDePend) await kv.delete("pend:" + id);
