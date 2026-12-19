@@ -76,8 +76,12 @@ jobs:
           Copy-Item VisorAgente.exe (Join-Path $dir 'VisorAgente.exe') -Force
           $antes = (Get-Item (Join-Path $dir 'VisorAgente.exe')).VersionInfo.FileVersion
           Write-Host "version antes: $antes"
-          $p = Start-Process -FilePath (Join-Path $dir 'VisorAgente.exe') -ArgumentList @('--prueba-aplicar','v2.1.18') -PassThru -Wait
-          Write-Host "codigo de salida: $($p.ExitCode)"
+          # Sin -Wait: el reemplazo arranca el exe nuevo (una ventana que se queda
+          # abierta) y -Wait esperaria a todo el arbol de procesos para siempre.
+          $p = Start-Process -FilePath (Join-Path $dir 'VisorAgente.exe') -ArgumentList @('--prueba-aplicar','v2.1.18') -PassThru
+          $fin = $false
+          for ($w = 0; $w -lt 24; $w++) { Start-Sleep -Seconds 5; if ($p.HasExited) { $fin = $true; break } }
+          if ($fin) { Write-Host "codigo de salida: $($p.ExitCode)" } else { Write-Host "la prueba no termino en 2 minutos" }
           # El reemplazo lo hace un .cmd que espera 3 s, mueve los archivos y arranca
           # el nuevo: se le da tiempo y se comprueba la version del archivo en disco.
           $bien = $false
