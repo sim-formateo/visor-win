@@ -2019,14 +2019,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Dictionary<string, object> pk = pasos[k] as Dictionary<string, object>;
                     if (pk == null) continue;
                     string tk = Str(pk, "tipo");
-                    if (tk == "leer_ocr" || tk == "office_escribir" || tk == "leer_uia") verifica = true;
+                    // Escribir por automatizacion se comprueba contra la ventana, asi que vale.
+                    // Leer no: leer solo vale si trajo dato, y eso se sabe al ejecutarlo, no
+                    // leyendo el plan. Por eso las lecturas no estan en esta lista.
+                    if (tk == "office_escribir") verifica = true;
                     string vk = Str(pk, "verificar_con_ocr");
                     if (vk == "si" || vk == "true" || vk == "1" || vk == "sí") verifica = true;
                 }
                 bool ultimoSeComprueba = false;
                 Dictionary<string, object> pu = pasos[pasos.Length - 1] as Dictionary<string, object>;
                 string tu = pu == null ? "" : Str(pu, "tipo");
-                string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "leer_ocr", "leer_uia", "uia_escribir", "estado_ollama", "traer_modelo" };
+                string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "uia_escribir", "traer_modelo" };
                 for (int k = 0; k < seComprueban.Length; k++) if (tu == seComprueban[k]) ultimoSeComprueba = true;
                 if (ultimoSeComprueba) verifica = true;
             }
@@ -2055,6 +2058,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             fallos += CasoRegla(sb, "cerrar al final: verde", true, "cerrar_app", false, "cierra Word", false);
             fallos += CasoRegla(sb, "traer modelo: verde", true, "traer_modelo", false, "trae el modelo", false);
             fallos += CasoRegla(sb, "queda trabajo: rojo aunque lea", false, "leer_ocr", true, "haz la receta", true);
+            fallos += CasoRegla(sb, "leer OCR sin dato: rojo", false, "leer_ocr", false, "lee la ventana", false);
+            fallos += CasoRegla(sb, "leer OCR con dato: verde", true, "leer_ocr", true, "lee la ventana", false);
+            fallos += CasoRegla(sb, "escribir por Office al final: verde", true, "office_escribir", false, "escribe en Word", false);
             fallos += CasoRegla(sb, "sin objetivo: verde", true, "abrir", false, "", false);
             fallos += CasoRegla(sb, "pasos nulos: rojo", false, null, false, "abre Word", false);
 
