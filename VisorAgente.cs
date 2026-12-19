@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.3")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.3")]
+[assembly: System.Reflection.AssemblyVersion("2.3.4")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.4")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4526,6 +4526,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     catch (Exception e) { Programa.Anotar("no pude armar el menu de tareas: " + e.Message); }
                 });
                 menuBandeja.Items.Add(itemTareas);
+                menuBandeja.Items.Add("Tareas y registro", null, new EventHandler(delegate(object o, EventArgs e) { Programa.AbrirTareas(); }));
                 menuBandeja.Items.Add(new ToolStripSeparator());
                 menuBandeja.Items.Add("Salir", null, new EventHandler(delegate(object o, EventArgs e) { Salir(null, null); }));
                 bandeja.ContextMenuStrip = menuBandeja;
