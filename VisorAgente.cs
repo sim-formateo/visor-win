@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.16")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.16")]
+[assembly: System.Reflection.AssemblyVersion("2.1.17")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.17")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1606,6 +1606,37 @@ namespace Visor
             return r;
         }
 
+        // Arma un release a partir del objeto de GitHub. Devuelve url vacia si no trae
+        // el instalador del visor (por ejemplo el release del servidor local).
+        static Release ArmarRelease(Dictionary<string, object> d)
+        {
+            Release r = new Release();
+            r.version = Str(d, "tag_name");
+            if (r.version.Length > 0 && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.Substring(1);
+            foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
+            {
+                string nombre = Str(a, "name");
+                if (nombre == "VisorAgente.exe")
+                {
+                    r.urlExe = Str(a, "browser_download_url");
+                    string digE = Str(a, "digest").ToLower();
+                    if (digE.StartsWith("sha256:")) r.shaExe = digE.Substring(7);
+                    long nE = 0; long.TryParse(Str(a, "size"), out nE); r.bytesExe = nE;
+                    continue;
+                }
+                if (!nombre.StartsWith("VisorSetup-") || !nombre.EndsWith(".exe")) continue;
+                r.url = Str(a, "browser_download_url");
+                string dig = Str(a, "digest").ToLower();
+                if (dig.StartsWith("sha256:")) r.sha256 = dig.Substring(7);
+                long n = 0;
+                long.TryParse(Str(a, "size"), out n);
+                r.bytes = n;
+                r.version = nombre.Substring("VisorSetup-".Length);
+                r.version = r.version.Substring(0, r.version.Length - 4);
+            }
+            return r;
+        }
+
         static Release BuscarRelease(string tag)
         {
             string u = string.IsNullOrEmpty(tag)
@@ -1614,6 +1645,32 @@ namespace Visor
             string txt = GetTexto(u, 20000);
             Dictionary<string, object> d = Json(txt);
             if (d == null) throw new Exception("respuesta ilegible de GitHub");
+            if (string.IsNullOrEmpty(tag))
+            {
+                // El release mas reciente del repositorio puede no ser del visor (el del
+                // servidor local, por ejemplo). Se busca entre todos el mas nuevo que SI
+                // traiga instalador del visor, para que el boton Actualizar nunca se quede
+                // sin nada por culpa de un release de otro producto.
+                try
+                {
+                    string lista = GetTexto("https://api.github.com/repos/sim-formateo/visor-win/releases?per_page=30", 60000);
+                    object[] todos = new JavaScriptSerializer().DeserializeObject(lista) as object[];
+                    if (todos != null)
+                    {
+                        Release mejor = null;
+                        foreach (object o in todos)
+                        {
+                            Dictionary<string, object> dd = o as Dictionary<string, object>;
+                            if (dd == null) continue;
+                            Release cand = ArmarRelease(dd);
+                            if (cand.url == null || cand.url.Length == 0) continue;
+                            if (mejor == null || Comparar(cand.version, mejor.version) > 0) mejor = cand;
+                        }
+                        if (mejor != null) return mejor;
+                    }
+                }
+                catch { }
+            }
             Release r = new Release();
             r.version = Str(d, "tag_name");
             if (r.version.Length > 0 && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.Substring(1);
