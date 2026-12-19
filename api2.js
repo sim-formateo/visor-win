@@ -37,7 +37,7 @@ export async function rutasAgente(p, req, env) {
     const distinto = !!prev && (prev.sesion !== sesion || prev.pantalla !== pantalla);
     const confirmado = distinto && cand === firma && candN + 1 >= 2;
     const versionNueva = !!prev && prev.ver !== ver;
-    const latido = !prev || now - Number(prev.last || 0) > 120000;
+    const latido = !prev || now - Number(prev.last || 0) > 900000;  // cuota: el bloque de estado se escribe cada 15 min, no cada 2
     const tocaEscribir = !prev || versionNueva || confirmado || (!esCI && latido);
     if (tocaEscribir) {
       for (const k of Object.keys(e0.agents || {})) {
@@ -47,19 +47,31 @@ export async function rutasAgente(p, req, env) {
       await kv.put("estado", JSON.stringify(e0));
     }
 
-    // entrega: primero el pendiente, y si no hay, la orden mas vieja que siga en cola
-    let pid = await kv.get("pend:" + id);
-    let vinoDePend = !!pid;
-    if (!pid) {
-      const ult = (await kv.get("ultimas", "json")) || [];
-      for (const oid of ult.slice().reverse()) {
-        const o2 = await kv.get("ord:" + oid, "json");
-        if (!o2 || o2.agent !== id) continue;
-        const p2 = await kv.get("paso:" + oid, "json");
-        if (p2 && p2.status && p2.status !== "queued") continue;
-        pid = oid;
-        break;
+    // entrega: primero el pendiente, y si no hay, la orden mas vieja que siga en cola.
+    // Cuota: el resultado se guarda 10 segundos en la memoria del propio worker, para
+    // que los sondeos seguidos (cada 5 s) no lean KV cinco veces cada uno.
+    const COLA = globalThis.__colaVisor || (globalThis.__colaVisor = new Map());
+    let pid = null;
+    let vinoDePend = false;
+    const guardado = COLA.get(id);
+    if (guardado && now - guardado.at < 10000) {
+      pid = guardado.pid;
+      vinoDePend = guardado.pend;
+    } else {
+      pid = await kv.get("pend:" + id);
+      vinoDePend = !!pid;
+      if (!pid) {
+        const ult = await kv.get("ultimas", "json");
+        for (const oid of (ult || []).slice().reverse()) {
+          const o2 = await kv.get("ord:" + oid, "json");
+          if (!o2 || o2.agent !== id) continue;
+          const p2 = await kv.get("paso:" + oid, "json");
+          if (p2 && p2.status && p2.status !== "queued") continue;
+          pid = oid;
+          break;
+        }
       }
+      COLA.set(id, { at: now, pid, pend: vinoDePend });
     }
     if (!pid) return json({ order: null });
     const ord = await kv.get("ord:" + pid, "json");
@@ -69,6 +81,7 @@ export async function rutasAgente(p, req, env) {
     }
     await kv.put("paso:" + pid, JSON.stringify({ status: "running", steps: [] }), { expirationTtl: 21600 });
     if (vinoDePend) await kv.delete("pend:" + id);
+    COLA.delete(id);
     return json({ order: { ...ord, status: "running" } });
   }
 
