@@ -8,6 +8,10 @@ export async function rutasAgente(p, req, env) {
     const id = String(b.id || "").slice(0, 64);
     if (!id) return json({ error: "sin id" }, 400);
     const now = Date.now();
+    // Quien latio hace un momento, en memoria del worker: asi el panel puede decir
+    // "hace 20 s" sin escribir el bloque de estado en KV cada dos minutos.
+    const VISTO = globalThis.__vistoVisor || (globalThis.__vistoVisor = {});
+    VISTO[id] = now;
     if (b.selftest === true) return json({ order: null, selftest: true });
 
     // Cuota: una maquina con version vieja no puede hacer nada util y su sondeo cada 5
