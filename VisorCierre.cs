@@ -129,6 +129,9 @@ namespace Visor
                     // Medir carga el modelo y hace una decision con imagen. La peticion a Ollama
                     // ya se corta sola a los 180 s; 600 s dejan aire para la lista y la espera.
                     if (t == "medir_modelo") return 600;
+                    // El diagnostico es de solo mirar: nvidia-smi, una peticion corta, leer un
+                    // registro y dos tamaños de archivo. 300 s es de sobra y no deja colgado.
+                    if (t == "diagnostico_gpu") return 300;
                     if (t == "office_escribir") { if (tope < 300) tope = 300; }
                 }
             }

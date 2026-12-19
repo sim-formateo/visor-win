@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.25")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.25")]
+[assembly: System.Reflection.AssemblyVersion("2.3.26")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.26")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -96,6 +96,7 @@ namespace Visor
             bool pruebaTraerModelo = false;
             bool pruebaReglaOro = false;
             bool pruebaMedirModelo = false;
+            bool pruebaDiagnosticoGpu = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -139,6 +140,7 @@ namespace Visor
                     if (args[i] == "--prueba-traer-modelo") { pruebaTraerModelo = true; }
                     if (args[i] == "--prueba-regla-oro") { pruebaReglaOro = true; }
                     if (args[i] == "--prueba-medir-modelo") { pruebaMedirModelo = true; }
+                    if (args[i] == "--prueba-diagnostico-gpu") { pruebaDiagnosticoGpu = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -185,6 +187,7 @@ namespace Visor
                 if (pruebaTraerModelo) { Environment.Exit(PruebaTraerModelo()); return; }
                 if (pruebaReglaOro) { Environment.Exit(PruebaReglaOro()); return; }
                 if (pruebaMedirModelo) { Environment.Exit(PruebaMedirModelo()); return; }
+                if (pruebaDiagnosticoGpu) { Environment.Exit(PruebaDiagnosticoGpu()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -1945,6 +1948,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
                     else if (tipo == "medir_modelo") r = MedirModelo(Str(p, "modelo"));
+                    else if (tipo == "diagnostico_gpu") r = DiagnosticoGpu();
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                     // Un paso de lectura que trae dato es su propia comprobacion: lo que trajo
@@ -2045,7 +2049,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // comprobacion de la orden: no hace falta otra.
         internal static bool EsPasoDeLectura(string tipo)
         {
-            return tipo == "leer_ocr" || tipo == "leer_uia" || tipo == "estado_ollama" || tipo == "equipo";
+            return tipo == "leer_ocr" || tipo == "leer_uia" || tipo == "estado_ollama" || tipo == "equipo" || tipo == "diagnostico_gpu";
         }
 
 
