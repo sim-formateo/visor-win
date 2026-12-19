@@ -152,13 +152,45 @@ namespace Visor
             return lineas;
         }
 
-        // La orden escrita en la ventana corre por el mismo camino que la de la voz:
-        // el plan local del agente, con sus recetas y sus reglas. No se manda al portal
-        // para no hacer un viaje de ida y vuelta por la misma maquina.
+        // La orden escrita en la ventana va PRIMERO al portal, igual que la del telefono,
+        // para que pase por la neurona y quede en su registro. El portal la encola y esta
+        // misma maquina la recibe por el sondeo.
+        // Devuelve false con sinPortal=true solo cuando el portal no contesto: ahi se cae
+        // al plan local, y el registro lo dice con todas sus letras.
+        internal static bool OrdenPorPortal(string texto, out string estado, out bool detenida, out string pregunta, out string error, out bool sinPortal)
+        {
+            estado = ""; pregunta = ""; error = ""; detenida = false; sinPortal = false;
+            string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"prompt\":\"" + Esc(texto) + "\"}";
+            string resp = PortalPost("/a/orden", cuerpo, 15000);
+            if (string.IsNullOrEmpty(resp)) { sinPortal = true; error = "sin conexión con el portal"; return false; }
+            Dictionary<string, object> d = Json(resp);
+            if (d == null) { sinPortal = true; error = "el portal contestó algo que no entendí"; return false; }
+            object v;
+            if (d.TryGetValue("ok", out v) && v != null)
+            {
+                bool bien = true;
+                try { bien = Convert.ToBoolean(v); } catch { }
+                if (!bien)
+                {
+                    error = Str(d, "error");
+                    if (error.Length == 0) error = "el portal no aceptó la orden";
+                    return false;
+                }
+            }
+            estado = Str(d, "estado");
+            if (d.TryGetValue("detenida", out v) && v != null) { try { detenida = Convert.ToBoolean(v); } catch { } }
+            pregunta = Str(d, "pregunta");
+            return true;
+        }
+
+        // Respaldo cuando el portal no contesta: el plan local del agente, con sus recetas
+        // y sus reglas. Queda marcado como local en el registro, para que nunca se lea
+        // como si hubiera pasado por el portal.
         internal static void OrdenDesdeVentana(string texto)
         {
             if (string.IsNullOrEmpty(texto)) return;
-            Anotar("ventana: orden escrita \"" + texto + "\"");
+            Anotar("ventana: orden escrita SIN PORTAL (lo decidió el Visor solo) \"" + texto + "\"");
+            AnotarConsola("LOCAL sin portal: " + texto);
             if (Pausado) { AvisoPoner("en pausa"); return; }
             Thread h = new Thread(delegate()
             {
@@ -246,8 +278,7 @@ namespace Visor
                 string t = orden.Text.Trim();
                 if (t.Length == 0) return;
                 orden.Text = "";
-                Estado("ejecutando: " + t);
-                Programa.OrdenDesdeVentana(t);
+                EnviarOrden(t);
             });
             Controls.Add(orden);
 
@@ -312,6 +343,32 @@ namespace Visor
             });
 
             Refrescar();
+        }
+
+        void EnviarOrden(string texto)
+        {
+            string estado = "", pregunta = "", error = "";
+            bool detenida = false, sinPortal = false;
+            bool ok = Programa.OrdenPorPortal(texto, out estado, out detenida, out pregunta, out error, out sinPortal);
+            if (ok && detenida)
+            {
+                // El portal se detuvo (nivel 2): no se ejecuta nada. Se muestra la pregunta.
+                Estado("el portal se detuvo y pregunta: " + (pregunta.Length > 0 ? pregunta : "necesita tu confirmación"));
+                MessageBox.Show(this, pregunta.Length > 0 ? pregunta : "El portal detuvo la orden y necesita tu confirmación.", "Visor", MessageBoxButtons.OK, MessageBoxIcon.Question);
+                return;
+            }
+            if (ok)
+            {
+                Estado("va por el portal (" + (estado.Length > 0 ? estado : "en cola") + "): " + texto);
+                return;
+            }
+            if (sinPortal)
+            {
+                Estado("no pasó por el portal: lo decidió el Visor solo");
+                Programa.OrdenDesdeVentana(texto);
+                return;
+            }
+            Estado("no se ejecutó: " + error);
         }
 
         void AlternarMicro()
