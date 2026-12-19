@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.8")]
+[assembly: System.Reflection.AssemblyVersion("2.1.9")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.9")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1981,6 +1981,16 @@ namespace Visor
         // se abre, se deja asentar y se dibuja a si misma en un jpg. El vidrio del
         // sistema no sale en esta foto (lo compone Windows por detras); lo que si
         // sale es la jerarquia, los textos y que no haya parches rectangulares.
+
+        static void GuardarRecorte(Rectangle r, string nombre)
+        {
+            try
+            {
+                using (Bitmap b = FotoBitBlt(r)) b.Save(Path.Combine(Carpeta, nombre), ImageFormat.Jpeg);
+            }
+            catch (Exception e) { Anotar("no pude recortar la ventana: " + e.Message); }
+        }
+
         static int PruebaVentana()
         {
             try
@@ -1992,14 +2002,28 @@ namespace Visor
                 Application.DoEvents();
                 Thread.Sleep(2500);
                 Application.DoEvents();
-                string archivo = Path.Combine(Carpeta, "prueba-ventana.jpg");
-                using (Bitmap b = new Bitmap(W.Width, W.Height))
-                {
-                    W.DrawToBitmap(b, new Rectangle(0, 0, W.Width, W.Height));
-                    b.Save(archivo, ImageFormat.Jpeg);
-                }
-                try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
-                AnotarConsola("ventana: retrato guardado en " + archivo);
+                // Fondo claro y fondo oscuro, y se captura la PANTALLA (no el dibujo de la
+                // ventana) para que salga el material tal como lo compone Windows.
+                Form fondo = new Form();
+                fondo.FormBorderStyle = FormBorderStyle.None;
+                fondo.StartPosition = FormStartPosition.Manual;
+                fondo.Bounds = Screen.PrimaryScreen.Bounds;
+                fondo.ShowInTaskbar = false;
+                fondo.BackColor = Color.White;
+                fondo.Show();
+                W.Location = new Point(fondo.Bounds.Left + (fondo.Bounds.Width - W.Width) / 2, fondo.Bounds.Top + (fondo.Bounds.Height - W.Height) / 2);
+                Application.DoEvents();
+                Thread.Sleep(1500);
+                Application.DoEvents();
+                GuardarRecorte(W.Bounds, "prueba-ventana-claro.jpg");
+                try { Subir("ventana", 1, File.ReadAllBytes(Path.Combine(Carpeta, "prueba-ventana-claro.jpg"))); } catch { }
+                fondo.BackColor = Color.FromArgb(12, 14, 20);
+                Application.DoEvents();
+                Thread.Sleep(1200);
+                Application.DoEvents();
+                GuardarRecorte(W.Bounds, "prueba-ventana-obscuro.jpg");
+                try { Subir("ventana", 2, File.ReadAllBytes(Path.Combine(Carpeta, "prueba-ventana-obscuro.jpg"))); } catch { }
+                AnotarConsola("ventana: retratos claro y oscuro guardados");
                 return 0;
             }
             catch (Exception e)
@@ -2388,7 +2412,7 @@ namespace Visor
                 AccentPolicy ap = new AccentPolicy();
                 ap.AccentState = 4;
                 ap.AccentFlags = 2;
-                ap.GradientColor = unchecked((int)0xD81A2230);
+                ap.GradientColor = unchecked((int)0xE6181926);
                 int tam = Marshal.SizeOf(ap);
                 IntPtr mem = Marshal.AllocHGlobal(tam);
                 Marshal.StructureToPtr(ap, mem, false);
@@ -2642,6 +2666,20 @@ namespace Visor
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tam);
 
+        // Windows 11 de escritorio (no Server): es el unico que compone el material
+        // acrilico por detras. En Server o en Windows 10 se usa el respaldo oscuro.
+        public static bool HayMaterial()
+        {
+            try
+            {
+                if (Environment.OSVersion.Version.Build < 22000) return false;
+                string os = NombreWindows().ToLower();
+                if (os.Contains("server")) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static bool Sistema(IntPtr h)
         {
             try
@@ -2651,9 +2689,11 @@ namespace Visor
                 DwmExtendFrameIntoClientArea(h, ref m);
                 int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
+                int redonda = 2;                      // DWMWCP_ROUND: esquinas redondeadas
+                DwmSetWindowAttribute(h, 33, ref redonda, sizeof(int));
                 int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
                 int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
-                return r == 0;
+                return r == 0 && HayMaterial();
             }
             catch { return false; }
         }
@@ -2696,7 +2736,7 @@ namespace Visor
             Label sub = new Label();
             sub.Text = "agente de visión y acción";
             sub.BackColor = Color.Transparent;
-            sub.ForeColor = Color.FromArgb(126, 144, 172);
+            sub.ForeColor = Color.FromArgb(179, 255, 255, 255);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
             Controls.Add(sub);
@@ -2704,7 +2744,7 @@ namespace Visor
             linea = new Label();
             linea.Text = "iniciando";
             linea.BackColor = Color.Transparent;
-            linea.ForeColor = Color.FromArgb(220, 230, 245);
+            linea.ForeColor = Color.White;
             linea.Location = new Point(20, 72);
             linea.Size = new Size(350, 20);
             Controls.Add(linea);
@@ -2721,7 +2761,7 @@ namespace Visor
             detalle = new Label();
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = Color.FromArgb(126, 144, 172);
+            detalle.ForeColor = Color.FromArgb(179, 255, 255, 255);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
             Controls.Add(detalle);
@@ -2809,11 +2849,27 @@ namespace Visor
             try { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } catch { }
         }
 
+        bool conMaterial = false;
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { Overlay.Acrilico(Handle); } catch { }
-            try { Vidrio.Sistema(Handle); } catch { }
+            try { conMaterial = Vidrio.Sistema(Handle); } catch { conMaterial = false; }
+            if (!conMaterial)
+            {
+                // Windows 10 si tiene acrilico clasico con desenfoque; Server no tiene nada.
+                bool servidor = NombreWindows().ToLower().Contains("server");
+                if (!servidor && Environment.OSVersion.Version.Build < 22000) { try { Overlay.Acrilico(Handle); } catch { } }
+            }
+        }
+
+        // Con material, el fondo lo dibuja Windows por detras: no pintamos nada.
+        // Sin material, se pinta el azul noche cerrado, nunca un gris.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (conMaterial) return;
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(18, 25, 38)))
+                e.Graphics.FillRectangle(b, ClientRectangle);
         }
 
         void PintarVentana(object o, PaintEventArgs e)
@@ -2822,14 +2878,17 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                if (!conMaterial)
                 {
-                    GraphicsState st = g.Save();
-                    g.SetClip(p);
-                    g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
-                    g.Restore(st);
+                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(26, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    {
+                        GraphicsState st = g.Save();
+                        g.SetClip(p);
+                        g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+                        g.Restore(st);
+                    }
                 }
-                using (Pen borde = new Pen(Color.FromArgb(70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(31, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
         }
 
