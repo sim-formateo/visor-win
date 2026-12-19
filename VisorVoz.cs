@@ -1,0 +1,485 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Speech.Recognition;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+// Visor - la voz del programa de Windows.
+//
+// Que hace, en palabras del usuario: dictar la orden y que la maquina la ejecute,
+// sin escribir; que solo atienda cuando se le habla a el y no la platica de
+// alrededor; y que el microfono muestre barras de nivel de verdad mientras habla,
+// con push-to-talk que corta al soltar.
+//
+// Como se cumple cada cosa:
+//   - Las barras salen del nivel real del microfono (evento AudioLevel del motor de
+//     reconocimiento). No hay animacion inventada cuando la voz esta activa.
+//   - Push-to-talk: se mantiene Ctrl+Alt+V y se habla; al soltar se ejecuta lo dictado.
+//     Ese camino no necesita palabra de activacion: si el esta apretando, es para el.
+//   - Escucha permanente: dos toques cortos seguidos la prenden y la apagan. En ese
+//     modo SOLO se ejecuta lo que empieza con la palabra de activacion ("Visor ...");
+//     lo demas se registra como "no me hablaron" y no se toca nada.
+//   - Todo lo que decide se escribe en voz.txt, con la confianza y el motivo, para
+//     poder revisarlo despues sin adivinar.
+//
+// Costo: cero. Usa el motor de reconocimiento que ya trae Windows (System.Speech) y
+// el microfono del equipo. No manda audio a ningun servicio.
+namespace Visor
+{
+    static partial class Programa
+    {
+        // ---------- estado que leen la ventana y el aviso ----------
+        internal static double NivelVoz = 0.0;      // 0.0 a 1.0, nivel real del microfono
+        internal static bool VozActiva = false;     // hay motor y microfono utilizables
+        internal static string VozMotivo = "";      // por que no hay voz, en claro
+        internal static bool EscuchaSiempre = false;
+
+        static SpeechRecognitionEngine motorVoz = null;
+        static bool pttApretado = false;
+        static DateTime pttDesde = DateTime.MinValue;
+        static DateTime ultimoToque = DateTime.MinValue;
+        static DateTime ultimoNivel = DateTime.MinValue;
+        static GanchoTeclado gancho = null;
+        static readonly object candadoVoz = new object();
+
+        // ---------- arranque ----------
+
+        internal static void IniciarVoz()
+        {
+            try
+            {
+                if (motorVoz != null) return;
+                string motivo = "";
+                RecognizerInfo elegido = ElegirReconocedor(out motivo);
+                if (elegido == null)
+                {
+                    VozActiva = false;
+                    VozMotivo = motivo;
+                    AnotarConsola("VOZ sin motor: " + motivo);
+                    EscribirVoz("sin motor: " + motivo);
+                    return;
+                }
+                SpeechRecognitionEngine m = new SpeechRecognitionEngine(elegido);
+                m.SetInputToDefaultAudioDevice();
+                Grammar despierto = GramaticaDespierto(elegido.Culture);
+                if (despierto != null) m.LoadGrammar(despierto);
+                m.LoadGrammar(new DictationGrammar());
+                m.SpeechRecognized += new EventHandler<SpeechRecognizedEventArgs>(VozReconocio);
+                m.AudioLevelUpdated += new EventHandler<AudioLevelUpdatedEventArgs>(VozNivelAudio);
+                m.RecognizeAsync(RecognizeMode.Multiple);
+                motorVoz = m;
+                VozActiva = true;
+                VozMotivo = "";
+                AnotarConsola("VOZ lista: " + elegido.Culture.Name + " / " + elegido.Name);
+                EscribirVoz("motor listo: " + elegido.Culture.Name + " / " + elegido.Name);
+                try
+                {
+                    gancho = new GanchoTeclado();
+                    gancho.Instalar();
+                    AnotarConsola("VOZ push-to-talk: Ctrl+Alt+V (mantener y soltar)");
+                }
+                catch (Exception e) { Anotar("voz: no pude enganchar el teclado: " + e.Message); }
+                Thread vigia = new Thread(VigiaNivel);
+                vigia.IsBackground = true;
+                vigia.Start();
+            }
+            catch (Exception e)
+            {
+                VozActiva = false;
+                VozMotivo = "no pude abrir el microfono o el motor de voz: " + Corto(e.Message);
+                AnotarConsola("VOZ no arranco: " + e.Message);
+                EscribirVoz("no arranco: " + e.Message);
+            }
+        }
+
+        // Elige el motor de voz: primero uno en espanol; si solo hay de otro idioma se
+        // dice claro, porque reconocer espanol con un motor en ingles da basura.
+        static RecognizerInfo ElegirReconocedor(out string motivo)
+        {
+            motivo = "";
+            ReadOnlyCollection<RecognizerInfo> lista = null;
+            try { lista = SpeechRecognitionEngine.InstalledRecognizers(); }
+            catch (Exception e) { motivo = "Windows no tiene el componente de reconocimiento de voz (" + Corto(e.Message) + ")"; return null; }
+            if (lista == null || lista.Count == 0)
+            {
+                motivo = "Windows no tiene ningun motor de reconocimiento de voz instalado";
+                return null;
+            }
+            RecognizerInfo es = null;
+            foreach (RecognizerInfo ri in lista)
+            {
+                string c = ri.Culture == null ? "" : ri.Culture.Name.ToLower();
+                if (c.StartsWith("es")) { es = ri; break; }
+            }
+            if (es != null) return es;
+            motivo = "hay motor de voz, pero no en espanol (instalados: " + NombresCulturas(lista) + "). Con un motor en otro idioma no se entiende el espanol";
+            return null;
+        }
+
+        static string NombresCulturas(ReadOnlyCollection<RecognizerInfo> lista)
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (RecognizerInfo ri in lista)
+            {
+                if (sb.Length > 0) sb.Append(", ");
+                sb.Append(ri.Culture == null ? "?" : ri.Culture.Name);
+            }
+            return sb.ToString();
+        }
+
+        // "Visor ..." es la unica forma de que atienda sin push-to-talk.
+        static Grammar GramaticaDespierto(System.Globalization.CultureInfo cultura)
+        {
+            try
+            {
+                GrammarBuilder gb = new GrammarBuilder();
+                if (cultura != null) gb.Culture = cultura;
+                Choices arranque = new Choices(new string[] { "Visor", "Oye Visor", "Hey Visor", "Oiga Visor" });
+                gb.Append(arranque);
+                gb.AppendDictation();
+                Grammar g = new Grammar(gb);
+                g.Name = "despierto";
+                return g;
+            }
+            catch (Exception e)
+            {
+                Anotar("voz: no pude armar la gramatica de activacion: " + e.Message);
+                return null;
+            }
+        }
+
+        // ---------- eventos del motor ----------
+
+        static void VozNivelAudio(object o, AudioLevelUpdatedEventArgs e)
+        {
+            double n = e.AudioLevel / 100.0;
+            if (n < 0) n = 0;
+            if (n > 1) n = 1;
+            NivelVoz = n;
+            ultimoNivel = DateTime.Now;
+        }
+
+        // Si deja de llegar audio, la barra baja sola: no se queda pegada arriba.
+        static void VigiaNivel()
+        {
+            while (true)
+            {
+                try
+                {
+                    if ((DateTime.Now - ultimoNivel).TotalMilliseconds > 250) NivelVoz = NivelVoz * 0.75;
+                    if (NivelVoz < 0.01) NivelVoz = 0;
+                    // Si el boton se quedo "apretado" (se solto fuera de la ventana, o el
+                    // gancho no vio el soltar), se suelta solo a los 20 segundos: no se
+                    // queda escuchando la platica para siempre.
+                    if (pttApretado && (DateTime.Now - pttDesde).TotalSeconds > 20)
+                    {
+                        pttApretado = false;
+                        Anotar("voz: el push-to-talk llevaba mas de 20 s apretado; lo suelto solo");
+                    }
+                }
+                catch { }
+                Thread.Sleep(120);
+            }
+        }
+
+        static void VozReconocio(object o, SpeechRecognizedEventArgs e)
+        {
+            try
+            {
+                if (e == null || e.Result == null) return;
+                string texto = e.Result.Text;
+                double conf = e.Result.Confidence;
+                bool esDespierto = e.Result.Grammar != null && e.Result.Grammar.Name == "despierto";
+                string motivo = "";
+                string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo);
+                EscribirVoz("oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? "EJECUTO \"" + orden + "\"" : "no (" + motivo + ")"));
+                if (orden.Length == 0) return;
+                EjecutarOrdenVoz(orden);
+            }
+            catch (Exception ex) { Anotar("voz: fallo al atender lo reconocido: " + ex.Message); }
+        }
+
+        // La decision, en una sola funcion pura para poder probarla sin microfono.
+        // Devuelve la orden a ejecutar, o "" con el motivo.
+        internal static string DecidirVoz(string texto, double confianza, bool empujando, bool permanente, bool esDespierto, out string motivo)
+        {
+            motivo = "";
+            string limpio = LimpiarDictado(texto);
+            if (limpio.Length == 0) { motivo = "vacio"; return ""; }
+            if (confianza < 0.45) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+            if (empujando)
+            {
+                // El esta apretando el boton: es para el, con o sin palabra de activacion.
+                return SinDespertador(limpio);
+            }
+            if (!permanente) { motivo = "no estaba escuchando"; return ""; }
+            if (!EmpiezaDespierto(limpio) && !esDespierto) { motivo = "no me hablaron"; return ""; }
+            string sin = SinDespertador(limpio);
+            if (sin.Length == 0) { motivo = "me llamo pero no dijo la orden"; return ""; }
+            return sin;
+        }
+
+        // Quita puntuacion sobrante y espacios repetidos, y pasa a minusculas sin acentos.
+        internal static string LimpiarDictado(string t)
+        {
+            if (t == null) return "";
+            string r = Plano(t);
+            StringBuilder sb = new StringBuilder();
+            bool espacio = false;
+            for (int i = 0; i < r.Length; i++)
+            {
+                char c = r[i];
+                bool vale = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == ':' || c == '.' || c == ',';
+                if (!vale) continue;
+                if (c == '.' || c == ',')
+                {
+                    // el punto y la coma solo valen dentro de horas tipo 8:30; fuera se tiran
+                    bool hora = (i + 1 < r.Length && r[i + 1] >= '0' && r[i + 1] <= '9' && i > 0 && r[i - 1] >= '0' && r[i - 1] <= '9');
+                    if (!hora) continue;
+                }
+                if (c == ' ')
+                {
+                    if (espacio || sb.Length == 0) continue;
+                    espacio = true;
+                    sb.Append(' ');
+                    continue;
+                }
+                espacio = false;
+                sb.Append(c);
+            }
+            return sb.ToString().Trim();
+        }
+
+        internal static bool EmpiezaDespierto(string limpio)
+        {
+            if (limpio == null) return false;
+            return limpio.StartsWith("visor ") || limpio == "visor" || limpio.StartsWith("oye visor ") || limpio.StartsWith("hey visor ") || limpio.StartsWith("oiga visor ");
+        }
+
+        internal static string SinDespertador(string limpio)
+        {
+            string r = limpio;
+            string[] prefijos = new string[] { "oye visor ", "hey visor ", "oiga visor ", "visor " };
+            for (int i = 0; i < prefijos.Length; i++)
+            {
+                if (r.StartsWith(prefijos[i])) { r = r.Substring(prefijos[i].Length); break; }
+            }
+            if (r == "visor") r = "";
+            return r.Trim();
+        }
+
+        // ---------- push-to-talk y doble toque ----------
+
+        internal static void ToquePTT(bool abajo)
+        {
+            try
+            {
+                if (abajo)
+                {
+                    if (pttApretado) return;
+                    pttApretado = true;
+                    pttDesde = DateTime.Now;
+                    AvisoPoner("te escucho");
+                }
+                else
+                {
+                    if (!pttApretado) return;
+                    pttApretado = false;
+                    double ms = (DateTime.Now - pttDesde).TotalMilliseconds;
+                    bool doble = ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
+                    if (doble)
+                    {
+                        EscuchaSiempre = !EscuchaSiempre;
+                        ultimoToque = DateTime.MinValue;
+                        AnotarConsola("VOZ escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada"));
+                        EscribirVoz("escucha permanente " + (EscuchaSiempre ? "prendida" : "apagada"));
+                        AvisoPoner(EscuchaSiempre ? "escuchando" : "en linea");
+                    }
+                    else
+                    {
+                        ultimoToque = DateTime.Now;
+                        if (ms >= 350) AvisoPoner("en linea");
+                    }
+                }
+            }
+            catch (Exception e) { Anotar("voz: fallo el push-to-talk: " + e.Message); }
+        }
+
+        // ---------- ejecutar lo dictado ----------
+
+        internal static void EjecutarOrdenVoz(string orden)
+        {
+            if (string.IsNullOrEmpty(orden)) return;
+            if (Pausado) { AvisoPoner("en pausa"); AnotarConsola("VOZ orden ignorada, el agente esta en pausa: " + orden); return; }
+            AvisoPoner("te oi");
+            AnotarConsola("VOZ orden: " + orden);
+            string respuesta = "";
+            if (Tareas.IntentarOrden(orden, out respuesta))
+            {
+                AnotarConsola("VOZ tareas: " + respuesta);
+                EscribirVoz("tareas: " + respuesta);
+                AvisoPoner("listo");
+                return;
+            }
+            Thread h = new Thread(delegate()
+            {
+                try
+                {
+                    Dictionary<string, object> o = new Dictionary<string, object>();
+                    o["id"] = "local";
+                    o["prompt"] = orden;
+                    Plan(o);
+                }
+                catch (Exception e) { Anotar("voz: la orden fallo: " + e.Message); }
+                finally { AvisoPoner("en linea"); }
+            });
+            h.IsBackground = true;
+            h.Start();
+        }
+
+        // ---------- registro ----------
+
+        internal static void EscribirVoz(string linea)
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "voz.txt");
+                FileInfo fi = new FileInfo(f);
+                if (fi.Exists && fi.Length > 200000) File.Delete(f);
+                File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss") + "  " + linea + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // ---------- prueba sin microfono ----------
+
+        internal static int PruebaVoz()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA VOZ " + DateTime.Now.ToString("s"));
+            try
+            {
+                ReadOnlyCollection<RecognizerInfo> lista = SpeechRecognitionEngine.InstalledRecognizers();
+                sb.AppendLine("reconocedores instalados: " + lista.Count);
+                foreach (RecognizerInfo ri in lista) sb.AppendLine("  " + (ri.Culture == null ? "?" : ri.Culture.Name) + " / " + ri.Name);
+                string motivo = "";
+                RecognizerInfo elegido = ElegirReconocedor(out motivo);
+                sb.AppendLine(elegido != null ? ("elegido: " + elegido.Culture.Name) : ("sin motor util: " + motivo));
+            }
+            catch (Exception e) { sb.AppendLine("no pude listar reconocedores: " + e.Message); }
+
+            // La tabla de decision: es lo que decide si se ejecuta o no.
+            fallos += Caso(sb, "ptt ejecuta sin palabra de activacion", "abre word", 0.90, true, false, false, "abre word");
+            fallos += Caso(sb, "sin ptt y sin escucha no ejecuta", "abre word", 0.90, false, false, false, "");
+            fallos += Caso(sb, "escucha permanente con visor ejecuta", "visor abre word", 0.90, false, true, true, "abre word");
+            fallos += Caso(sb, "oye visor tambien activa", "oye visor abre word", 0.90, false, true, true, "abre word");
+            fallos += Caso(sb, "platica ambiente no ejecuta", "hoy hace mucho calor", 0.90, false, true, false, "");
+            fallos += Caso(sb, "poca confianza no ejecuta", "abre word", 0.20, true, false, false, "");
+            fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word");
+            fallos += Caso(sb, "solo me llamo, no hay orden", "visor", 0.90, false, true, true, "");
+            fallos += Caso(sb, "hora con dos puntos se respeta", "visor programa a las 8:30 abre word", 0.90, false, true, true, "programa a las 8:30 abre word");
+
+            double n0 = NivelDeAudio(0), n50 = NivelDeAudio(50), n100 = NivelDeAudio(100);
+            sb.AppendLine("nivel 0/50/100 -> " + n0.ToString("0.00") + " / " + n50.ToString("0.00") + " / " + n100.ToString("0.00"));
+            if (n0 != 0.0 || n50 <= 0.3 || n50 >= 0.75 || n100 != 1.0) { sb.AppendLine("FALLO nivel: la escala no va de 0 a 1 como debe"); fallos++; }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA VOZ OK" : ("PRUEBA VOZ FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-voz.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        static int Caso(StringBuilder sb, string nombre, string texto, double conf, bool ptt, bool permanente, bool gramatica, string esperado)
+        {
+            string motivo = "";
+            string r = DecidirVoz(texto, conf, ptt, permanente, gramatica, out motivo);
+            bool ok = (r == esperado);
+            sb.AppendLine((ok ? "ok   " : "FALLO") + "  " + nombre + ": \"" + texto + "\" -> \"" + r + "\"" + (ok ? "" : (" (esperaba \"" + esperado + "\")")) + (motivo.Length > 0 ? (" [" + motivo + "]") : ""));
+            return ok ? 0 : 1;
+        }
+
+        internal static double NivelDeAudio(int nivel)
+        {
+            if (nivel <= 0) return 0.0;
+            if (nivel >= 100) return 1.0;
+            double x = nivel / 100.0;
+            return Math.Pow(x, 0.6);
+        }
+
+        // ---------- gancho de teclado (push-to-talk) ----------
+
+        class GanchoTeclado
+        {
+            const int WH_KEYBOARD_LL = 13;
+            const int WM_KEYDOWN = 0x0100;
+            const int WM_SYSKEYDOWN = 0x0104;
+            const int WM_KEYUP = 0x0101;
+            const int WM_SYSKEYUP = 0x0105;
+            const int VK_V = 0x56;
+
+            delegate IntPtr ProcTeclado(int nCode, IntPtr wParam, IntPtr lParam);
+
+            [StructLayout(LayoutKind.Sequential)]
+            struct KBDLLHOOKSTRUCT { public int vkCode; public int scanCode; public int flags; public int time; public IntPtr dwExtraInfo; }
+
+            [DllImport("user32.dll", SetLastError = true)]
+            static extern IntPtr SetWindowsHookEx(int idHook, ProcTeclado lpfn, IntPtr hMod, uint dwThreadId);
+            [DllImport("user32.dll")]
+            static extern bool UnhookWindowsHookEx(IntPtr hhk);
+            [DllImport("user32.dll")]
+            static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")]
+            static extern short GetAsyncKeyState(int vKey);
+            [DllImport("kernel32.dll")]
+            static extern IntPtr GetModuleHandle(string nombre);
+
+            ProcTeclado proc = null;
+            IntPtr gancho = IntPtr.Zero;
+
+            public void Instalar()
+            {
+                if (gancho != IntPtr.Zero) return;
+                proc = new ProcTeclado(Atender);
+                gancho = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+                if (gancho == IntPtr.Zero) throw new Exception("SetWindowsHookEx devolvio 0");
+            }
+
+            public void Quitar()
+            {
+                try { if (gancho != IntPtr.Zero) UnhookWindowsHookEx(gancho); } catch { }
+                gancho = IntPtr.Zero;
+            }
+
+            bool CtrlAlt()
+            {
+                bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0;
+                bool alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
+                return ctrl && alt;
+            }
+
+            IntPtr Atender(int nCode, IntPtr wParam, IntPtr lParam)
+            {
+                try
+                {
+                    if (nCode >= 0)
+                    {
+                        KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                        int w = wParam.ToInt32();
+                        if (k.vkCode == VK_V)
+                        {
+                            if ((w == WM_KEYDOWN || w == WM_SYSKEYDOWN) && CtrlAlt()) ToquePTT(true);
+                            else if (w == WM_KEYUP || w == WM_SYSKEYUP) ToquePTT(false);
+                        }
+                    }
+                }
+                catch { }
+                return CallNextHookEx(gancho, nCode, wParam, lParam);
+            }
+        }
+    }
+}

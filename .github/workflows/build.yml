@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - "VisorAgente.cs"
+      - "VisorVoz.cs"
+      - "VisorTareas.cs"
       - "visor.iss"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -49,18 +51,19 @@ jobs:
             }
             return ""
           }
+          $sp = Buscar-Dll "System.Speech"
           $wb = Buscar-Dll "WindowsBase"
           $uia = Buscar-Dll "UIAutomationClient"
           $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat"
-          foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
+          foreach ($r in @($sp, $wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
           # y la bandeja, para que no haya uno distinto en cada lado.
           if (!(Test-Path "visor.ico")) { throw "falta visor.ico" }
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -107,6 +110,31 @@ jobs:
           Get-ChildItem prueba-*.jpg | Format-List Name,Length
           "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Probar la voz (la decision, sin microfono)
+        # En el runner no hay microfono ni motor de voz: lo que se prueba es la tabla
+        # de decision (cuando obedece y cuando no) y la escala del nivel. La parte de
+        # hardware se informa y no bloquea.
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-voz.txt'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-voz' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-voz.txt" }
+          "### Voz" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba de voz fallo: la decision no es la que debe" }
+
+      - name: Probar las tareas programadas
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-tareas.txt'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-tareas' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-tareas.txt" }
+          "### Tareas" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba de tareas fallo" }
 
       - name: Probar el recetario (carga y receta sin aplicacion instalada)
         timeout-minutes: 4

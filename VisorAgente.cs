@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -28,7 +28,7 @@ using System.Windows.Automation;
 
 namespace Visor
 {
-    static class Programa
+    static partial class Programa
     {
         public static string Servidor = "https://portal.14saa1.workers.dev";
         public static string Carpeta;
@@ -81,6 +81,8 @@ namespace Visor
             string textoObjetivo = "";
             bool ventana = false;
             bool overlayPrueba = false;
+            bool pruebaVoz = false;
+            bool pruebaTareas = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -106,6 +108,8 @@ namespace Visor
                         }
                     }
                     if (args[i] == "--prueba-ventana") ventana = true;
+                    if (args[i] == "--prueba-voz") { pruebaVoz = true; }
+                    if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -135,6 +139,8 @@ namespace Visor
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
+                if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
+                if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -180,6 +186,8 @@ namespace Visor
                     Aviso.Show();
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
+                try { IniciarVoz(); } catch (Exception e) { Anotar("voz no arranco: " + e.Message); }
+                try { Tareas.Iniciar(); } catch (Exception e) { Anotar("tareas no arrancaron: " + e.Message); }
                 if (ArrancaEnBandeja()) Application.Run();
                 else Application.Run(W);
             }
@@ -3654,7 +3662,12 @@ namespace Visor
         void Pulso(object o, EventArgs e)
         {
             fase++;
-            if (Estado == "en línea" || Estado == "escuchando")
+            if (Programa.VozActiva)
+            {
+                // Barras de verdad: el nivel sale del microfono, no de una animacion.
+                nivel += (Programa.NivelVoz - nivel) * 0.5;
+            }
+            else if (Estado == "en línea" || Estado == "escuchando")
             {
                 if (fase % 4 == 0) objetivo = 0.18 + azar.NextDouble() * 0.82;
                 nivel += (objetivo - nivel) * 0.35;
@@ -3924,7 +3937,7 @@ namespace Visor
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
-            Size = new Size(420, 250);
+            Size = new Size(420, 252);
             TopMost = true;
             ShowInTaskbar = true;
             // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
@@ -4033,6 +4046,39 @@ namespace Visor
             actualizar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 60);
             actualizar.Click += new EventHandler(BuscarActualizacion);
             Controls.Add(actualizar);
+
+            Button micro = new Button();
+            micro.Text = "Micrófono";
+            micro.Location = new Point(20, 212);
+            micro.Size = new Size(150, 30);
+            micro.FlatStyle = FlatStyle.Flat;
+            micro.FlatAppearance.BorderSize = 0;
+            micro.BackColor = Color.FromArgb(30, 92, 74);
+            micro.ForeColor = Color.FromArgb(226, 246, 238);
+            micro.Font = new Font("Segoe UI Semibold", 9f);
+            micro.Cursor = Cursors.Hand;
+            using (GraphicsPath rm = Overlay.Redondo(new Rectangle(0, 0, micro.Width, micro.Height), 10)) micro.Region = new Region(rm);
+            micro.MouseDown += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(true); });
+            micro.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(false); });
+            Controls.Add(micro);
+
+            Button escuchar = new Button();
+            escuchar.Text = "Escuchar";
+            escuchar.Location = new Point(180, 212);
+            escuchar.Size = new Size(220, 30);
+            escuchar.FlatStyle = FlatStyle.Flat;
+            escuchar.FlatAppearance.BorderSize = 0;
+            escuchar.BackColor = Color.FromArgb(36, 44, 62);
+            escuchar.ForeColor = Color.FromArgb(226, 232, 244);
+            escuchar.Font = new Font("Segoe UI Semibold", 9f);
+            escuchar.Cursor = Cursors.Hand;
+            using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, escuchar.Width, escuchar.Height), 10)) escuchar.Region = new Region(re);
+            escuchar.Click += new EventHandler(delegate(object o, EventArgs e)
+            {
+                Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
+                escuchar.Text = Programa.EscuchaSiempre ? "Escuchando (di Visor...)" : "Escuchar";
+            });
+            Controls.Add(escuchar);
 
             Label equis = new Label();
             equis.Text = "\u2715";
@@ -4227,6 +4273,35 @@ namespace Visor
                     Programa.Anotar("modo cambiado a " + Programa.Modo());
                 });
                 menuBandeja.Items.Add(itemModo);
+                ToolStripMenuItem itemVoz = new ToolStripMenuItem("Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no"));
+                itemVoz.Click += new EventHandler(delegate(object o, EventArgs e)
+                {
+                    Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
+                    itemVoz.Text = "Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no");
+                    Programa.Anotar("escucha permanente: " + (Programa.EscuchaSiempre ? "si" : "no"));
+                });
+                menuBandeja.Items.Add(itemVoz);
+                ToolStripMenuItem itemTareas = new ToolStripMenuItem("Tareas programadas");
+                menuBandeja.Opening += new System.ComponentModel.CancelEventHandler(delegate(object o, System.ComponentModel.CancelEventArgs ev)
+                {
+                    try
+                    {
+                        itemVoz.Text = "Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no");
+                        itemTareas.DropDownItems.Clear();
+                        List<string> nombres = Programa.Tareas.Nombres();
+                        if (nombres.Count == 0) itemTareas.DropDownItems.Add("(no hay tareas)");
+                        for (int i = 0; i < nombres.Count; i++)
+                        {
+                            string nombre = nombres[i];
+                            itemTareas.DropDownItems.Add("Correr: " + nombre, null, new EventHandler(delegate(object o2, EventArgs e2)
+                            {
+                                Programa.Tareas.Correr(Programa.Tareas.PorNombre(nombre), "bandeja");
+                            }));
+                        }
+                    }
+                    catch (Exception e) { Programa.Anotar("no pude armar el menu de tareas: " + e.Message); }
+                });
+                menuBandeja.Items.Add(itemTareas);
                 menuBandeja.Items.Add(new ToolStripSeparator());
                 menuBandeja.Items.Add("Salir", null, new EventHandler(delegate(object o, EventArgs e) { Salir(null, null); }));
                 bandeja.ContextMenuStrip = menuBandeja;
