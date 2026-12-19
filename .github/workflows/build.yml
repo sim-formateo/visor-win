@@ -399,30 +399,30 @@ jobs:
             Write-Host "ruta del proceso vivo: $rutaViva"
             # El portal guarda con consistencia eventual: se le da hasta un minuto,
             # preguntando cada seis segundos, en vez de una sola lectura a los 12 s.
-            $s = $null
-            Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"${{ secrets.PORTAL_PW }}"}' -ContentType 'application/json' -SessionVariable s | Out-Null
-            $yo = $null
-            for ($k = 1; $k -le 10; $k++) {
-              Start-Sleep -Seconds 6
-              try {
-                $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
-                $yo = @($est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }) | Sort-Object { [int64]$_.last } -Descending | Select-Object -First 1
-                Write-Host "lectura $k del portal: maquinas=$(@($est.agents).Count) encontrada=$([bool]$yo)"
-                if ($yo) { break }
-              } catch { Write-Host "lectura $k fallo: $($_.Exception.Message)" }
-            }
-            if (!$yo) { throw "el agente instalado no aparece en el portal tras un minuto" }
-            Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
-            $log = ($yo.log | Select-Object -Last 1).l
-            Write-Host "TERNA log=$log"
-            "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            # Sin credenciales: la prueba de que el agente hablo con el portal la da el propio
+            # agente en su registro. Ningun flujo del repo lleva la clave de una persona.
+            $logAgente = Join-Path $env:LOCALAPPDATA 'Visor\consola.log'
+            if (!(Test-Path $logAgente)) { throw "el agente instalado no escribio consola.log: no hay nada que comprobar" }
+            $lineas = @(Get-Content $logAgente -Tail 800)
             $mver = Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)'
             $esperada = $mver.Matches[0].Groups[1].Value
             Write-Host "version esperada, leida de visor.iss: $esperada"
-            if ($yo.ver -ne $esperada) { throw "el renglon dice $($yo.ver) y deberia decir $esperada" }
-            if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
-            if ($log -notmatch ('arranque v' + [regex]::Escape($esperada))) { throw "la linea de arranque no dice v$esperada : $log" }
+            $arranque = $lineas | Where-Object { $_ -match 'arranque v' } | Select-Object -Last 1
+            if (!$arranque) { throw "no encuentro la linea de arranque del agente en consola.log" }
+            Write-Host "TERNA arranque=$arranque"
+            if ($arranque -notmatch ('arranque v' + [regex]::Escape($esperada))) { throw "la linea de arranque no dice v$esperada : $arranque" }
+            if ($arranque -notmatch 'Windows') { throw "la linea de arranque no dice el sistema: $arranque" }
+            $conectado = $lineas | Where-Object { $_ -match 'conectado \d\d:\d\d:\d\d' } | Select-Object -Last 1
+            if (!$conectado) { throw "el agente no escribio 'conectado': no hay prueba de que hablo con el portal" }
+            $hora = [regex]::Match($conectado, 'conectado (\d\d:\d\d:\d\d)').Groups[1].Value
+            $t = [datetime]::ParseExact($hora, 'HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            $ahora = Get-Date
+            $dif = [math]::Abs(($ahora - $t).TotalMinutes)
+            Write-Host "TERNA conectado=$hora ahora=$($ahora.ToString('HH:mm:ss')) diferencia=$([math]::Round($dif,1)) min"
+            if ($dif -gt 15) { throw "la ultima conexion dice $hora y son las $($ahora.ToString('HH:mm:ss')): no es de esta corrida" }
+            "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "arranque=$arranque" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "conectado=$conectado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
             Write-Host "instancias vivas: $vivos"
             if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
