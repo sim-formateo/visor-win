@@ -2694,7 +2694,7 @@ namespace Visor
             Controls.Add(titulo);
 
             Label sub = new Label();
-            sub.Text = "agente de vision y accion";
+            sub.Text = "agente de visión y acción";
             sub.BackColor = Color.Transparent;
             sub.ForeColor = Color.FromArgb(126, 144, 172);
             sub.Location = new Point(20, 40);
@@ -2745,7 +2745,7 @@ namespace Visor
             Button cerrar = new Button();
             cerrar.Text = "Salir";
             cerrar.Location = new Point(150, 172);
-            cerrar.Size = new Size(100, 34);
+            cerrar.Size = new Size(120, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
             cerrar.BackColor = Color.FromArgb(18, 25, 38);
@@ -2760,8 +2760,8 @@ namespace Visor
 
             Button actualizar = new Button();
             actualizar.Text = "Actualizar";
-            actualizar.Location = new Point(260, 172);
-            actualizar.Size = new Size(140, 34);
+            actualizar.Location = new Point(280, 172);
+            actualizar.Size = new Size(120, 34);
             actualizar.FlatStyle = FlatStyle.Flat;
             actualizar.FlatAppearance.BorderSize = 0;
             actualizar.BackColor = Color.FromArgb(44, 52, 70);
@@ -2776,11 +2776,12 @@ namespace Visor
 
             Label equis = new Label();
             equis.Text = "\u2715";
-            equis.Font = new Font("Segoe UI", 11f);
-            equis.ForeColor = Color.FromArgb(190, 205, 225);
+            equis.Font = new Font("Segoe UI", 10f);
+            equis.ForeColor = Color.FromArgb(170, 186, 208);
             equis.TextAlign = ContentAlignment.MiddleCenter;
-            equis.Location = new Point(384, 10);
+            equis.Location = new Point(378, 14);
             equis.Size = new Size(26, 26);
+            using (GraphicsPath rx = Overlay.Redondo(new Rectangle(0, 0, 26, 26), 13)) equis.Region = new Region(rx);
             equis.Cursor = Cursors.Hand;
             equis.Click += new EventHandler(Salir);
             Controls.Add(equis);
