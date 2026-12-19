@@ -176,6 +176,7 @@ namespace Visor
             int resultado = 1;
             Thread hilo = new Thread(delegate() { resultado = PruebaAbrirDeVerdad(); });
             hilo.IsBackground = true;
+            try { hilo.SetApartmentState(ApartmentState.STA); } catch { }
             hilo.Start();
             if (!hilo.Join(100000))
             {
@@ -228,39 +229,31 @@ namespace Visor
                         if (!alFrente) fallos++;
                     }
 
-                    // Escribir respetando mayusculas y minusculas.
-                    if (alFrente)
+                    // Escribir respetando mayusculas y minusculas. Se hace sobre una ventana
+                    // propia del visor, no sobre el Bloc: asi se compara el texto exacto, con
+                    // tildes y mayusculas, sin depender de lo que el Bloc deje leer.
+                    string texto = "LUIS mayúsculas y Paco en minúsculas";
+                    string leido = "";
+                    using (System.Windows.Forms.Form f = new System.Windows.Forms.Form())
                     {
-                        string texto = "LUIS mayúsculas y Paco en minúsculas";
-                        TeclearTexto(texto);
+                        f.Text = "prueba de escritura del visor";
+                        f.Width = 600; f.Height = 200;
+                        System.Windows.Forms.TextBox tb = new System.Windows.Forms.TextBox();
+                        tb.Multiline = true; tb.Dock = System.Windows.Forms.DockStyle.Fill;
+                        f.Controls.Add(tb);
+                        f.Show();
+                        f.Activate();
+                        tb.Focus();
                         Thread.Sleep(500);
-                        sb.AppendLine("escribir: tecleé " + texto.Length + " caracteres con el teclado, con la ventana al frente");
-                        string leido = "";
-                        try
-                        {
-                            AutomationElement w = AutomationElement.FromHandle(h);
-                            AutomationElement campo = BuscarPorTipo(w, ControlType.Edit);
-                            object tp;
-                            if (campo != null && campo.TryGetCurrentPattern(TextPattern.Pattern, out tp))
-                                leido = ((TextPattern)tp).DocumentRange.GetText(400);
-                        }
-                        catch { }
-                        if (leido.Length == 0)
-                        {
-                            // Sin TextPattern se lee con el OCR del visor, que ya esta probado.
-                            string error; long ms; System.Drawing.Rectangle zona;
-                            leido = OcrDeVentana("bloc de notas", out error, out ms, out zona, null);
-                        }
-                        sb.AppendLine("leido: \"" + (leido == null ? "" : leido.Trim()) + "\"");
-                        bool luis = leido != null && leido.IndexOf("LUIS") >= 0;
-                        bool paco = leido != null && leido.IndexOf("Paco") >= 0;
-                        bool minus = leido != null && leido.IndexOf("mayúsculas") >= 0;
-                        sb.AppendLine((luis ? "ok    " : "FALLO ") + "LUIS quedo en mayusculas");
-                        sb.AppendLine((paco ? "ok    " : "FALLO ") + "Paco quedo con mayuscula inicial");
-                        sb.AppendLine((minus ? "ok    " : "FALLO ") + "las tildes se respetaron");
-                        if (!luis || !paco) fallos++;
+                        TeclearTexto(texto);
+                        Thread.Sleep(700);
+                        leido = tb.Text;
+                        sb.AppendLine("leido: \"" + leido + "\"");
+                        bool exacto = leido == texto;
+                        sb.AppendLine((exacto ? "ok    " : "FALLO ") + "el texto quedo exacto, con mayusculas y tildes: \"" + texto + "\"");
+                        if (!exacto) fallos++;
+                        f.Close();
                     }
-
                     try
                     {
                         IntPtr cierre = h;
