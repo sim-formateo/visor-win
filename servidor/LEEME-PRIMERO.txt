@@ -1,0 +1,32 @@
+VISOR SERVIDOR - LEEME PRIMERO
+
+QUE ES
+  El portal de vision corriendo en este equipo. No necesita internet ni Cloudflare.
+
+DONDE QUEDO
+  Programa:  C:\Program Files\Visor Servidor\
+  Datos:     C:\ProgramData\VisorServidor\  (datos.json y la carpeta capturas)
+  Bitacora:  C:\ProgramData\VisorServidor\servidor.log
+
+COMO SE ABRE
+  En el navegador de este equipo:   http://localhost:8787
+  Desde otra maquina de la red:     http://LA-IP-DE-ESTE-EQUIPO:8787
+
+EL SERVICIO (el portal)
+  Ver estado:  sc query "Visor servidor"
+  Detener:     sc stop "Visor servidor"
+  Arrancar:    sc start "Visor servidor"
+  Arranca solo con el sistema y se reinicia si se cae.
+
+EL AGENTE (el que ve la pantalla y actua)
+  Corre al iniciar sesion y habla con http://localhost:8787
+  Ver la tarea:   schtasks /Query /TN "Visor agente"
+  Quitar la tarea: schtasks /Delete /F /TN "Visor agente"
+
+COMO SE DESINSTALA
+  Panel de control > Programas > Visor servidor > Desinstalar.
+  Eso detiene y borra el servicio, quita la tarea del agente y borra los datos.
+
+SI ALGO NO ARRANCA
+  Mira C:\ProgramData\VisorServidor\servidor.log
+  La primera vez se crea la base vacia sola: no hace falta tener nada antes.

@@ -1,0 +1,96 @@
+name: servidor-local
+
+on:
+  push:
+    paths:
+      - "servidor/**"
+      - ".github/workflows/servidor.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  construir:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar el servidor y el agente
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
+          & $csc /nologo /target:exe /optimize+ /out:servidor\VisorServidor.exe `
+            /r:System.dll /r:System.Web.Extensions.dll /r:System.Core.dll servidor\VisorServidor.cs 2>&1 | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw "no compilo el servidor" }
+          & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:servidor\VisorAgente.exe `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+            /r:System.Web.Extensions.dll /r:System.Management.dll `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\WindowsBase\v4.0_4.0.0.0__31bf3856ad364e35\WindowsBase.dll" `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\UIAutomationClient\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationClient.dll" `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\UIAutomationTypes\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationTypes.dll" `
+            /win32manifest:app.manifest VisorAgente.cs 2>&1 | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw "no compilo el agente" }
+          Get-ChildItem servidor\*.exe | Format-List Name,Length
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compilar el instalador
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          & $iscc "servidor\visor-servidor.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fallo" }
+          Get-ChildItem servidor\dist
+
+      - name: Probar en una maquina limpia (instalar, servicio, API, desinstalar)
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem "servidor\dist\VisorServidor-*.exe" | Select-Object -First 1).FullName
+          Write-Host "instalando $exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "el instalador fallo con $($p.ExitCode)" }
+          Start-Sleep -Seconds 6
+          sc.exe query "Visor servidor" | Write-Host
+          if ($LASTEXITCODE -ne 0) { throw "el servicio no quedo registrado" }
+          $r = $null
+          for ($k = 1; $k -le 10; $k++) {
+            try { $r = Invoke-RestMethod -Uri "http://localhost:8787/health" -TimeoutSec 5; break } catch { Start-Sleep -Seconds 3 }
+          }
+          if (-not $r) { throw "el servidor no contesta en el puerto 8787" }
+          Write-Host "health: $r"
+          $st = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10
+          Write-Host "state: maquinas=$(@($st.agents).Count) ordenes=$(@($st.orders).Count)"
+          $o = Invoke-RestMethod -Uri "http://localhost:8787/api/order" -Method Post -Body '{"agent":"prueba","prompt":"Abre Paint","action":"objetivo"}' -ContentType 'application/json'
+          Write-Host "orden creada: $($o.order.id)"
+          $st2 = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10
+          if (@($st2.orders).Count -lt 1) { throw "la orden no quedo guardada" }
+          $f = Join-Path $env:ProgramData "VisorServidor\datos.json"
+          if (!(Test-Path $f)) { throw "no se creo la base de datos" }
+          $leeme = "C:\Program Files\Visor Servidor\LEEME-PRIMERO.txt"
+          if (!(Test-Path $leeme)) { throw "no se escribio el LEEME" }
+          Get-Content $leeme | Select-Object -First 12 | Write-Host
+          # desinstalar y comprobar que no queda nada
+          $u = "C:\Program Files\Visor Servidor\unins000.exe"
+          if (!(Test-Path $u)) { throw "no hay desinstalador" }
+          Start-Process -FilePath $u -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -PassThru -Wait | Out-Null
+          Start-Sleep -Seconds 5
+          sc.exe query "Visor servidor" | Write-Host
+          if ($LASTEXITCODE -eq 0) { throw "el servicio sigue ahi despues de desinstalar" }
+          if (Test-Path "C:\Program Files\Visor Servidor\VisorServidor.exe") { throw "quedaron archivos tras desinstalar" }
+          Write-Host "instalar, servicio, API, orden, base, leeme y desinstalacion: todo en orden"
+
+      - name: Publicar el instalador como release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: servidor-v1.0.0
+          name: Visor servidor 1.0.0
+          body: "Servidor de vision para infraestructura propia: servicio de Windows, portal local, agente incluido. Sin Cloudflare y sin KV."
+          fail_on_unmatched_files: true
+          files: |
+            servidor/dist/VisorServidor-*.exe
