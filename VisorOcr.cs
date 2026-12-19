@@ -181,12 +181,6 @@ try {
             }
         }
 
-        static string NombreDeVentana(IntPtr h)
-        {
-            try { return AutomationElement.FromHandle(h).Current.Name; }
-            catch { return ""; }
-        }
-
         // La ventana que se va a leer: la que se pide por nombre o, si no se pide, la del frente.
         internal static IntPtr VentanaParaOcr(string ventana)
         {
