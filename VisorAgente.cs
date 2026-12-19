@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.1")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1316,6 +1316,128 @@ namespace Visor
             }, 15000, "la ventana");
         }
 
+// ===== Visor 2.3.0: escribir de una sola vez y pintar la pantalla mientras ejecuta =====
+// Pegar todo esto dentro de la clase Programa (junto a los metodos de UIA que ya existen).
+// No cambia nada de lo que ya hay salvo los cuatro enganches del final del archivo.
+// Usa solo piezas que ya estan en VisorAgente.cs: VivoFoto, VivoPost, Servidor, Id,
+// Anotar, ConTope, BuscarVentana, BuscarControl, BuscarPorTipo, TraerAlFrente,
+// GetForegroundWindow, Teclas, ultimaVentana, Str, Num, AutomationElement, ControlType.
+
+static int vivoSeqPlan = 0;
+static string vivoSalaPlan = null;
+
+// Un cuadro de la pantalla a la sala de la orden. Si la orden no trae sala, no hace nada.
+static void CuadroPlan()
+{
+    if (string.IsNullOrEmpty(vivoSalaPlan)) return;
+    try
+    {
+        int w = 0, h = 0;
+        byte[] jpg = VivoFoto(1280, 55, out w, out h);
+        if (jpg == null) return;
+        vivoSeqPlan++;
+        string url = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(vivoSalaPlan) + "&seq=" + vivoSeqPlan + "&w=" + w + "&h=" + h + "&id=" + Uri.EscapeDataString(Id);
+        VivoPost(url, jpg, 20000);
+    }
+    catch (Exception e) { try { Anotar("cuadro del plan fallo: " + e.Message); } catch { } }
+}
+
+// El portapapeles de Windows exige un hilo STA y el bucle del agente no lo es.
+static string EnSta(Func<string> f)
+{
+    string res = null; Exception err = null;
+    Thread t = new Thread(delegate() { try { res = f(); } catch (Exception e) { err = e; } });
+    t.SetApartmentState(ApartmentState.STA);
+    t.IsBackground = true;
+    t.Start();
+    if (!t.Join(10000)) throw new Exception("el portapapeles no contesto");
+    if (err != null) throw err;
+    return res;
+}
+
+// Encuentra el control donde va el texto: el que pida la orden o el primero editable.
+static AutomationElement DestinoEscribir(string campo, string ventana)
+{
+    if (!string.IsNullOrEmpty(campo))
+    {
+        AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
+        if (w == null) throw new Exception("no encontre la ventana " + ventana);
+        AutomationElement c = BuscarControl(w, campo);
+        if (c == null) throw new Exception("no encontre el campo " + campo);
+        return c;
+    }
+    AutomationElement v = ultimaVentana;
+    if (v == null) throw new Exception("no hay ventana abierta donde escribir");
+    AutomationElement d = BuscarPorTipo(v, ControlType.Edit);
+    if (d == null) d = BuscarPorTipo(v, ControlType.Document);
+    if (d == null) d = AutomationElement.FocusedElement;
+    return d;
+}
+
+// Escribe el texto COMPLETO de una sola vez y lo lee de vuelta para verificar.
+// 1) Si el campo acepta valor (ValuePattern), se le pone el valor: una llamada.
+// 2) Si no (Word, WordPad), todo el texto al portapapeles y un solo Ctrl+V.
+// 3) Devuelve cuantos caracteres quedaron y en cuantos milisegundos.
+static string UiaEscribir2(string texto, string campo, string ventana)
+{
+    if (string.IsNullOrEmpty(texto)) throw new Exception("no hay texto que escribir");
+    var cron = System.Diagnostics.Stopwatch.StartNew();
+    return ConTope(delegate()
+    {
+        AutomationElement destino = DestinoEscribir(campo, ventana);
+        if (destino == null) throw new Exception("no hay campo donde escribir");
+        try { destino.SetFocus(); } catch { }
+        IntPtr h = IntPtr.Zero;
+        if (ultimaVentana != null) { try { h = new IntPtr(ultimaVentana.Current.NativeWindowHandle); } catch { } }
+        if (h != IntPtr.Zero && GetForegroundWindow() != h) { TraerAlFrente(h); Thread.Sleep(120); }
+        if (h != IntPtr.Zero && GetForegroundWindow() != h)
+            throw new Exception("la ventana no quedo al frente: no escribo para no mandar el texto a otra parte");
+
+        object pat;
+        if (destino.TryGetCurrentPattern(ValuePattern.Pattern, out pat))
+        {
+            ((ValuePattern)pat).SetValue(texto);
+            string leido = "";
+            try { leido = ((ValuePattern)pat).Current.Value; } catch { }
+            cron.Stop();
+            if (leido != null && leido.IndexOf(texto) >= 0)
+                return "inyecte " + texto.Length + " caracteres de una sola vez y los verifique en " + cron.ElapsedMilliseconds + " ms";
+            throw new Exception("puse el valor pero no se leyo de vuelta");
+        }
+
+        string antes = null;
+        try { antes = EnSta(delegate() { try { return System.Windows.Forms.Clipboard.ContainsText() ? System.Windows.Forms.Clipboard.GetText() : null; } catch { return null; } }); } catch { }
+        try
+        {
+            EnSta(delegate() { System.Windows.Forms.Clipboard.SetText(texto); return "ok"; });
+            Thread.Sleep(60);
+            Teclas("ctrl+v");
+            string visto = "";
+            DateTime tope = DateTime.Now.AddSeconds(5);
+            while (DateTime.Now < tope)
+            {
+                Thread.Sleep(120);
+                try
+                {
+                    object tp;
+                    if (destino.TryGetCurrentPattern(TextPattern.Pattern, out tp))
+                        visto = ((TextPattern)tp).DocumentRange.GetText(Math.Max(600, texto.Length + 80));
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(visto) && visto.IndexOf(texto) >= 0) break;
+            }
+            cron.Stop();
+            if (string.IsNullOrEmpty(visto) || visto.IndexOf(texto) < 0)
+                throw new Exception("pegue " + texto.Length + " caracteres pero no se leyeron de vuelta");
+            return "inyecte " + texto.Length + " caracteres de una sola vez y los verifique en " + cron.ElapsedMilliseconds + " ms";
+        }
+        finally
+        {
+            if (antes != null) { try { EnSta(delegate() { System.Windows.Forms.Clipboard.SetText(antes); return "ok"; }); } catch { } }
+        }
+    }, 20000, "la ventana");
+}
+
         static string LeerUia(string ventana, string orden)
         {
             return ConTope(delegate()
@@ -1478,11 +1600,15 @@ namespace Visor
                 return;
             }
             int total = pasos.Length;
+            vivoSalaPlan = Str(orden, "sala");
+            vivoSeqPlan = 0;
+            CuadroPlan();
             for (int i = 0; i < pasos.Length; i++)
             {
                 Dictionary<string, object> p = pasos[i] as Dictionary<string, object>;
                 string tipo = p == null ? "" : Str(p, "tipo");
                 string r = "";
+                System.Diagnostics.Stopwatch cron = System.Diagnostics.Stopwatch.StartNew();
                 bool ok = true;
                 try
                 {
@@ -1494,7 +1620,7 @@ namespace Visor
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
                     else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"));
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
-                    else if (tipo == "uia_escribir") r = UiaEscribir(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
+                    else if (tipo == "uia_escribir") r = UiaEscribir2(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
                     else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo"));
@@ -1502,6 +1628,9 @@ namespace Visor
                     else { ok = false; r = "paso desconocido: " + tipo; }
                 }
                 catch (Exception e) { ok = false; r = Corto(e.Message); }
+                cron.Stop();
+                r = r + " (" + cron.ElapsedMilliseconds + " ms)";
+                CuadroPlan();
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r + Environment.NewLine); } catch { }
                 if (id == "local") AnotarConsola("PLAN " + (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r);
                 if (id != "local") Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
@@ -1524,6 +1653,7 @@ namespace Visor
                 if (jpg != null) Subir(id, total + 1, jpg);
                 Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
             }
+            vivoSalaPlan = null;
         }
 
         internal static int Num(Dictionary<string, object> d, string k, int porDefecto)
@@ -3284,25 +3414,9 @@ namespace Visor
                     try { inicio = Programa.ControlQueDice(w, "documento en blanco", null); } catch { }
                     if (inicio != null)
                         throw new Exception("la ventana al frente es la pantalla de inicio, no un documento abierto");
-                    Thread.Sleep(500);
-                    Programa.TeclearTexto(t);
-                    Thread.Sleep(800);
-                    string visto = "";
-                    try
-                    {
-                        AutomationElement doc = null;
-                        try { doc = Programa.BuscarPorTipo(w, ControlType.Document); } catch { }
-                        if (doc == null) doc = w;
-                        object tp;
-                        if (doc.TryGetCurrentPattern(TextPattern.Pattern, out tp))
-                            visto = ((TextPattern)tp).DocumentRange.GetText(4000);
-                    }
-                    catch { }
-                    if (visto != null && visto.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
-                        return "teclee y verifique " + t.Length + " caracteres en la ventana";
-                    if (string.IsNullOrEmpty(visto))
-                        throw new Exception("teclee " + t.Length + " caracteres pero no pude leer la hoja para comprobar que llegaron; no lo doy por bueno");
-                    throw new Exception("teclee pero el texto no aparece en la ventana");
+                    // Inyeccion, no tecleo: el texto completo de una sola vez y leido de
+                    // vuelta para comprobar que quedo. Es el caso de Word, que se sentia lento.
+                    return Programa.UiaEscribir2(t, "", nombre);
                 }
                 if (pa.tipo == "enfocar")
                 {
