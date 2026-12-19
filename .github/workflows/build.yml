@@ -8,6 +8,7 @@ on:
       - "VisorVoz.cs"
       - "VisorTareas.cs"
       - "VisorVentana.cs"
+      - "VisorCamara.cs"
       - "visor.iss"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -64,7 +65,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -137,6 +138,18 @@ jobs:
           "### Reemplazo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el reemplazo del exe no funciona: el archivo no cambio" }
+
+      - name: Probar la camara (sin camara en el runner: tiene que detenerse sola y decir por que)
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-camara.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-camara' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-camara.txt" }
+          "### Camara" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la camara no se detuvo sola o no dijo el motivo" }
 
       - name: Probar las tareas programadas
         timeout-minutes: 3

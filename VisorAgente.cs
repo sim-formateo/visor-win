@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.6")]
+[assembly: System.Reflection.AssemblyVersion("2.3.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -84,6 +84,7 @@ namespace Visor
             bool pruebaVoz = false;
             bool pruebaTareas = false;
             bool pruebaReemplazo = false;
+            bool pruebaCamara = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -112,6 +113,7 @@ namespace Visor
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
+                    if (args[i] == "--prueba-camara") { pruebaCamara = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -144,6 +146,7 @@ namespace Visor
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
                 if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
+                if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -579,6 +582,15 @@ namespace Visor
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
+                    // El portal pide una foto tocando su boton: viene como "camara": true.
+                    // Solo aqui se enciende la camara; nunca por iniciativa propia.
+                    object pideCamara;
+                    if (d != null && d.TryGetValue("camara", out pideCamara) && pideCamara != null)
+                    {
+                        bool si = false;
+                        try { si = Convert.ToBoolean(pideCamara); } catch { }
+                        if (si) PedirFoto();
+                    }
                     object o;
                     if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
                     {
