@@ -20,7 +20,19 @@ jobs:
       - name: Compilar el agente
         shell: pwsh
         run: |
+          Write-Host "maquina: $env:COMPUTERNAME ; sistema: $([System.Environment]::OSVersion.VersionString) ; powershell: $($PSVersionTable.PSVersion)"
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (!(Test-Path $csc)) {
+            Write-Host "no esta en Framework64; busco en otros sitios conocidos"
+            foreach ($c in @("$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe", "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe", "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe")) {
+              if (Test-Path $c) { $csc = $c; break }
+            }
+            if (!(Test-Path $csc)) {
+              $f = Get-ChildItem "C:\Windows\Microsoft.NET" -Recurse -Filter csc.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($f) { $csc = $f.FullName }
+            }
+          }
+          Write-Host "csc: $csc existe=$(Test-Path $csc)"
           if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
           function Buscar-Dll($nombre) {
             $sitios = @(
@@ -39,7 +51,7 @@ jobs:
           $wb = Buscar-Dll "WindowsBase"
           $uia = Buscar-Dll "UIAutomationClient"
           $uiat = Buscar-Dll "UIAutomationTypes"
-          Write-Host "referencias: $wb $uia $uiat"
+          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
           # y la bandeja, para que no haya uno distinto en cada lado.
