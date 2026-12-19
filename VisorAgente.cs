@@ -1432,8 +1432,9 @@ namespace Visor
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.UserAgent = "Visor/" + Version;
-                req.Timeout = 60000;
-                req.ReadWriteTimeout = 60000;
+                // 2 MB por una conexion lenta pueden pasar de un minuto: no se corta a los 60 s.
+                req.Timeout = 240000;
+                req.ReadWriteTimeout = 240000;
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
                 using (Stream st = r.GetResponseStream())
                 using (FileStream fs = new FileStream(destino, FileMode.Create, FileAccess.Write))
