@@ -287,28 +287,106 @@ namespace Visor
 
         internal const string RutaPlanPortal = "/a/plan";
 
+        // La lista cerrada, tipada como la pide el portal: arreglo de {tipo, campos}.
+        internal static string VerbosJson()
+        {
+            string[][] tabla = new string[][] {
+                new string[] { "abrir", "app" },
+                new string[] { "receta", "id", "texto" },
+                new string[] { "uia_pulsar", "nombre", "ventana" },
+                new string[] { "uia_escribir", "texto", "campo", "ventana", "formato" },
+                new string[] { "teclas", "teclas" },
+                new string[] { "arrastrar_en", "elemento", "x1", "y1", "x2", "y2", "ventana", "modo" },
+                new string[] { "leer_uia", "ventana" },
+                new string[] { "leer_ocr", "ventana" },
+                new string[] { "cerrar_app", "app" },
+                new string[] { "cerrar_ventana" },
+                new string[] { "minimizar_app", "app" },
+                new string[] { "minimizar_todo" },
+                new string[] { "maximizar" },
+                new string[] { "office_escribir", "app", "texto", "formato" },
+                new string[] { "estado_ollama" },
+                new string[] { "traer_modelo", "modelo" },
+                new string[] { "medir_modelo", "modelo" },
+                new string[] { "diagnostico_gpu" },
+                new string[] { "instalar", "app" },
+                new string[] { "esperar", "ms" }
+            };
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < tabla.Length; i++)
+            {
+                if (i > 0) sb.Append(",");
+                sb.Append("{\"tipo\":" + JsonTexto(tabla[i][0]) + ",\"campos\":[");
+                for (int k = 1; k < tabla[i].Length; k++)
+                {
+                    if (k > 1) sb.Append(",");
+                    sb.Append(JsonTexto(tabla[i][k]));
+                }
+                sb.Append("]}");
+            }
+            sb.Append("]");
+            return sb.ToString();
+        }
+
+        // La pantalla como objeto: ventana al frente, su texto y sus controles.
+        internal static string PantallaJson()
+        {
+            string ventana = "", elementos = "";
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    AutomationElement w = AutomationElement.FromHandle(fg);
+                    if (w != null)
+                    {
+                        ventana = w.Current.Name;
+                        try { elementos = BotonesVisibles(w); } catch { }
+                    }
+                }
+            }
+            catch { }
+            return "{\"ventana\":" + JsonTexto(ventana) + ",\"texto\":" + JsonTexto("") + ",\"elementos\":" + JsonTexto(elementos) + "}";
+        }
+
+        // El planificador pidió detenerse y preguntar: no es un fallo, es una decisión del
+        // portal, y el modelo local no la pisa.
+        internal class PlanPidePreguntar : Exception
+        {
+            public PlanPidePreguntar(string pregunta) : base(pregunta) { }
+        }
+
+        internal static bool planDetiene = false;
+        internal static string planPregunta = "";
+
+
+
         // Una etapa de la cadena. Devuelve el texto del plan y, aparte, el razonamiento.
         // Devuelve null o lanza si la etapa no puede: quien llama cae a la siguiente.
         internal delegate string LlamarEtapa(string prompt, string orden, string pantalla, out string razonamiento);
 
-        // La llamada al portal. Contrato:
-        //   POST /a/plan  {id, ver, orden, verbos, pantalla, prompt}
-        //   -> 200 {pasos:[...], porque:"...", razonamiento:"...", modelo:"..."}
-        //   -> 429 cuota, 401/403 llave, 5xx error del portal: los tres son "no pude planear".
+        // La llamada al portal, con el contrato que decidió el frente del portal:
+        //   POST /a/plan {id, orden, verbos:[{tipo,campos}], pantalla:{ventana,texto,elementos}, hilo}
+        //   200 {ok, plan:{pasos,detiene,pregunta}, razon, motor, modelo, ms, uso}
+        //   errores con código estable: 400 orden_invalida, 403 maquina_desconocida, 413 demasiado,
+        //   422 plan_invalido, 429 cuota, 503 sin_llave, 504 tiempo. Los siete caen a Ollama.
         internal static string LlamarPortalPlan(string prompt, string orden, string pantalla, out string razonamiento)
         {
             razonamiento = "";
-            string cuerpo = "{\"id\":" + JsonTexto(Id) + ",\"ver\":" + JsonTexto(Version) +
+            string hilo = "";
+            try { hilo = Str(ordenActualParaPlan, "id"); } catch { }
+            string cuerpo = "{\"id\":" + JsonTexto(Id) +
                 ",\"orden\":" + JsonTexto(orden == null ? "" : orden) +
-                ",\"verbos\":" + JsonTexto(ListaDeVerbos()) +
-                ",\"pantalla\":" + JsonTexto(pantalla == null ? "" : pantalla) +
-                ",\"prompt\":" + JsonTexto(prompt == null ? "" : prompt) + "}";
+                ",\"verbos\":" + VerbosJson() +
+                ",\"pantalla\":" + (pantalla != null && pantalla.StartsWith("{") ? pantalla : PantallaJson()) +
+                ",\"hilo\":" + JsonTexto(hilo) + "}";
             byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
             System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(Servidor + RutaPlanPortal);
             req.Method = "POST";
             req.ContentType = "application/json";
-            req.Timeout = 25000;
-            req.ReadWriteTimeout = 25000;
+            // El portal corta a los 12 s (504); el agente espera 20 s y no más.
+            req.Timeout = 20000;
+            req.ReadWriteTimeout = 20000;
             req.ContentLength = datos.Length;
             try
             {
@@ -319,34 +397,72 @@ namespace Visor
                     string resp = sr.ReadToEnd();
                     Dictionary<string, object> d = Json(resp);
                     if (d == null) throw new Exception("el portal devolvió algo que no es JSON");
-                    razonamiento = Str(d, "razonamiento");
-                    object o;
-                    if (d.TryGetValue("plan", out o) && o is Dictionary<string, object>) d = (Dictionary<string, object>)o;
+                    razonamiento = Str(d, "razon");
                     string modelo = Str(d, "modelo");
                     if (modelo.Length > 0) ultimoModeloPortal = modelo;
-                    object pasos;
-                    if (!d.TryGetValue("pasos", out pasos)) return "";
-                    return resp;
+                    object op;
+                    Dictionary<string, object> plan = null;
+                    if (d.TryGetValue("plan", out op)) plan = op as Dictionary<string, object>;
+                    if (plan == null) return "";
+                    object det;
+                    if (plan.TryGetValue("detiene", out det) && det != null)
+                    {
+                        bool si = false;
+                        try { si = Convert.ToBoolean(det); } catch { }
+                        if (si) throw new PlanPidePreguntar(Str(plan, "pregunta"));
+                    }
+                    // Se devuelve normalizado con los pasos como arreglo de verdad, para que
+                    // el mismo filtro de siempre lo revise.
+                    object pasosObj;
+                    if (!plan.TryGetValue("pasos", out pasosObj) || pasosObj == null) return "";
+                    string pasosJson = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(pasosObj);
+                    return "{\"pasos\":" + pasosJson + "}";
                 }
             }
+            catch (PlanPidePreguntar) { throw; }
             catch (System.Net.WebException we)
             {
                 int codigo = 0;
-                try { codigo = (int)((System.Net.HttpWebResponse)we.Response).StatusCode; } catch { }
                 string detalle = "";
                 try
                 {
                     using (System.Net.HttpWebResponse r2 = (System.Net.HttpWebResponse)we.Response)
-                    using (StreamReader sr2 = new StreamReader(r2.GetResponseStream(), Encoding.UTF8))
-                        detalle = sr2.ReadToEnd();
+                    {
+                        codigo = (int)r2.StatusCode;
+                        using (StreamReader sr2 = new StreamReader(r2.GetResponseStream(), Encoding.UTF8)) detalle = sr2.ReadToEnd();
+                    }
                 }
                 catch { }
-                string que = codigo == 429 ? "cuota agotada (HTTP 429)" :
-                    (codigo == 401 || codigo == 403 ? "el portal no tiene la llave o la rechazó (HTTP " + codigo + ")" :
-                    (codigo > 0 ? "HTTP " + codigo : "no contestó a tiempo o se cortó la conexión"));
-                throw new Exception("el portal no pudo planear: " + que + (detalle.Length > 0 ? ": " + Corto(detalle) : ""));
+                string clave = CodigoDeError(codigo, detalle);
+                throw new Exception("el portal no pudo planear: " + clave + (codigo > 0 ? " (HTTP " + codigo + ")" : "") + (detalle.Length > 0 ? ": " + Corto(detalle) : ""));
             }
         }
+
+        // El código estable del error, tal como lo manda el portal, o el HTTP si no viene.
+        internal static string CodigoDeError(int codigoHttp, string cuerpo)
+        {
+            try
+            {
+                Dictionary<string, object> d = Json(cuerpo);
+                if (d != null)
+                {
+                    string e = Str(d, "error");
+                    if (e.Length == 0) e = Str(d, "code");
+                    if (e.Length > 0) return e;
+                }
+            }
+            catch { }
+            if (codigoHttp == 400) return "orden_invalida";
+            if (codigoHttp == 403) return "maquina_desconocida";
+            if (codigoHttp == 413) return "demasiado";
+            if (codigoHttp == 422) return "plan_invalido";
+            if (codigoHttp == 429) return "cuota";
+            if (codigoHttp == 503) return "sin_llave";
+            if (codigoHttp == 504) return "tiempo";
+            return codigoHttp > 0 ? ("HTTP " + codigoHttp) : "sin respuesta";
+        }
+
+        internal static Dictionary<string, object> ordenActualParaPlan = null;
 
         internal static string ultimoModeloPortal = "";
 
@@ -381,6 +497,18 @@ namespace Visor
                         return pasos;
                     }
                     motivoAnterior = "portal: " + como + " (" + r1.ElapsedMilliseconds + " ms)";
+                }
+                catch (PlanPidePreguntar pp)
+                {
+                    // El portal decidió detenerse y preguntar. No es un fallo y el modelo local
+                    // no lo pisa: la orden para y la pregunta sube tal cual.
+                    r1.Stop();
+                    planDetiene = true;
+                    planPregunta = pp.Message;
+                    quien = "portal/" + (ultimoModeloPortal.Length > 0 ? ultimoModeloPortal : "openrouter");
+                    como = "planificador: " + quien + " pidió detenerse y preguntar en " + r1.ElapsedMilliseconds + " ms: " + pp.Message;
+                    AnotarConsola(como);
+                    return null;
                 }
                 catch (Exception e)
                 {
@@ -637,6 +765,26 @@ namespace Visor
             bool okRaz = consolaCadena.Contains("razonamiento: pienso que hay que abrir Word") && !buenPlan.Contains("razonamiento");
             sb.AppendLine((okRaz ? "ok   " : "FALLO") + "  el razonamiento se guarda aparte y no va en el plan");
             if (!okRaz) fallos++;
+
+
+            // 9) El portal pide detenerse y preguntar: no se ejecuta nada y NO se cae a Ollama.
+            LlamarEtapa portalPregunta = delegate(string p, string o, string pa, out string raz) { raz = ""; throw new PlanPidePreguntar("¿en qué documento quiere escribirlo?"); };
+            planDetiene = false; planPregunta = "";
+            object[] c7 = PlanificarCadena("escribe hola", "", portalPregunta, ollamaOk, out quien, out comoCadena);
+            bool okC7 = c7 == null && planDetiene && planPregunta.Contains("documento") && quien.StartsWith("portal/") && comoCadena.Contains("pidió detenerse");
+            sb.AppendLine((okC7 ? "ok   " : "FALLO") + "  el portal pide preguntar: no se ejecuta y no se cae a Ollama -> " + comoCadena);
+            if (!okC7) fallos++;
+            planDetiene = false; planPregunta = "";
+
+            // 10) La lista tipada y la pantalla como objeto, que es lo que espera el portal.
+            string verbosJson = VerbosJson();
+            bool okVerbos = verbosJson.Contains("\"tipo\":\"office_escribir\"") && verbosJson.Contains("\"campos\":[\"app\",\"texto\",\"formato\"]") && verbosJson.StartsWith("[");
+            sb.AppendLine((okVerbos ? "ok   " : "FALLO") + "  la lista de verbos va tipada con sus campos");
+            if (!okVerbos) fallos++;
+            string pantallaJson = PantallaJson();
+            bool okPantalla = pantallaJson.Contains("\"ventana\"") && pantallaJson.Contains("\"texto\"") && pantallaJson.Contains("\"elementos\"");
+            sb.AppendLine((okPantalla ? "ok   " : "FALLO") + "  la pantalla va como objeto con ventana, texto y elementos");
+            if (!okPantalla) fallos++;
 
             // 6) El prompt lleva la lista cerrada y la orden, y no deja inventar.
             string prompt = PromptDePlan(orden, "ventana al frente: \"Documento1\"");

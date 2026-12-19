@@ -1920,9 +1920,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     // devuelve algo que el codigo rechaza, se cae a las reglas y se dice.
                     string comoPlan = "";
                     object[] delModelo = null;
+                    planDetiene = false; planPregunta = "";
+                    ordenActualParaPlan = orden;
                     try { delModelo = Planificar(objetivo, out comoPlan); }
                     catch (Exception e) { comoPlan = "el planificador falló (" + Corto(e.Message) + "); se planea con reglas"; }
-                    AnotarConsola("planificador: " + comoPlan);
+                    AnotarConsola(comoPlan.StartsWith("planificador:") ? comoPlan : ("planificador: " + comoPlan));
+                    if (planDetiene)
+                    {
+                        // El portal pidió parar y preguntar. No se ejecuta nada y la pregunta
+                        // sube tal cual: el modelo local no la pisa.
+                        string preg = "me detengo y te pregunto: " + planPregunta;
+                        if (id != "local") Paso(id, 1, 1, preg, "error", true, null);
+                        else AnotarConsola("PLAN DETENIDO " + preg);
+                        return;
+                    }
                     if (delModelo != null && delModelo.Length > 0)
                     {
                         pasos = delModelo;
