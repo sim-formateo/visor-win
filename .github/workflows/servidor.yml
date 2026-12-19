@@ -83,6 +83,10 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "el servicio sigue ahi despues de desinstalar" }
           if (Test-Path "C:\Program Files\Visor Servidor\VisorServidor.exe") { throw "quedaron archivos tras desinstalar" }
           Write-Host "instalar, servicio, API, orden, base, leeme y desinstalacion: todo en orden"
+          # sc query devuelve 1 cuando el servicio ya no existe, que es justo lo que
+          # queremos comprobar. Eso no es un fallo del paso: se limpia el codigo.
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Publicar el instalador como release
         if: github.ref == 'refs/heads/main'
