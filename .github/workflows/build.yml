@@ -4,6 +4,9 @@ name: build-installer
 on:
   push:
     paths:
+      # Un archivo nuevo (VisorGpu.cs, VisorPlan.cs) no estaba en esta lista y el push no
+      # disparaba la CI: se quedaba sin compilar y sin probar. Por eso va el patron completo.
+      - "Visor*.cs"
       - "VisorAgente.cs"
       - "VisorVoz.cs"
       - "VisorTareas.cs"
