@@ -41,7 +41,10 @@ jobs:
           $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: $wb $uia $uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
-          $salida = & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
+          # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
+          # y la bandeja, para que no haya uno distinto en cada lado.
+          if (!(Test-Path "visor.ico")) { throw "falta visor.ico" }
+          $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
             /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs 2>&1 | Out-String
@@ -91,6 +94,32 @@ jobs:
           Get-ChildItem prueba-*.jpg | Format-List Name,Length
           "### Prueba del plan" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $pl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Probar el recetario (carga y receta sin aplicacion instalada)
+        timeout-minutes: 4
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host "--- recetas cargadas ---"
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--recetas' -PassThru
+          if (-not $p.WaitForExit(60000)) { Write-Host "no salio en 60 s"; try { $p.Kill() } catch {} }
+          Write-Host "codigo: $($p.ExitCode)"
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
+          if (Test-Path $f) { Get-Content $f }
+          Write-Host "--- receta de Word en una maquina sin Word (debe decir que no encuentra Word) ---"
+          $q = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--recetas word-documento-nuevo' -PassThru
+          if (-not $q.WaitForExit(90000)) { Write-Host "no salio en 90 s"; try { $q.Kill() } catch {} }
+          Write-Host "codigo: $($q.ExitCode)"
+          if (Test-Path $f) { Get-Content $f }
+          Write-Host "--- receta que no existe (debe decir que no hay receta) ---"
+          $z = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--recetas receta-que-no-existe' -PassThru
+          if (-not $z.WaitForExit(60000)) { Write-Host "no salio en 60 s"; try { $z.Kill() } catch {} }
+          Write-Host "codigo: $($z.ExitCode)"
+          if (Test-Path $f) { Get-Content $f }
+          "### Recetario" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el recetario no cargo" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
         continue-on-error: true
@@ -194,12 +223,21 @@ jobs:
             Start-Sleep -Seconds 3
             $rutaViva = (Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
             Write-Host "ruta del proceso vivo: $rutaViva"
-            Start-Sleep -Seconds 12
+            # El portal guarda con consistencia eventual: se le da hasta un minuto,
+            # preguntando cada seis segundos, en vez de una sola lectura a los 12 s.
             $s = $null
             Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"Visor-Azul-2026"}' -ContentType 'application/json' -SessionVariable s | Out-Null
-            $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
-            $yo = @($est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }) | Sort-Object { [int64]$_.last } -Descending | Select-Object -First 1
-            if (!$yo) { throw "el agente instalado no aparece en el portal" }
+            $yo = $null
+            for ($k = 1; $k -le 10; $k++) {
+              Start-Sleep -Seconds 6
+              try {
+                $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
+                $yo = @($est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }) | Sort-Object { [int64]$_.last } -Descending | Select-Object -First 1
+                Write-Host "lectura $k del portal: maquinas=$(@($est.agents).Count) encontrada=$([bool]$yo)"
+                if ($yo) { break }
+              } catch { Write-Host "lectura $k fallo: $($_.Exception.Message)" }
+            }
+            if (!$yo) { throw "el agente instalado no aparece en el portal tras un minuto" }
             Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
             $log = ($yo.log | Select-Object -Last 1).l
             Write-Host "TERNA log=$log"
@@ -222,6 +260,25 @@ jobs:
           schtasks /Delete /TN "Visor agente" /F
           schtasks /Delete /TN "Visor consola" /F
           schtasks /Delete /TN "Visor consola 2min" /F
+
+      - name: Retratar la ventana
+        # Un retrato de la ventana para revisar jerarquia y legibilidad sin depender
+        # de la pantalla de nadie. El vidrio del sistema no sale en esta foto.
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $agente = Join-Path $env:LOCALAPPDATA 'Visor\VisorAgente.exe'
+          if (!(Test-Path $agente)) {
+            $vivo = Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+            if ($vivo) { $agente = $vivo }
+          }
+          if (!(Test-Path $agente)) { Write-Host "::warning::no encuentro el agente instalado para retratar la ventana"; exit 0 }
+          $p = Start-Process -FilePath $agente -ArgumentList '--prueba-ventana' -PassThru
+          if (!$p.WaitForExit(60000)) { Write-Host "::warning::el retrato de la ventana se colgo"; try { $p.Kill() } catch {} }
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ventana.jpg'
+          if (Test-Path $f) { Copy-Item $f . -Force; Get-ChildItem prueba-ventana.jpg | Format-List Name,Length }
+          "### Ventana" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Guardar las capturas de la prueba
         uses: actions/upload-artifact@v4
