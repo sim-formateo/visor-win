@@ -47,6 +47,7 @@ namespace Visor
             bool instalar = false;
             bool consola = false;
             bool plan = false;
+            bool ventana = false;
             bool overlayPrueba = false;
             bool pruebaAct = false;
             string tagPrueba = null;
@@ -59,6 +60,7 @@ namespace Visor
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
+                    if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
@@ -85,6 +87,7 @@ namespace Visor
                 if (consola) { Consola(); return; }
                 if (selftest) { Environment.Exit(SelfTest()); return; }
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
+                if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
@@ -1971,6 +1974,39 @@ namespace Visor
                 if (jpg != null) File.WriteAllBytes(Path.Combine(Carpeta, nombre), jpg);
             }
             catch { }
+        }
+
+
+        // Retrato de la ventana para revisarla sin depender de la pantalla de nadie:
+        // se abre, se deja asentar y se dibuja a si misma en un jpg. El vidrio del
+        // sistema no sale en esta foto (lo compone Windows por detras); lo que si
+        // sale es la jerarquia, los textos y que no haya parches rectangulares.
+        static int PruebaVentana()
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                W = new Ventana();
+                W.Show();
+                Application.DoEvents();
+                Thread.Sleep(2500);
+                Application.DoEvents();
+                string archivo = Path.Combine(Carpeta, "prueba-ventana.jpg");
+                using (Bitmap b = new Bitmap(W.Width, W.Height))
+                {
+                    W.DrawToBitmap(b, new Rectangle(0, 0, W.Width, W.Height));
+                    b.Save(archivo, ImageFormat.Jpeg);
+                }
+                try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
+                AnotarConsola("ventana: retrato guardado en " + archivo);
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Anotar("retrato de la ventana fallo: " + e.Message);
+                return 1;
+            }
         }
 
         static int PruebaPlanReal()
