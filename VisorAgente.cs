@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.19")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.19")]
+[assembly: System.Reflection.AssemblyVersion("2.3.20")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.20")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -91,6 +91,8 @@ namespace Visor
             bool pruebaOffice = false;
             bool verEquipo = false;
             bool pruebaOllama = false;
+            bool verInstaladores = false;
+            string instalarNombre = "";
             string accionOllama = "";
             bool pruebaAct = false;
             string tagPrueba = null;
@@ -127,6 +129,8 @@ namespace Visor
                     if (args[i] == "--prueba-office") { pruebaOffice = true; }
                     if (args[i] == "--equipo") { verEquipo = true; }
                     if (args[i] == "--prueba-ollama") { pruebaOllama = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) accionOllama = args[i + 1]; }
+                    if (args[i] == "--instaladores") { verInstaladores = true; }
+                    if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -166,6 +170,8 @@ namespace Visor
                 if (pruebaOffice) { Environment.Exit(PruebaOffice()); return; }
                 if (verEquipo) { Environment.Exit(VerEquipo()); return; }
                 if (pruebaOllama) { Environment.Exit(PruebaOllama(accionOllama)); return; }
+                if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
+                if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -1919,6 +1925,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
                     else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), Str(p, "texto"));
+                    else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                     string verOcr = Str(p, "verificar_con_ocr");
