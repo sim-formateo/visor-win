@@ -161,7 +161,11 @@ try {
                 throw new Exception("escribí en " + programa + " por automatización pero al leer de vuelta no aparece el texto (leí " +
                     (leido.Trim().Length == 0 ? "nada" : "\"" + Corto(leido.Trim()) + "\"") + ")");
             ultimoPasoFondo = 1;   // no se trajo ninguna ventana al frente
-            return "escribí " + texto.Length + " caracteres en " + programa + " por automatización y los leí de vuelta del documento (" + ms + " ms)";
+            // La bitacora dice QUE se leyo, con sus mayusculas y tildes: eso es la prueba de
+            // que el texto entro tal cual y no se normalizo por el camino.
+            string visto = leido.Trim();
+            if (visto.Length > 160) visto = visto.Substring(0, 160) + "...";
+            return "escribí " + texto.Length + " caracteres en " + programa + " por automatización; leí de vuelta \"" + visto + "\" (" + ms + " ms)";
         }
 
         // Que interfaces de Office hay en esta maquina. Se prueba de verdad: se crea el objeto
