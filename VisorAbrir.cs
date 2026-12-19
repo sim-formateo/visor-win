@@ -171,6 +171,27 @@ namespace Visor
         // que dice cuanto espero y que ventanas vio.
         internal static int PruebaAbrir()
         {
+            // Con tope: si algo se cuelga (el portapapeles, una ventana que no contesta), la
+            // prueba lo dice y falla, en vez de quedarse colgada hasta que CI la mate.
+            int resultado = 1;
+            Thread hilo = new Thread(delegate() { resultado = PruebaAbrirDeVerdad(); });
+            hilo.IsBackground = true;
+            hilo.Start();
+            if (!hilo.Join(100000))
+            {
+                StringBuilder colgado = new StringBuilder();
+                colgado.AppendLine("PRUEBA ABRIR " + DateTime.Now.ToString("s"));
+                colgado.AppendLine("FALLO la prueba se colgo: no termino en 100 s");
+                colgado.AppendLine("PRUEBA ABRIR FALLOS 1");
+                try { System.IO.File.WriteAllText(System.IO.Path.Combine(Carpeta, "prueba-abrir.txt"), colgado.ToString()); } catch { }
+                Console.Write(colgado.ToString());
+                return 1;
+            }
+            return resultado;
+        }
+
+        static int PruebaAbrirDeVerdad()
+        {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("PRUEBA ABRIR " + DateTime.Now.ToString("s"));
             int fallos = 0;
@@ -211,8 +232,9 @@ namespace Visor
                     if (alFrente)
                     {
                         string texto = "LUIS mayúsculas y Paco en minúsculas";
-                        string hecho = UiaEscribir2(texto, "", "bloc de notas");
-                        sb.AppendLine("escribir: " + hecho);
+                        TeclearTexto(texto);
+                        Thread.Sleep(500);
+                        sb.AppendLine("escribir: tecleé " + texto.Length + " caracteres con el teclado, con la ventana al frente");
                         string leido = "";
                         try
                         {
