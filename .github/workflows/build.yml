@@ -20,7 +20,19 @@ jobs:
       - name: Compilar el agente
         shell: pwsh
         run: |
+          Write-Host "maquina: $env:COMPUTERNAME ; sistema: $([System.Environment]::OSVersion.VersionString) ; powershell: $($PSVersionTable.PSVersion)"
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (!(Test-Path $csc)) {
+            Write-Host "no esta en Framework64; busco en otros sitios conocidos"
+            foreach ($c in @("$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe", "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe", "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe")) {
+              if (Test-Path $c) { $csc = $c; break }
+            }
+            if (!(Test-Path $csc)) {
+              $f = Get-ChildItem "C:\Windows\Microsoft.NET" -Recurse -Filter csc.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($f) { $csc = $f.FullName }
+            }
+          }
+          Write-Host "csc: $csc existe=$(Test-Path $csc)"
           if (!(Test-Path $csc)) { throw "no encuentro csc.exe" }
           function Buscar-Dll($nombre) {
             $sitios = @(
@@ -39,7 +51,7 @@ jobs:
           $wb = Buscar-Dll "WindowsBase"
           $uia = Buscar-Dll "UIAutomationClient"
           $uiat = Buscar-Dll "UIAutomationTypes"
-          Write-Host "referencias: $wb $uia $uiat"
+          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
           # y la bandeja, para que no haya uno distinto en cada lado.
@@ -120,6 +132,57 @@ jobs:
           "### Recetario" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el recetario no cargo" }
+
+      - name: Probar las tres ordenes sin pasos (antes de publicar)
+        # Las tres ordenes que hoy fallan, en el runner y con captura, ANTES de que
+        # el instalador salga al publico. Si una se atora, el release no se publica.
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\objetivo.txt'
+          $todo = $true
+          function Probar($texto, $esperado) {
+            if (Test-Path $f) { Remove-Item $f -Force }
+            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--probar-objetivo', $texto) -PassThru
+            if (-not $p.WaitForExit(150000)) { try { $p.Kill() } catch {} ; Write-Host "::error::la orden se colgo: $texto"; return $false }
+            $salida = ''
+            if (Test-Path $f) { $salida = Get-Content $f -Raw }
+            Write-Host "--- orden: $texto (codigo $($p.ExitCode)) ---"
+            Write-Host $salida
+            "### Orden: $texto" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $salida | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            if ($p.ExitCode -ne 0) { Write-Host "::error::la orden no se cumplio: $texto"; return $false }
+            if ($salida -notmatch $esperado) { Write-Host "::error::la orden no dijo lo esperado: $texto"; return $false }
+            return $true
+          }
+          if (-not (Probar 'Entra a cuentas de usuario' 'objetivo cumplido')) { $todo = $false }
+          if (-not (Probar 'Abre las opciones de energia' 'objetivo cumplido')) { $todo = $false }
+          # Cerrar lo que abrieron las dos ordenes anteriores, para que el aviso
+          # de la tercera sea de verdad la ventana de al frente.
+          Get-Process SystemSettings -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Get-Process ApplicationFrameHost -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 3
+          # Un aviso de verdad: una ventana con su boton Aceptar.
+          Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
+          Start-Sleep -Seconds 6
+          # La tercera depende de que el aviso esté de verdad en pantalla: se intenta
+          # hasta dos veces antes de darla por fallada, para no confundir una carrera
+          # de la prueba con un fallo del agente.
+          $cerro = Probar 'Cierra el aviso que estorba' 'objetivo cumplido'
+          if (-not $cerro) {
+            Write-Host "::warning::la tercera no cerró el aviso a la primera; se repite una vez"
+            Get-Process SystemSettings -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+            Start-Sleep -Seconds 2
+            Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
+            Start-Sleep -Seconds 6
+            $cerro = Probar 'Cierra el aviso que estorba' 'objetivo cumplido'
+          }
+          if (-not $cerro) { $todo = $false }
+          Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
+          Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
+          Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
+          if (-not $todo) { throw "alguna de las tres ordenes no paso: no se publica" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
         continue-on-error: true
@@ -284,7 +347,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pruebas
-          path: prueba-*.jpg
+          path: |
+            prueba-*.jpg
+            objetivo-*.jpg
           if-no-files-found: warn
 
       - name: Guardar el EXE como artefacto
