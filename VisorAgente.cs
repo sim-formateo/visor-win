@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.1")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.1")]
+[assembly: System.Reflection.AssemblyVersion("2.3.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.2")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1957,10 +1957,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     try { File.Copy(nuevo, lado, true); }
                     catch (Exception e) { detalle = "no pude dejar el exe nuevo al lado del actual: " + e.Message; return "error"; }
                     Estado("reemplazando el exe y reiniciando");
+                    try { File.WriteAllText(Path.Combine(dirE, "pendiente.txt"), r.version); } catch { }
                     string guion = Path.Combine(dirE, "reemplazar.cmd");
+                    // Se espera a que el proceso muera de verdad (hasta 20 s) en vez de contar
+                    // segundos a ciegas: "timeout" no sirve sin consola, y mover un exe en uso
+                    // siempre falla. Si el archivo no se puede mover, no se toca nada.
                     File.WriteAllText(guion,
                         "@echo off\r\n" +
-                        "timeout /t 3 /nobreak >nul\r\n" +
+                        "set intentos=0\r\n" +
+                        ":espera\r\n" +
+                        "tasklist /fi \"imagename eq VisorAgente.exe\" 2>nul | find /i \"VisorAgente.exe\" >nul\r\n" +
+                        "if errorlevel 1 goto reemplaza\r\n" +
+                        "set /a intentos+=1\r\n" +
+                        "if %intentos% GEQ 20 goto reemplaza\r\n" +
+                        "ping -n 2 127.0.0.1 >nul\r\n" +
+                        "goto espera\r\n" +
+                        ":reemplaza\r\n" +
                         "move /y \"" + exeAct + "\" \"" + exeAct + ".viejo\" >nul 2>&1\r\n" +
                         "move /y \"" + lado + "\" \"" + exeAct + "\" >nul 2>&1\r\n" +
                         "if exist \"" + exeAct + "\" (del \"" + exeAct + ".viejo\" >nul 2>&1) else (move /y \"" + exeAct + ".viejo\" \"" + exeAct + "\" >nul 2>&1)\r\n" +
@@ -1974,7 +1986,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         System.Diagnostics.Process.Start(psiE);
                     }
                     catch (Exception e) { detalle = "no pude arrancar el reemplazo: " + e.Message; return "error"; }
-                    detalle = "v" + r.version + " descargada, verificada y dejada al lado (" + hE.Substring(0, 16) + "..., " + r.bytesExe + " bytes)";
+                    detalle = "v" + r.version + " descargada y verificada (" + hE.Substring(0, 16) + "..., " + r.bytesExe + " bytes)";
                     instalador = nuevo;
                     return "listo_exe";
                 }
@@ -2087,6 +2099,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             {
                 Paso(id, 3, 3, "Instalando " + detalle + ". El agente se cierra y vuelve solo en unos segundos.", "ok", true, null);
                 LanzarInstalador(instalador, detalle);
+            }
+            else if (res == "listo_exe")
+            {
+                // El exe nuevo ya esta verificado y al lado. Hay que CERRAR este programa:
+                // mientras siga vivo, Windows no deja mover su propio archivo y el reemplazo
+                // no ocurre nunca. Ese era el fallo: decia "dejada al lado" y no instalaba.
+                Paso(id, 3, 3, "Instalando " + detalle + ". El visor se cierra ahora y vuelve solo en unos segundos con la version nueva.", "ok", true, null);
+                AnotarConsola("actualizacion: " + detalle + ". Me cierro para que el reemplazo pueda mover el exe.");
+                Environment.Exit(0);
             }
             else
             {
