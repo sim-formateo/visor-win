@@ -356,7 +356,7 @@ namespace Visor
             return "(sin usuario)";
         }
 
-        static string NombreWindows()
+        internal static string NombreWindows()
         {
             int b = 0;
             try { b = Environment.OSVersion.Version.Build; } catch { }
@@ -2417,7 +2417,7 @@ namespace Visor
         {
             static List<Receta> lista = null;
 
-            static string Archivo { get { return Path.Combine(Carpeta, "recetas.json"); } }
+            static string Archivo { get { return Path.Combine(Programa.Carpeta, "recetas.json"); } }
 
             static readonly string Incluidas = @"{
   ""generado"": ""2026-12-18"",
@@ -2569,7 +2569,7 @@ namespace Visor
             {
                 try
                 {
-                    File.AppendAllText(Path.Combine(Carpeta, "recetas-fallos.txt"),
+                    File.AppendAllText(Path.Combine(Programa.Carpeta, "recetas-fallos.txt"),
                         DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | " + receta + " | paso " + paso + " | " + que + " | " + causa + Environment.NewLine);
                 }
                 catch { }
@@ -3028,7 +3028,7 @@ namespace Visor
             try
             {
                 if (Environment.OSVersion.Version.Build < 22000) return false;
-                string os = NombreWindows().ToLower();
+                string os = Programa.NombreWindows().ToLower();
                 if (os.Contains("server")) return false;
                 return true;
             }
@@ -3213,7 +3213,7 @@ namespace Visor
             if (!conMaterial)
             {
                 // Windows 10 si tiene acrilico clasico con desenfoque; Server no tiene nada.
-                bool servidor = NombreWindows().ToLower().Contains("server");
+                bool servidor = Programa.NombreWindows().ToLower().Contains("server");
                 if (!servidor && Environment.OSVersion.Version.Build < 22000) { try { Overlay.Acrilico(Handle); } catch { } }
             }
         }
