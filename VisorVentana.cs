@@ -215,7 +215,7 @@ namespace Visor
             BackColor = Color.FromArgb(22, 28, 40);
             ForeColor = Color.FromArgb(232, 238, 248);
             Font = new Font("Segoe UI", 9f);
-            try { Icon = IconoApp(); } catch { }
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             LeerPosicion();
 
             mic = new Button();
