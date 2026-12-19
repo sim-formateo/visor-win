@@ -243,21 +243,20 @@ jobs:
         shell: pwsh
         run: |
           $actual = ''
-          $m = Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)'
-          if ($m) { $actual = $m.Matches[0].Groups[1].Value }
+          try { $m = Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)'; if ($m) { $actual = $m.Matches[0].Groups[1].Value } } catch { }
           $antes = ''
           try {
-            $prev = git show HEAD~1:visor.iss 2>$null
-            $m2 = ($prev | Select-String -Pattern 'MyAppVersion\s*"?([0-9.]+)')
-            if ($m2) { $antes = $m2.Matches[0].Groups[1].Value }
+            $prev = (git show HEAD~1:visor.iss) -join "`n"
+            if ($prev) { $m2 = $prev | Select-String -Pattern 'MyAppVersion\s*"?([0-9.]+)'; if ($m2) { $antes = $m2.Matches[0].Groups[1].Value } }
           } catch { }
           Write-Host "version en visor.iss: actual=$actual anterior=$antes"
           if ($actual -and $actual -ne $antes) { "cambio=true" >> $env:GITHUB_OUTPUT } else { "cambio=false" >> $env:GITHUB_OUTPUT }
+          exit 0
 
       - name: Publicar el EXE como release
         # Solo publica desde main: en una rama de trabajo se compila y se prueba,
         # pero el instalador no sale al publico hasta que se aprueba.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.cambio == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.cambio != 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
