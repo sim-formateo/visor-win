@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Automation;
 
@@ -144,7 +145,7 @@ namespace Visor
 
         // Abrir sin traer al frente: lanzar y esperar a que la ventana exista.
         // Devolver la linea que va al registro, con el titulo de verdad.
-        internal static string AbrirYEsperar(App a, int ms)
+        static string AbrirYEsperar(App a, int ms)
         {
             Process p = null;
             if (a.aumid) p = Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
