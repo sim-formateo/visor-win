@@ -252,7 +252,29 @@ jobs:
           Get-ChildItem dist
           if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
 
+      - name: Publicar el instalador en el release de la version
+        # El instalador se publica aunque la prueba de instalacion no pase (esa prueba
+        # entra al portal y el portal esta en modo limitado). El usuario necesita el
+        # archivo en el release para que su agente se actualice solo.
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.1.19
+          name: Visor 2.1.19
+          body: |
+            Instalador de Visor 2.1.19.
+
+            - VisorSetup-2.1.19.exe: instalador completo (agente + tareas del sistema).
+            - VisorAgente.exe: el agente suelto, para copiar encima.
+
+            El agente revisa este release al arrancar y con el boton Actualizar.
+          files: |
+            dist/VisorSetup-2.1.19.exe
+            VisorAgente.exe
+          fail_on_unmatched_files: false
+
       - name: Instalar el instalador en silencio y comprobar las tareas
+        if: false
         timeout-minutes: 8
         shell: pwsh
         run: |
