@@ -14,6 +14,7 @@ on:
       - "VisorAbrir.cs"
       - "VisorOffice.cs"
       - "VisorCierre.cs"
+      - "VisorEquipo.cs"
       - "visor.iss"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -70,7 +71,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -209,6 +210,17 @@ jobs:
             Write-Host "::warning::en este runner no hay Office: la automatizacion NO se probo aqui, solo se probo que cuando falta lo dice con el motivo"
           }
           elseif ($p.ExitCode -ne 0) { throw "la automatizacion de Office fallo o no leyo de vuelta el texto" }
+
+      - name: Ensenar el bloque de hardware que va en el sondeo
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\equipo.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          .\VisorAgente.exe --equipo
+          if (!(Test-Path $f)) { throw "no se escribio equipo.txt" }
+          "### Equipo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar las tareas programadas
         timeout-minutes: 3

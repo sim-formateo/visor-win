@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.15")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.15")]
+[assembly: System.Reflection.AssemblyVersion("2.3.16")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.16")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -89,6 +89,7 @@ namespace Visor
             bool pruebaFondo = false;
             bool pruebaAbrir = false;
             bool pruebaOffice = false;
+            bool verEquipo = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -122,6 +123,7 @@ namespace Visor
                     if (args[i] == "--prueba-fondo") { pruebaFondo = true; }
                     if (args[i] == "--prueba-abrir") { pruebaAbrir = true; }
                     if (args[i] == "--prueba-office") { pruebaOffice = true; }
+                    if (args[i] == "--equipo") { verEquipo = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -159,6 +161,7 @@ namespace Visor
                 if (pruebaFondo) { Environment.Exit(PruebaFondo()); return; }
                 if (pruebaAbrir) { Environment.Exit(PruebaAbrir()); return; }
                 if (pruebaOffice) { Environment.Exit(PruebaOffice()); return; }
+                if (verEquipo) { Environment.Exit(VerEquipo()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -590,7 +593,7 @@ namespace Visor
                     bool hayPantalla = HayPantalla();
                     if (W != null) W.CambiarPantalla(hayPantalla);
                     if (W != null) W.CambiarSesion(sesionActual);
-                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + Equipo() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
