@@ -108,6 +108,8 @@ jobs:
           Write-Host $q3
           if ($q3 -match 'RUNNING') { Write-Host "::error::el servicio sigue ahi despues de quitarlo"; $fallos++ }
           if ($fallos -gt 0) { throw "el servicio no se instala, arranca o se detiene como debe ($fallos fallos)" }
+          Write-Host "instalar, arrancar, parar y quitar: bien"
+          exit 0
 
       - name: Guardar el servicio como artefacto (sin release)
         uses: actions/upload-artifact@v4
