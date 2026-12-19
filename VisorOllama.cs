@@ -158,17 +158,94 @@ namespace Visor
             return linea;
         }
 
-        // La misma medicion, con los numeros aparte para poder armar la linea del paso.
-        internal static string OllamaMedir(out string error, out string enTarjeta, out double segCarga, out double tokSeg, out double segTotal, out long vramBytes, out long totalBytes)
+        // Lee la respuesta cruda de /api/ps y saca lo que hace falta, sin interpretar de mas.
+        // Devuelve false si el modelo no aparece o si no trae size_vram: en ese caso NO se
+        // puede decir "en CPU", porque no saberlo no es lo mismo que saberlo.
+        internal static bool LeerPs(string jsonPs, string modelo, out long sizeVram, out long size, out bool haySizeVram, out string processor, out string motivo)
+        {
+            sizeVram = 0; size = 0; haySizeVram = false; processor = ""; motivo = "";
+            Dictionary<string, object> ps = Json(jsonPs);
+            if (ps == null) { motivo = "la respuesta de /api/ps no se pudo leer"; return false; }
+            object o;
+            if (!ps.TryGetValue("models", out o) || !(o is System.Collections.IEnumerable)) { motivo = "la respuesta de /api/ps no trae la lista models"; return false; }
+            foreach (object m in (System.Collections.IEnumerable)o)
+            {
+                Dictionary<string, object> mm = m as Dictionary<string, object>;
+                if (mm == null) continue;
+                string n = Str(mm, "name");
+                if (n.Length == 0) n = Str(mm, "model");
+                if (modelo != null && n.Length > 0 && n != modelo.Trim()) continue;
+                size = Num64(mm, "size");
+                processor = Str(mm, "processor");
+                object v;
+                if (mm.TryGetValue("size_vram", out v) && v != null) { haySizeVram = true; sizeVram = Num64(mm, "size_vram"); }
+                return true;
+            }
+            motivo = "el modelo no aparece en /api/ps";
+            return false;
+        }
+
+        // Donde corre, con el dato crudo cuando no se puede saber. Sin deducir "CPU" de la nada.
+        internal static string DondeCorre(bool hayModelo, bool haySizeVram, long sizeVram, long size, string processor, string crudoPs)
+        {
+            string proc = processor.Length == 0 ? "sin campo processor" : ("processor \"" + processor + "\"");
+            if (!hayModelo) return "no pude saber dónde corre: " + proc + "; respuesta cruda de /api/ps: " + Corto(crudoPs);
+            if (!haySizeVram) return "no pude saber dónde corre: /api/ps no trae size_vram en esta versión; " + proc + "; respuesta cruda: " + Corto(crudoPs);
+            if (sizeVram <= 0) return "en CPU (size_vram 0 con el modelo cargado); " + proc;
+            if (size > 0 && sizeVram >= size * 0.9) return "en la tarjeta (" + (sizeVram / (1024 * 1024)) + " MB de VRAM); " + proc;
+            if (size > 0) return "en la tarjeta solo en parte (" + (sizeVram / (1024 * 1024)) + " MB de VRAM de " + (size / (1024 * 1024)) + " MB), el resto en CPU; " + proc;
+            return "en la tarjeta (" + (sizeVram / (1024 * 1024)) + " MB de VRAM, sin tamaño total para comparar); " + proc;
+        }
+
+        static string LeerPsCrudo()
+        {
+            try
+            {
+                System.Net.HttpWebRequest rq = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/ps");
+                rq.Timeout = 8000;
+                rq.ReadWriteTimeout = 8000;
+                using (System.Net.HttpWebResponse rr = (System.Net.HttpWebResponse)rq.GetResponse())
+                using (StreamReader sr = new StreamReader(rr.GetResponseStream(), Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch (Exception e) { return "no pude leer /api/ps: " + Corto(e.Message); }
+        }
+
+        // Descarga el modelo del todo. Se llama al final, nunca antes de leer /api/ps.
+        internal static void DescargarModelo(string nombre)
+        {
+            try
+            {
+                string cuerpo = "{\"model\":\"" + nombre + "\",\"keep_alive\":0}";
+                byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+                System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/generate");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = 30000;
+                req.ContentLength = datos.Length;
+                using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+                using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                    sr.ReadToEnd();
+                AnotarConsola("medición: descargué " + nombre + " al terminar");
+            }
+            catch (Exception e) { AnotarConsola("medición: no pude descargar el modelo al terminar: " + Corto(e.Message)); }
+        }
+
+        // La medicion, con los numeros aparte y con el orden correcto: primero la generacion
+        // con el modelo cargado varios minutos, luego /api/ps mientras sigue cargado, y solo
+        // al final se descarga. Antes se descargaba primero y /api/ps veia cero: eso decia
+        // "en CPU" cuando el modelo estaba en la tarjeta.
+        internal static string OllamaMedir(out string error, out string enTarjeta, out double segCarga, out double tokSeg, out double segTotal, out long vramBytes, out long totalBytes, out string donde)
         {
             error = ""; enTarjeta = "no se pudo saber";
-            segCarga = 0; tokSeg = 0; segTotal = 0; vramBytes = 0; totalBytes = 0;
+            segCarga = 0; tokSeg = 0; segTotal = 0; vramBytes = 0; totalBytes = 0; donde = "";
             try
             {
                 string imagen = ImagenDePrueba();
                 byte[] bytes = File.ReadAllBytes(imagen);
                 string b64 = Convert.ToBase64String(bytes);
-                string cuerpo = "{\"model\":\"" + ModeloOllama + "\",\"prompt\":\"Responde solo con la palabra OK.\",\"images\":[\"" + b64 + "\"],\"stream\":false,\"keep_alive\":\"0s\",\"options\":{\"num_predict\":8,\"num_ctx\":2048}}";
+                string cuerpo = "{\"model\":\"" + ModeloOllama + "\",\"prompt\":\"Responde solo con la palabra OK.\",\"images\":[\"" + b64 + "\"],\"stream\":false,\"keep_alive\":\"5m\",\"options\":{\"num_predict\":8,\"num_ctx\":2048}}";
                 System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/generate");
                 req.Method = "POST";
                 req.ContentType = "application/json";
@@ -190,35 +267,22 @@ namespace Visor
                 tokSeg = eval > 0 ? (evalCount * 1000000000.0 / eval) : 0;
                 segCarga = carga / 1000000000.0;
                 segTotal = total / 1000000000.0;
-                // En que se cargo: /api/ps dice cuanto ocupa en la tarjeta.
-                try
-                {
-                    System.Net.HttpWebRequest rq = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/ps");
-                    rq.Timeout = 5000;
-                    using (System.Net.HttpWebResponse rr = (System.Net.HttpWebResponse)rq.GetResponse())
-                    using (StreamReader sr2 = new StreamReader(rr.GetResponseStream(), Encoding.UTF8))
-                    {
-                        Dictionary<string, object> ps = Json(sr2.ReadToEnd());
-                        object o;
-                        if (ps != null && ps.TryGetValue("models", out o) && o is System.Collections.IEnumerable)
-                        {
-                            foreach (object m in (System.Collections.IEnumerable)o)
-                            {
-                                Dictionary<string, object> mm = m as Dictionary<string, object>;
-                                if (mm == null) continue;
-                                long vram = Num64(mm, "size_vram");
-                                long tam = Num64(mm, "size");
-                                vramBytes = vram; totalBytes = tam;
-                                if (tam > 0 && vram > 0)
-                                    enTarjeta = vram >= tam * 0.9 ? ("sí, " + (vram / (1024 * 1024)) + " MB en la tarjeta") : ("parcial: " + (vram / (1024 * 1024)) + " MB en tarjeta de " + (tam / (1024 * 1024)) + " MB");
-                                break;
-                            }
-                        }
-                    }
-                }
-                catch { }
+
+                // Con el modelo todavia cargado (keep_alive 5m): aqui es donde /api/ps dice la verdad.
+                string crudo = LeerPsCrudo();
+                long size;
+                bool haySizeVram;
+                string processor, motivo;
+                bool hayModelo = LeerPs(crudo, ModeloOllama, out vramBytes, out size, out haySizeVram, out processor, out motivo);
+                totalBytes = size;
+                donde = DondeCorre(hayModelo, haySizeVram, vramBytes, size, processor, crudo);
+                enTarjeta = donde;
+                AnotarConsola("medición /api/ps: " + Corto(crudo));
+
+                // Y ahora si, se descarga.
+                DescargarModelo(ModeloOllama);
                 try { File.Delete(imagen); } catch { }
-                return "carga " + (carga / 1000000) + " ms · decisión " + (total / 1000000) + " ms (" + Math.Round(tokSeg, 1) + " tok/s) · en tarjeta: " + enTarjeta;
+                return "carga " + (carga / 1000000) + " ms · decisión " + (total / 1000000) + " ms (" + Math.Round(tokSeg, 1) + " tok/s) · " + donde;
             }
             catch (Exception e)
             {
@@ -227,17 +291,12 @@ namespace Visor
             }
         }
 
-        static long Num64(Dictionary<string, object> d, string k)
+        // La de siempre, para quien solo quiere el resumen.
+        internal static string OllamaMedir(out string error, out string enTarjeta, out double segCarga, out double tokSeg, out double segTotal, out long vramBytes, out long totalBytes)
         {
-            object v;
-            if (d != null && d.TryGetValue(k, out v) && v != null)
-            {
-                try { return Convert.ToInt64(v); } catch { }
-            }
-            return 0;
+            string donde;
+            return OllamaMedir(out error, out enTarjeta, out segCarga, out tokSeg, out segTotal, out vramBytes, out totalBytes, out donde);
         }
-
-        // El estado, para una orden que solo quiere saber si Ollama quedó. Sin instalar nada.
 
         // ---------- traer el modelo ----------
         // Lista cerrada y compilada. El nombre no viene del portal a la linea de comandos:
@@ -371,13 +430,14 @@ namespace Visor
 
         // La linea del paso medir_modelo, en una funcion aparte para poder probar el formato
         // sin tener Ollama: lo que se prueba es que diga carga, velocidad, donde corre y total.
+        internal static string LineaDeMedicion(string nombre, double segCarga, double tokSeg, double segTotal, string donde)
+        {
+            return "modelo " + nombre + ": cargó en " + segCarga.ToString("0.0") + " s; " + tokSeg.ToString("0.0") + " tokens por segundo; " + donde + "; respuesta completa en " + segTotal.ToString("0.0") + " s";
+        }
+
         internal static string LineaDeMedicion(string nombre, double segCarga, double tokSeg, double segTotal, long vramBytes, long totalBytes)
         {
-            string donde;
-            if (vramBytes <= 0 || totalBytes <= 0) donde = "en CPU";
-            else if (vramBytes >= totalBytes * 0.9) donde = "en la tarjeta (" + (vramBytes / (1024 * 1024)) + " MB de VRAM)";
-            else donde = "en la tarjeta solo en parte (" + (vramBytes / (1024 * 1024)) + " MB de VRAM de " + (totalBytes / (1024 * 1024)) + " MB), el resto en CPU";
-            return "modelo " + nombre + ": cargó en " + segCarga.ToString("0.0") + " s; " + tokSeg.ToString("0.0") + " tokens por segundo; " + donde + "; respuesta completa en " + segTotal.ToString("0.0") + " s";
+            return LineaDeMedicion(nombre, segCarga, tokSeg, segTotal, DondeCorre(true, true, vramBytes, totalBytes, "", ""));
         }
 
         // El paso "medir_modelo": llama a OllamaMedir como esta, con prompt e imagen fijos, y
@@ -394,14 +454,14 @@ namespace Visor
             if (!YaEstaEnLista(modelo, listado))
                 throw new Exception("el modelo " + modelo + " no está en esta máquina; primero hay que traerlo, no puedo medir lo que no está");
 
-            string enTarjeta;
+            string enTarjeta, donde;
             double segCarga, tokSeg, segTotal;
             long vram, total;
-            OllamaMedir(out err, out enTarjeta, out segCarga, out tokSeg, out segTotal, out vram, out total);
+            OllamaMedir(out err, out enTarjeta, out segCarga, out tokSeg, out segTotal, out vram, out total, out donde);
             if (err.Length > 0)
                 throw new Exception("no pude medir: " + err);
 
-            string linea = LineaDeMedicion(modelo, segCarga, tokSeg, segTotal, vram, total);
+            string linea = LineaDeMedicion(modelo, segCarga, tokSeg, segTotal, donde);
             AnotarConsola(linea);
             return linea;
         }
@@ -732,7 +792,7 @@ namespace Visor
 
             // 1) El formato pedido: carga, velocidad, donde corre, total.
             string lTarjeta = LineaDeMedicion(ModeloOllama, 3.2, 24.7, 48.6, 3400L * 1024 * 1024, 3500L * 1024 * 1024);
-            string esperadoTarjeta = "modelo " + ModeloOllama + ": cargó en 3.2 s; 24.7 tokens por segundo; en la tarjeta (3400 MB de VRAM); respuesta completa en 48.6 s";
+            string esperadoTarjeta = "modelo " + ModeloOllama + ": cargó en 3.2 s; 24.7 tokens por segundo; en la tarjeta (3400 MB de VRAM); sin campo processor; respuesta completa en 48.6 s";
             bool okTarjeta = (lTarjeta == esperadoTarjeta);
             sb.AppendLine((okTarjeta ? "ok   " : "FALLO") + "  linea en tarjeta: " + lTarjeta);
             if (!okTarjeta) { sb.AppendLine("       esperaba: " + esperadoTarjeta); fallos++; }
@@ -746,6 +806,37 @@ namespace Visor
             bool okParcial = lParcial.Contains("solo en parte") && lParcial.Contains("1000 MB") && lParcial.Contains("3500 MB");
             sb.AppendLine((okParcial ? "ok   " : "FALLO") + "  linea a medias (parte en tarjeta): " + lParcial);
             if (!okParcial) fallos++;
+
+
+            // 1b) /api/ps de verdad: los dos casos que importan, con la respuesta cruda.
+            string psTarjeta = "{\"models\":[{\"name\":\"qwen2.5vl:3b\",\"size\":5800000000,\"size_vram\":5400000000,\"processor\":\"gpu\"}]}";
+            long sv, sz; bool haySv; string proc, motivo;
+            bool m1 = LeerPs(psTarjeta, ModeloOllama, out sv, out sz, out haySv, out proc, out motivo);
+            string d1 = DondeCorre(m1, haySv, sv, sz, proc, psTarjeta);
+            bool okD1 = m1 && haySv && sv == 5400000000 && d1.Contains("en la tarjeta (5149 MB de VRAM)") && d1.Contains("processor \"gpu\"");
+            sb.AppendLine((okD1 ? "ok   " : "FALLO") + "  ps con size_vram mayor que cero: " + d1);
+            if (!okD1) fallos++;
+
+            string psCero = "{\"models\":[{\"name\":\"qwen2.5vl:3b\",\"size\":5800000000,\"size_vram\":0,\"processor\":\"cpu\"}]}";
+            bool m2 = LeerPs(psCero, ModeloOllama, out sv, out sz, out haySv, out proc, out motivo);
+            string d2 = DondeCorre(m2, haySv, sv, sz, proc, psCero);
+            bool okD2 = m2 && haySv && sv == 0 && d2.StartsWith("en CPU") && d2.Contains("processor \"cpu\"");
+            sb.AppendLine((okD2 ? "ok   " : "FALLO") + "  ps con size_vram en cero: " + d2);
+            if (!okD2) fallos++;
+
+            string psSinVram = "{\"models\":[{\"name\":\"qwen2.5vl:3b\",\"size\":5800000000}]}";
+            bool m3 = LeerPs(psSinVram, ModeloOllama, out sv, out sz, out haySv, out proc, out motivo);
+            string d3 = DondeCorre(m3, haySv, sv, sz, proc, psSinVram);
+            bool okD3 = m3 && !haySv && d3.Contains("no trae size_vram") && d3.Contains("respuesta cruda");
+            sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  ps sin size_vram no se convierte en \"en CPU\": " + d3);
+            if (!okD3) fallos++;
+
+            string psVacio = "{\"models\":[]}";
+            bool m4 = LeerPs(psVacio, ModeloOllama, out sv, out sz, out haySv, out proc, out motivo);
+            string d4 = DondeCorre(m4, haySv, sv, sz, proc, psVacio);
+            bool okD4 = !m4 && d4.Contains("no pude saber") && d4.Contains("respuesta cruda");
+            sb.AppendLine((okD4 ? "ok   " : "FALLO") + "  modelo ausente en ps: " + d4);
+            if (!okD4) fallos++;
 
             // 2) Tope propio del paso.
             Dictionary<string, object> o = new Dictionary<string, object>();
