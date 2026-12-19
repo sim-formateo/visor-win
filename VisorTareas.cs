@@ -404,12 +404,12 @@ namespace Visor
                 typeof(Tareas).GetField("lista", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, null);
 
                 // 1. reconocer la orden de programar
-                fallos += ProbarProgramar(sb, "cada 30 minutos abre word", true, "abre word", 30, "");
-                fallos += ProbarProgramar(sb, "cada 2 horas abre excel", true, "abre excel", 120, "");
-                fallos += ProbarProgramar(sb, "a las 8:30 abre word", true, "abre word", 0, "08:30");
-                fallos += ProbarProgramar(sb, "todos los dias a las 7 abre configuracion", true, "abre configuracion", 0, "07:00");
-                fallos += ProbarProgramar(sb, "de lunes a viernes a las 9 abre word", true, "abre word", 0, "09:00");
-                fallos += ProbarProgramar(sb, "los lunes a las 18:15 abre excel", true, "abre excel", 0, "18:15");
+                fallos += ProbarProgramar(sb, "programa cada 30 minutos abre word", true, "abre word", 30, "");
+                fallos += ProbarProgramar(sb, "programa cada 2 horas abre excel", true, "abre excel", 120, "");
+                fallos += ProbarProgramar(sb, "programa a las 8:30 abre word", true, "abre word", 0, "08:30");
+                fallos += ProbarProgramar(sb, "programa todos los dias a las 7 abre configuracion", true, "abre configuracion", 0, "07:00");
+                fallos += ProbarProgramar(sb, "programa de lunes a viernes a las 9 abre word", true, "abre word", 0, "09:00");
+                fallos += ProbarProgramar(sb, "programa los lunes a las 18:15 abre excel", true, "abre excel", 0, "18:15");
 
                 // 1b. lo guardado se vuelve a leer igual: el archivo es la memoria
                 Tareas.Guardar();
