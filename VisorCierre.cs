@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+
+// Visor - cerrar sin quedarse atorado, y no dejar la maquina ciega.
+//
+// Lo que paso en su maquina: la orden "cierra Word" se quedo mas de dos minutos en running.
+// Word tenia delante el cuadro de "guardar cambios" y el agente se quedo esperando esa
+// respuesta. Como la orden corria en el mismo hilo que el sondeo, la maquina dejo de mandar
+// cuadros de la vista en vivo: la orden atorada la dejo ciega.
+//
+// Lo que se hace ahora:
+//   - Cerrar reconoce el cuadro de guardar y contesta "No guardar". Si no puede, lo dice.
+//   - Toda orden corre en su propio hilo, con tope duro. Si se pasa, se suelta, se reporta el
+//     motivo y la maquina sigue viendo: el sondeo no espera a nadie.
+//   - Lo que el agente crea, lo deja marcado como guardado para que al cerrar no pregunte.
+namespace Visor
+{
+    static partial class Programa
+    {
+        // Nombres con los que Word, Excel y PowerPoint piden guardar. En espanol y en ingles.
+        static readonly string[] BotonesNoGuardar = new string[] {
+            "no guardar", "don't save", "dont save", "no guardar cambios", "salir sin guardar"
+        };
+
+        // Contesta "No guardar" al cuadro que tenga delante la ventana de ese programa.
+        // Devuelve true si encontro el cuadro y lo contesto.
+        internal static bool ContestarGuardar(string app, out string cual)
+        {
+            cual = "";
+            List<IntPtr> ventanas = VentanasDe(app);
+            for (int i = 0; i < ventanas.Count; i++)
+            {
+                AutomationElement w = null;
+                try { w = AutomationElement.FromHandle(ventanas[i]); } catch { continue; }
+                if (w == null) continue;
+                try
+                {
+                    Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+                    AutomationElementCollection botones = w.FindAll(TreeScope.Descendants, cond);
+                    for (int k = 0; k < botones.Count; k++)
+                    {
+                        string nombre = "";
+                        try { nombre = Sin(botones[k].Current.Name); } catch { continue; }
+                        if (nombre.Length == 0) continue;
+                        for (int b = 0; b < BotonesNoGuardar.Length; b++)
+                        {
+                            if (nombre.IndexOf(BotonesNoGuardar[b]) < 0) continue;
+                            object pat;
+                            if (botones[k].TryGetCurrentPattern(InvokePattern.Pattern, out pat))
+                            {
+                                ((InvokePattern)pat).Invoke();
+                                cual = botones[k].Current.Name;
+                                return true;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        // Cerrar todas las ventanas de un programa, contestando el cuadro de guardar.
+        // Nunca espera para siempre: tope de 20 s y dice lo que paso.
+        internal static string CerrarAppConDialogo(string app)
+        {
+            if (string.IsNullOrEmpty(app)) throw new Exception("me falta el programa que hay que cerrar");
+            List<IntPtr> ventanas = VentanasDe(app);
+            if (ventanas.Count == 0) return "no había ninguna ventana de " + app + " abierta";
+            int n = ventanas.Count;
+            int contestados = 0;
+            DateTime tope = DateTime.Now.AddSeconds(20);
+            for (int i = 0; i < ventanas.Count; i++)
+            {
+                try { SendMessage(ventanas[i], 0x0010, IntPtr.Zero, IntPtr.Zero); } catch { }
+            }
+            while (DateTime.Now < tope)
+            {
+                if (VentanasDe(app).Count == 0) break;
+                Thread.Sleep(300);
+                string cual;
+                try { if (ContestarGuardar(app, out cual)) { contestados++; AnotarConsola("cierre: contesté \"" + cual + "\" en el cuadro de " + app); } }
+                catch { }
+                // Si el cuadro reaparece, se vuelve a contestar; el tope corta igual.
+            }
+            int quedan = VentanasDe(app).Count;
+            if (quedan == 0)
+                return "cerré " + n + (n == 1 ? " ventana de " : " ventanas de ") + app +
+                    (contestados > 0 ? " (contesté " + contestados + " vez/veces \"No guardar\")" : " sin que preguntara nada");
+            return "cerré " + (n - quedan) + " de " + n + " ventanas de " + app + "; " + quedan +
+                " no se cerraron en 20 s" + (contestados > 0 ? " (contesté " + contestados + " cuadro/s de guardar)" : " y no apareció ningún cuadro que contestar") +
+                ". No las fuerzo: dime si las cierro igual";
+        }
+
+        // Ejecuta una orden del portal. Se llama desde su propio hilo, nunca desde el sondeo.
+        internal static void EjecutarOrden(Dictionary<string, object> orden)
+        {
+            if (Str(orden, "action") == "capturar") Capturar(orden);
+            else if (Str(orden, "action") == "actualizar") Actualizar(orden);
+            else if (Str(orden, "action") == "prueba") Peticion(orden);
+            else if (Str(orden, "action") == "vivo") Vivo(orden);
+            else Plan(orden);
+        }
+
+        // Lanza la orden en su hilo, con vigilante. El sondeo sigue su camino: una orden
+        // atorada no puede dejar la maquina sin vista en vivo.
+        internal static void LanzarOrden(Dictionary<string, object> orden, int topeSegundos)
+        {
+            string idOrden = Str(orden, "id");
+            Ocupado = true;
+            Thread hilo = new Thread(delegate()
+            {
+                try { EjecutarOrden(orden); }
+                catch (Exception e) { Anotar("orden " + idOrden + " falló: " + Corto(e.Message)); }
+                finally { Ocupado = false; }
+            });
+            hilo.IsBackground = true;
+            hilo.Start();
+
+            Thread vigilante = new Thread(delegate()
+            {
+                if (hilo.Join(topeSegundos * 1000)) return;
+                Anotar("orden " + idOrden + ": se pasó de " + topeSegundos + " s, la suelto");
+                try
+                {
+                    Paso(idOrden, 0, 1, "Me pasé de " + topeSegundos + " s y la orden quedó atorada, así que la suelto para que la máquina siga viendo. " +
+                        "Casi siempre es un cuadro del programa esperando que alguien lo conteste.", "error", true, null);
+                }
+                catch { }
+                Ocupado = false;
+                try { hilo.Abort(); } catch { }
+            });
+            vigilante.IsBackground = true;
+            vigilante.Start();
+        }
+    }
+}

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.14")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.14")]
+[assembly: System.Reflection.AssemblyVersion("2.3.15")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.15")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -630,16 +630,9 @@ namespace Visor
                         if (Pausado) Paso(Str(orden, "id"), 0, 1, "El agente esta en pausa", "error", true, null);
                         else
                         {
-                            Ocupado = true;
-                            try
-                            {
-                                if (Str(orden, "action") == "capturar") Capturar(orden);
-                                else if (Str(orden, "action") == "actualizar") Actualizar(orden);
-                                else if (Str(orden, "action") == "prueba") Peticion(orden);
-                                else if (Str(orden, "action") == "vivo") Vivo(orden);
-                                else Plan(orden);   // toda orden real entra por aqui: con pasos se ejecutan, sin pasos se resuelve el objetivo
-                            }
-                            finally { Ocupado = false; }
+                            // En su hilo y con tope: el sondeo (y con el la vista en vivo) no
+                            // puede quedarse esperando a una orden atorada.
+                            LanzarOrden(orden, 180);
                         }
                     }
                 }
@@ -885,9 +878,26 @@ namespace Visor
             if (h == IntPtr.Zero) throw new Exception("no hay ninguna ventana al frente");
             string titulo = "";
             try { titulo = AutomationElement.FromHandle(h).Current.Name; } catch { }
+            string proceso = "";
+            try { uint pid; GetWindowThreadProcessId(h, out pid); proceso = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
             SendMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
-            Thread.Sleep(600);
-            return "cerré la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "");
+            // Si el programa pregunta si guardar, se contesta "No guardar". Con tope: nunca
+            // se queda esperando a que alguien conteste por la ventana.
+            DateTime tope = DateTime.Now.AddSeconds(15);
+            int contestados = 0;
+            while (DateTime.Now < tope)
+            {
+                Thread.Sleep(300);
+                if (!IsWindow(h)) break;
+                string cual;
+                try { if (ContestarGuardar(proceso, out cual)) { contestados++; AnotarConsola("cierre: contesté \"" + cual + "\" al cerrar la ventana al frente"); } }
+                catch { }
+            }
+            if (IsWindow(h))
+                return "la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "") + " no se cerró en 15 s" +
+                    (contestados > 0 ? " (contesté " + contestados + " cuadro/s de guardar)" : " y no apareció ningún cuadro que contestar");
+            return "cerré la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "") +
+                (contestados > 0 ? " (contesté \"No guardar\")" : "");
         }
 
         internal static string MinimizarTodo()
@@ -1407,6 +1417,8 @@ namespace Visor
         }
 
         [DllImport("user32.dll")]
+        internal static extern bool IsWindow(IntPtr h);
+        [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr h, int indice);
@@ -1868,7 +1880,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "teclas") { ExigirFrente(Str(p, "ventana"), "usar el teclado"); ultimoPasoFondo = 0; r = Teclas(Str(p, "teclas")); }
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
                     else if (tipo == "arrastrar_en") { ExigirFrente(Str(p, "ventana"), "arrastrar con el ratón"); ultimoPasoFondo = 0; r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo")); }
-                    else if (tipo == "cerrar_app") r = CerrarApp(Str(p, "app"));
+                    else if (tipo == "cerrar_app") r = CerrarAppConDialogo(Str(p, "app"));
                     else if (tipo == "cerrar_ventana") r = CerrarVentanaFrente();
                     else if (tipo == "minimizar_todo") r = MinimizarTodo();
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));

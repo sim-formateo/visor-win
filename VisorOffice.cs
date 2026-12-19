@@ -47,7 +47,7 @@ try {
     if (-not $app.Visible) { $app.Visible = $true }
     $doc = $null
     try { if ($app.Documents.Count -gt 0) { $doc = $app.Documents.Item($app.Documents.Count) } } catch { }
-    if (-not $doc) { $doc = $app.Documents.Add() }
+    if (-not $doc) { $doc = $app.Documents.Add(); try { $doc.Saved = $true } catch { } }
     if ($texto) { $doc.Content.InsertAfter($texto) }
     $doc.Activate()
     $leido = [string]$doc.Content.Text
@@ -59,7 +59,7 @@ try {
     if (-not $app.Visible) { $app.Visible = $true }
     $libro = $null
     try { if ($app.Workbooks.Count -gt 0) { $libro = $app.Workbooks.Item($app.Workbooks.Count) } } catch { }
-    if (-not $libro) { $libro = $app.Workbooks.Add() }
+    if (-not $libro) { $libro = $app.Workbooks.Add(); try { $libro.Saved = $true } catch { } }
     $hoja = $libro.ActiveSheet
     $fila = 1
     try { $fila = $hoja.Cells($hoja.Rows.Count, 1).End(-4162).Row + 1 } catch { $fila = 1 }
