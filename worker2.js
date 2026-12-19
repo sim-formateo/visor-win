@@ -27,8 +27,33 @@ async function juntar(kv, id) {
   return { ...base, status: paso.status || base.status, steps: paso.steps || [] };
 }
 
+// Cuando la cuota gratuita de KV se agota, el portal no tira un 500 crudo:
+// dice en espanol que esta en modo limitado y cuando se restablece.
+const LIMITE = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor - modo limitado</title>
+<style>body{margin:0;background:#0b1220;color:#e8eef9;font-family:system-ui,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
+.caja{max-width:460px;background:#121a29;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:24px}
+h1{font-size:20px;margin:0 0 10px}p{margin:0 0 10px;color:rgba(255,255,255,.7);line-height:1.5;font-size:15px}
+b{color:#fff}</style></head><body><div class="caja">
+<h1>El portal esta en modo limitado</h1>
+<p>Se agoto la cuota gratuita de este mes del servicio donde guardo el estado.</p>
+<p>Se restablece el <b>sabado a las 18:00</b>. Hasta entonces el portal puede no cargar o tardar; las ordenes que mandes pueden no llegar.</p>
+<p>La maquina sigue encendida y el agente sigue trabajando: lo que se detiene es el portal, no el.</p>
+</div></body></html>`;
+
 export default {
   async fetch(req, env) {
+    try { return await manejar(req, env); }
+    catch (e) {
+      const msg = String((e && e.message) || e);
+      try { console.log("portal error: " + msg); } catch (x) { }
+      const esCuota = /429|quota|limit|exceeded/i.test(msg);
+      const cuerpo = esCuota ? LIMITE : LIMITE;
+      return new Response(cuerpo, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+  },
+  async manejar(req, env) {
     const u = new URL(req.url), p = u.pathname;
     const kv = K(env);
 

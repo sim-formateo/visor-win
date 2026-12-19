@@ -15,12 +15,26 @@ export async function rutasAgente(p, req, env) {
     const prev = (e0.agents || {})[id];
     const sesion = String(b.sesion || "").slice(0, 12);
     const pantalla = String(b.pantalla || "").slice(0, 4);
-    const cambioSesion = prev && sesion && (prev.sesion !== sesion || prev.pantalla !== pantalla);
-    if (!prev || cambioSesion || now - Number(prev.last || 0) > 120000) {
+    const ver = String(b.ver || "").slice(0, 12);
+    // Cuota: escribir el bloque solo cuando cambia algo de verdad.
+    // 1) Una maquina del CI se da de alta una vez y no vuelve a latir: la prueba
+    //    solo necesita verla aparecer.
+    const esCI = /^runner/i.test(String(b.name || "")) || /^runner/i.test(id);
+    // 2) Anti-parpadeo: un cambio de sesion o pantalla tiene que repetirse dos
+    //    vueltas seguidas antes de escribir. Un parpadeo ya no reescribe el bloque.
+    const firma = sesion + "|" + pantalla;
+    const cand = (prev && prev.cand) || "";
+    const candN = Number((prev && prev.candN) || 0);
+    const distinto = !!prev && (prev.sesion !== sesion || prev.pantalla !== pantalla);
+    const confirmado = distinto && cand === firma && candN + 1 >= 2;
+    const versionNueva = !!prev && prev.ver !== ver;
+    const latido = !prev || now - Number(prev.last || 0) > 120000;
+    const tocaEscribir = !prev || versionNueva || confirmado || (!esCI && latido);
+    if (tocaEscribir) {
       for (const k of Object.keys(e0.agents || {})) {
         if (now - Number(e0.agents[k].last || 0) > 1800000) delete e0.agents[k];
       }
-      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", ver: String(b.ver || (prev && prev.ver) || "").slice(0, 12), last: now, paused: (prev && prev.paused === true) || b.paused === true };
+      e0.agents[id] = { id, name: String(b.name || id).slice(0, 60), os: String(b.os || "").slice(0, 100), sesion: sesion || (prev && prev.sesion) || "", pantalla: pantalla || (prev && prev.pantalla) || "", ver: String(b.ver || (prev && prev.ver) || "").slice(0, 12), last: now, paused: (prev && prev.paused === true) || b.paused === true, cand: firma, candN: cand === firma ? candN + 1 : 1 };
       await kv.put("estado", JSON.stringify(e0));
     }
 
@@ -77,7 +91,12 @@ export async function rutasAgente(p, req, env) {
     if (!id || !linea) return json({ error: "faltan datos" }, 400);
     const k = "log:" + id;
     const prev = (await kv.get(k, "json")) || [];
-    prev.push({ t: Date.now(), l: linea });
+    const ahora = Date.now();
+    const ultima = prev.length ? Number(prev[prev.length - 1].t || 0) : 0;
+    // Cuota: una escritura cada 20 segundos por maquina, con la ultima linea.
+    // Antes era una escritura por cada linea de consola.
+    if (ahora - ultima < 20000) return json({ ok: true, guardadas: Math.min(prev.length, 12), omitida: true });
+    prev.push({ t: ahora, l: linea });
     await kv.put(k, JSON.stringify(prev.slice(-12)), { expirationTtl: 604800 });
     return json({ ok: true, guardadas: Math.min(prev.length, 12) });
   }
