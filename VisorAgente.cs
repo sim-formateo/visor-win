@@ -171,7 +171,10 @@ namespace Visor
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                W = new Ventana();
+                // Si la ventana fallara al construirse, el agente tiene que seguir vivo:
+                // primero es el trabajo, la ventana es la cara.
+                try { W = new Ventana(); }
+                catch (Exception eW) { Anotar("la ventana no se pudo crear: " + eW.Message); W = null; }
                 try
                 {
                     // Punto 1: el aviso de escucha se muestra siempre, compacto y pegado a la
@@ -181,7 +184,7 @@ namespace Visor
                     Aviso.Show();
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
-                if (ArrancaEnBandeja()) Application.Run();
+                if (ArrancaEnBandeja() || W == null) Application.Run();
                 else Application.Run(W);
             }
             catch (Exception e)
