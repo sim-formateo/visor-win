@@ -162,7 +162,10 @@ namespace Visor
             sb.AppendLine("EQUIPO " + DateTime.Now.ToString("s"));
             sb.AppendLine(BloqueEquipoJson());
             sb.AppendLine("hw " + BloqueEquipoJson());
-            try { File.WriteAllText(Path.Combine(Carpeta, "equipo.txt"), sb.ToString()); } catch { }
+            string ruta = Path.Combine(Carpeta == null ? "." : Carpeta, "equipo.txt");
+            try { File.WriteAllText(ruta, sb.ToString()); }
+            catch (Exception e) { sb.AppendLine("aviso: no pude escribir " + ruta + ": " + e.Message); }
+            sb.AppendLine("archivo: " + ruta);
             Console.Write(sb.ToString());
             return 0;
         }
