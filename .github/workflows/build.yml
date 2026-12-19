@@ -139,7 +139,7 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el reemplazo del exe no funciona: el archivo no cambio" }
 
-      - name: Probar la camara (sin camara en el runner: tiene que detenerse sola y decir por que)
+      - name: Probar la camara sin camara en el runner (tiene que detenerse sola y decir por que)
         timeout-minutes: 2
         shell: pwsh
         run: |
