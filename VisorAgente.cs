@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.17")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.17")]
+[assembly: System.Reflection.AssemblyVersion("2.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.2.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -581,6 +581,7 @@ namespace Visor
                                 if (Str(orden, "action") == "capturar") Capturar(orden);
                                 else if (Str(orden, "action") == "actualizar") Actualizar(orden);
                                 else if (Str(orden, "action") == "prueba") Peticion(orden);
+                                else if (Str(orden, "action") == "vivo") Vivo(orden);
                                 else Plan(orden);   // toda orden real entra por aqui: con pasos se ejecutan, sin pasos se resuelve el objetivo
                             }
                             finally { Ocupado = false; }
@@ -3348,6 +3349,218 @@ namespace Visor
                 }
                 return ultimo;
             }
+        }
+
+        // =====================================================================
+        // Vista en vivo (2.2.0). Se pega tal cual dentro de la clase Programa.
+        // Protocolo: un viaje por cuadro. Subo el JPEG y en la misma respuesta
+        // me bajan los eventos del raton y el teclado que el usuario mando
+        // desde el telefono. Nada de streaming: eso es lo que cabe en gratis.
+        // =====================================================================
+
+        static string VivoPost(string url, byte[] datos, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "POST";
+            req.ContentType = "image/jpeg";
+            req.UserAgent = "Visor/" + Version;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.ContentLength = datos.Length;
+            using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+            using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
+        static double VivoNum(Dictionary<string, object> d, string k, double porDefecto)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null)
+            {
+                try { return Convert.ToDouble(v); } catch { }
+            }
+            return porDefecto;
+        }
+
+        // Captura reducida y ligera: la pantalla entera escalada a maxAncho y
+        // JPEG de calidad baja. Es lo que se manda tres veces por segundo.
+        static byte[] VivoFoto(int maxAncho, long calidad, out int ancho, out int alto)
+        {
+            ancho = 0; alto = 0;
+            Rectangle r = SystemInformation.VirtualScreen;
+            Bitmap bruto = null;
+            try
+            {
+                bruto = new Bitmap(r.Width, r.Height);
+                using (Graphics g = Graphics.FromImage(bruto)) g.CopyFromScreen(r.Left, r.Top, 0, 0, bruto.Size);
+            }
+            catch { if (bruto != null) { bruto.Dispose(); bruto = null; } }
+            if (bruto == null)
+            {
+                try { bruto = FotoBitBlt(r); } catch { bruto = null; }
+            }
+            if (bruto == null) return null;
+            try
+            {
+                double k = maxAncho > 0 ? Math.Min(1.0, (double)maxAncho / bruto.Width) : 1.0;
+                int w2 = Math.Max(2, (int)Math.Round(bruto.Width * k));
+                int h2 = Math.Max(2, (int)Math.Round(bruto.Height * k));
+                using (Bitmap chico = new Bitmap(w2, h2))
+                {
+                    using (Graphics g = Graphics.FromImage(chico))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
+                        g.DrawImage(bruto, new Rectangle(0, 0, w2, h2));
+                    }
+                    ancho = w2; alto = h2;
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        ImageCodecInfo jpg = null;
+                        foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders())
+                            if (c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid) { jpg = c; break; }
+                        EncoderParameters ps = new EncoderParameters(1);
+                        ps.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, calidad);
+                        chico.Save(ms, jpg, ps);
+                        return ms.ToArray();
+                    }
+                }
+            }
+            finally { bruto.Dispose(); }
+        }
+
+        // Un evento del portal se convierte en raton o teclado de verdad.
+        // Las coordenadas llegan normalizadas (0 a 1) sobre la pantalla virtual.
+        static void VivoAplicar(Dictionary<string, object> ev)
+        {
+            string tipo = Str(ev, "tipo");
+            double nx = VivoNum(ev, "x", -1), ny = VivoNum(ev, "y", -1);
+            bool hay = nx >= 0 && ny >= 0;
+            int px = 0, py = 0;
+            if (hay)
+            {
+                Rectangle v = SystemInformation.VirtualScreen;
+                px = v.Left + (int)Math.Round(nx * v.Width);
+                py = v.Top + (int)Math.Round(ny * v.Height);
+                if (px < v.Left) px = v.Left;
+                if (py < v.Top) py = v.Top;
+                if (px > v.Right - 1) px = v.Right - 1;
+                if (py > v.Bottom - 1) py = v.Bottom - 1;
+            }
+            if (tipo == "mover")
+            {
+                if (hay) Mover(px, py);
+            }
+            else if (tipo == "abajo")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(15); }
+                mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+            }
+            else if (tipo == "arriba")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(15); }
+                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+            }
+            else if (tipo == "clic_der")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(25); }
+                mouse_event(0x0008, 0, 0, 0, IntPtr.Zero);
+                Thread.Sleep(25);
+                mouse_event(0x0010, 0, 0, 0, IntPtr.Zero);
+            }
+            else if (tipo == "rueda")
+            {
+                int d = (int)VivoNum(ev, "delta", 0);
+                mouse_event(0x0800, 0, 0, (uint)(d * 120), IntPtr.Zero);
+            }
+            else if (tipo == "tecla")
+            {
+                string k = Str(ev, "k").Trim().ToLower();
+                if (k == "borrar") { TeclaVirtual(0x08, false); TeclaVirtual(0x08, true); }
+                else if (k == "win") { TeclaVirtual(0x5B, false); TeclaVirtual(0x5B, true); }
+                else if (k == "enter" || k == "intro" || k == "esc" || k == "tab" || k.IndexOf("+") >= 0) Teclas(k);
+                else if (k.Length == 1) TeclearTexto(k);
+            }
+            else if (tipo == "texto")
+            {
+                TeclearTexto(Str(ev, "k"));
+            }
+        }
+
+        // Ciclo de la vista en vivo. Sale cuando el portal dice que ya, cuando
+        // se vence el tiempo pedido o cuando la persona pausa el agente.
+        static void Vivo(Dictionary<string, object> orden)
+        {
+            string id = Str(orden, "id");
+            string sala = Str(orden, "sala");
+            int hasta = Num(orden, "hasta", 900);
+            int ancho = Num(orden, "ancho", 1280);
+            if (string.IsNullOrEmpty(sala))
+            {
+                if (id != "local") Paso(id, 1, 1, "La vista en vivo llego sin sala: no se puede transmitir", "error", true, null);
+                return;
+            }
+            if (!HayPantalla())
+            {
+                if (id != "local") Paso(id, 1, 1, "No hay pantalla que mostrar: la sesion esta bloqueada o el monitor esta apagado", "error", true, null);
+                try { Post(Servidor + "/a/vivo/fin", "{\"sala\":\"" + Esc(sala) + "\"}", 8000); } catch { }
+                return;
+            }
+            Estado("vista en vivo");
+            Anotar("vivo: empieza la sala " + sala + " hasta " + hasta + " s, ancho " + ancho);
+            int n = 0;
+            DateTime fin = DateTime.Now.AddSeconds(hasta);
+            while (DateTime.Now < fin)
+            {
+                if (Pausado) break;
+                int w = 0, h = 0;
+                byte[] jpg = VivoFoto(ancho, 55, out w, out h);
+                if (jpg == null)
+                {
+                    Anotar("vivo: no pude capturar, reintento");
+                    Thread.Sleep(700);
+                    continue;
+                }
+                n++;
+                string url = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + n + "&w=" + w + "&h=" + h + "&id=" + Uri.EscapeDataString(Id);
+                string resp;
+                try { resp = VivoPost(url, jpg, 20000); }
+                catch (Exception e)
+                {
+                    Anotar("vivo: fallo el cuadro " + n + ": " + e.Message);
+                    Thread.Sleep(900);
+                    continue;
+                }
+                Dictionary<string, object> d = Json(resp);
+                if (d != null)
+                {
+                    object evs;
+                    if (d.TryGetValue("eventos", out evs) && evs is object[])
+                    {
+                        object[] lista = (object[])evs;
+                        for (int i = 0; i < lista.Length; i++)
+                        {
+                            Dictionary<string, object> ev = lista[i] as Dictionary<string, object>;
+                            if (ev == null) continue;
+                            try { VivoAplicar(ev); }
+                            catch (Exception e) { Anotar("vivo: evento fallo: " + e.Message); }
+                        }
+                    }
+                    object sg;
+                    if (d.TryGetValue("seguir", out sg))
+                    {
+                        bool seguir = true;
+                        try { seguir = Convert.ToBoolean(sg); } catch { }
+                        if (!seguir) break;
+                    }
+                }
+                Thread.Sleep(90);
+            }
+            try { Post(Servidor + "/a/vivo/fin", "{\"sala\":\"" + Esc(sala) + "\"}", 8000); } catch { }
+            Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
+            Anotar("vivo: termina la sala " + sala + " con " + n + " cuadros");
+            if (id != "local") Paso(id, 1, 1, "Vista en vivo cerrada despues de " + n + " cuadros", "ok", true, null);
         }
     }
 

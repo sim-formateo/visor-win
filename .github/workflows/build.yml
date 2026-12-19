@@ -390,15 +390,42 @@ jobs:
           if ($actual -and !$ya) { "cambio=true" >> $env:GITHUB_OUTPUT } else { "cambio=false" >> $env:GITHUB_OUTPUT }
           exit 0
 
+      - name: Preparar el cuerpo del release con tamano y hash
+        # El tag y el nombre dicen la version real del agente, la misma que lee el
+        # actualizador del instalador y la que aparece en el panel. Antes el tag decia
+        # v2.0.<numero de corrida> y no coincidia con el archivo publicado.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.cambio != 'false'
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)').Matches[0].Groups[1].Value
+          $inst = (Get-ChildItem "dist/VisorSetup-*.exe" | Select-Object -First 1)
+          $ag = Get-Item "VisorAgente.exe"
+          $hi = (Get-FileHash $inst.FullName -Algorithm SHA256).Hash.ToLower()
+          $ha = (Get-FileHash $ag.FullName -Algorithm SHA256).Hash.ToLower()
+          $lineas = @(
+            "Instalador de Visor $v.",
+            "",
+            "- $($inst.Name) ($($inst.Length) bytes) sha256 $hi : instalador completo (agente + tareas del sistema).",
+            "- VisorAgente.exe ($($ag.Length) bytes) sha256 $ha : el agente suelto, para copiar encima del que esta en %LOCALAPPDATA%\Visor.",
+            "",
+            "El agente revisa este release al arrancar y con el boton Actualizar. Desde 2.1.17 se actualiza solo.",
+            "Los hashes corresponden a los archivos publicados en este release."
+          )
+          $lineas -join "`n" | Out-File -FilePath release.md -Encoding utf8
+          "VERSION=$v" >> $env:GITHUB_ENV
+          Write-Host "version del release: $v"
+          Write-Host "instalador: $hi"
+          Write-Host "agente: $ha"
+
       - name: Publicar el EXE como release
         # Solo publica desde main: en una rama de trabajo se compila y se prueba,
         # pero el instalador no sale al publico hasta que se aprueba.
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.cambio != 'false'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.${{ github.run_number }}
-          name: Visor 2.0.${{ github.run_number }}
-          body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
+          tag_name: v${{ env.VERSION }}
+          name: Visor ${{ env.VERSION }}
+          body_path: release.md
           fail_on_unmatched_files: true
           files: |
             dist/VisorSetup-*.exe
