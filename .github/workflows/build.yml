@@ -205,9 +205,12 @@ jobs:
             Write-Host "TERNA log=$log"
             "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            if ($yo.ver -ne '2.1.6') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.6" }
+            $mver = Select-String -Path visor.iss -Pattern 'MyAppVersion=([0-9.]+)'
+            $esperada = $mver.Matches[0].Groups[1].Value
+            Write-Host "version esperada, leida de visor.iss: $esperada"
+            if ($yo.ver -ne $esperada) { throw "el renglon dice $($yo.ver) y deberia decir $esperada" }
             if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
-            if ($log -notmatch 'arranque v2\.1\.6') { throw "la linea de arranque no dice v2.1.6: $log" }
+            if ($log -notmatch ('arranque v' + [regex]::Escape($esperada))) { throw "la linea de arranque no dice v$esperada : $log" }
             $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
             Write-Host "instancias vivas: $vivos"
             if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
@@ -233,14 +236,34 @@ jobs:
           name: VisorSetup
           path: dist/VisorSetup-*.exe
 
+      - name: Mirar si cambio la version
+        # El instalador solo se publica cuando cambia la version del agente.
+        # Un retoque de textos, del portal o del propio flujo no publica nada.
+        id: ver
+        shell: pwsh
+        run: |
+          $actual = ''
+          $m = Select-String -Path visor.iss -Pattern 'MyAppVersion=([0-9.]+)'
+          if ($m) { $actual = $m.Matches[0].Groups[1].Value }
+          $antes = ''
+          try {
+            $prev = git show HEAD~1:visor.iss 2>$null
+            $m2 = ($prev | Select-String -Pattern 'MyAppVersion=([0-9.]+)')
+            if ($m2) { $antes = $m2.Matches[0].Groups[1].Value }
+          } catch { }
+          Write-Host "version en visor.iss: actual=$actual anterior=$antes"
+          if ($actual -and $actual -ne $antes) { "cambio=true" >> $env:GITHUB_OUTPUT } else { "cambio=false" >> $env:GITHUB_OUTPUT }
+
       - name: Publicar el EXE como release
         # Solo publica desde main: en una rama de trabajo se compila y se prueba,
         # pero el instalador no sale al publico hasta que se aprueba.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.cambio == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
           name: Visor 2.0.${{ github.run_number }}
           body: "Instalador de Visor 2.0 generado por GitHub Actions. Agente compilado, sin scripts. Sin firma digital."
           fail_on_unmatched_files: true
-          files: dist/VisorSetup-*.exe
+          files: |
+            dist/VisorSetup-*.exe
+            VisorAgente.exe
