@@ -413,16 +413,16 @@ namespace Visor
 
                 // 1b. lo guardado se vuelve a leer igual: el archivo es la memoria
                 Tareas.Guardar();
-                int antes = Tareas.Cargar().Count;
+                int cuantas = Tareas.Cargar().Count;
                 typeof(Tareas).GetField("lista", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, null);
                 List<Tarea> releidas = Tareas.Cargar();
-                bool iguales = releidas.Count == antes && antes > 0;
+                bool iguales = releidas.Count == cuantas && cuantas > 0;
                 if (iguales)
                 {
                     Tarea r0 = releidas[0];
                     iguales = r0.texto.Length > 0 && r0.nombre.Length > 0 && r0.activo;
                 }
-                sb.AppendLine((iguales ? "ok   " : "FALLO") + "  guardar y volver a leer: " + releidas.Count + " de " + antes);
+                sb.AppendLine((iguales ? "ok   " : "FALLO") + "  guardar y volver a leer: " + releidas.Count + " de " + cuantas);
                 if (!iguales) fallos++;
 
                 // 2. una diaria corre una sola vez al dia, en su minuto
