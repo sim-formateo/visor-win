@@ -41,7 +41,10 @@ jobs:
           $uiat = Buscar-Dll "UIAutomationTypes"
           Write-Host "referencias: $wb $uia $uiat"
           foreach ($r in @($wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
-          $salida = & $csc /nologo /target:winexe /optimize+ /out:VisorAgente.exe `
+          # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
+          # y la bandeja, para que no haya uno distinto en cada lado.
+          if (!(Test-Path "visor.ico")) { throw "falta visor.ico" }
+          $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
             /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs 2>&1 | Out-String
@@ -117,6 +120,40 @@ jobs:
           "### Recetario" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el recetario no cargo" }
+
+      - name: Probar las tres ordenes sin pasos (antes de publicar)
+        # Las tres ordenes que hoy fallan, en el runner y con captura, ANTES de que
+        # el instalador salga al publico. Si una se atora, el release no se publica.
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\objetivo.txt'
+          $todo = $true
+          function Probar($texto, $esperado) {
+            if (Test-Path $f) { Remove-Item $f -Force }
+            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--probar-objetivo', $texto) -PassThru
+            if (-not $p.WaitForExit(150000)) { try { $p.Kill() } catch {} ; Write-Host "::error::la orden se colgo: $texto"; return $false }
+            $salida = ''
+            if (Test-Path $f) { $salida = Get-Content $f -Raw }
+            Write-Host "--- orden: $texto (codigo $($p.ExitCode)) ---"
+            Write-Host $salida
+            "### Orden: $texto" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $salida | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            if ($p.ExitCode -ne 0) { Write-Host "::error::la orden no se cumplio: $texto"; return $false }
+            if ($salida -notmatch $esperado) { Write-Host "::error::la orden no dijo lo esperado: $texto"; return $false }
+            return $true
+          }
+          if (-not (Probar 'Entra a cuentas de usuario' 'objetivo cumplido')) { $todo = $false }
+          if (-not (Probar 'Abre las opciones de energia' 'objetivo cumplido')) { $todo = $false }
+          # Un aviso de verdad: una ventana con su boton Aceptar.
+          Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
+          Start-Sleep -Seconds 5
+          if (-not (Probar 'Cierra el aviso que estorba' 'objetivo cumplido')) { $todo = $false }
+          Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
+          Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
+          Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
+          if (-not $todo) { throw "alguna de las tres ordenes no paso: no se publica" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
         continue-on-error: true
