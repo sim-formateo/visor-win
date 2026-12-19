@@ -2373,7 +2373,6 @@ namespace Visor
                 Thread.Sleep(8);
             }
         }
-    }
 
 
         // ---------- recetario (puntos 26 y 29) ----------
@@ -2648,7 +2647,7 @@ namespace Visor
                     string titulo = "";
                     try { titulo = w.Current.Name; } catch { }
                     if (hw != IntPtr.Zero && !TraerAlFrente(hw))
-                        throw new Exception("la ventana "" + titulo + "" esta abierta pero no la pude poner al frente");
+                        throw new Exception("la ventana \"" + titulo + "\" esta abierta pero no la pude poner al frente");
                     Thread.Sleep(400);
                     return "al frente: " + titulo;
                 }
@@ -2676,12 +2675,12 @@ namespace Visor
                         string titulo = "";
                         try { titulo = w.Current.Name; } catch { }
                         if (!string.IsNullOrEmpty(p.titulo) && (titulo == null || titulo.IndexOf(p.titulo, StringComparison.OrdinalIgnoreCase) < 0))
-                            ultimo = "la ventana dice "" + titulo + "" y se esperaba que dijera "" + p.titulo + """;
+                            ultimo = "la ventana dice \"" + titulo + "\" y se esperaba que dijera \"" + p.titulo + "\"";
                         else if (!string.IsNullOrEmpty(p.control))
                         {
                             AutomationElement c = null;
                             try { c = BuscarControl(w, p.control); } catch { }
-                            if (c == null) ultimo = "la ventana "" + titulo + "" esta abierta pero no encuentro "" + p.control + "" dentro";
+                            if (c == null) ultimo = "la ventana \"" + titulo + "\" esta abierta pero no encuentro \"" + p.control + "\" dentro";
                             else return "";
                         }
                         else return "";
@@ -2691,6 +2690,7 @@ namespace Visor
                 return ultimo;
             }
         }
+    }
 
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
