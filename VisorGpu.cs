@@ -53,6 +53,91 @@ namespace Visor
             return salida;
         }
 
+        // El registro lo tiene abierto el proceso de Ollama. Se abre pidiendo compartir
+        // lectura y escritura; si aun asi no se puede, se dice el error tal cual.
+        internal static string[] LeerLineasCompartidas(string ruta, out string error)
+        {
+            error = "";
+            try
+            {
+                using (FileStream fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                {
+                    List<string> lineas = new List<string>();
+                    string l;
+                    while ((l = sr.ReadLine()) != null) lineas.Add(l);
+                    return lineas.ToArray();
+                }
+            }
+            catch (Exception e)
+            {
+                error = Corto(e.Message);
+                return null;
+            }
+        }
+
+        // Busca la biblioteca CUDA como la instala Ollama en Windows: no esta en la raiz,
+        // esta en subcarpetas tipo lib\ollama\cuda_v12. Se recorre todo y se cuentan los
+        // archivos vistos, para poder decir que si se busco aunque no haya nada.
+        internal static List<string> BuscarCuda(string raiz, out int archivosVistos, out int carpetasVistas)
+        {
+            List<string> encontrados = new List<string>();
+            archivosVistos = 0; carpetasVistas = 0;
+            if (raiz == null || raiz.Length == 0 || !Directory.Exists(raiz)) return encontrados;
+            Stack<string> pendientes = new Stack<string>();
+            pendientes.Push(raiz);
+            while (pendientes.Count > 0)
+            {
+                string dir = pendientes.Pop();
+                carpetasVistas++;
+                try
+                {
+                    foreach (string f in Directory.GetFiles(dir))
+                    {
+                        archivosVistos++;
+                        string n = Path.GetFileName(f).ToLowerInvariant();
+                        if (n.StartsWith("ggml-cuda") && (n.EndsWith(".dll") || n.EndsWith(".tmp"))) encontrados.Add(f);
+                    }
+                }
+                catch { }
+                try
+                {
+                    foreach (string d in Directory.GetDirectories(dir)) pendientes.Push(d);
+                }
+                catch { }
+            }
+            return encontrados;
+        }
+
+        // Las carpetas cuda_v* y lo que pesa cada una.
+        internal static List<string> CarpetasCuda(string raiz)
+        {
+            List<string> salida = new List<string>();
+            if (raiz == null || raiz.Length == 0 || !Directory.Exists(raiz)) return salida;
+            Stack<string> pendientes = new Stack<string>();
+            pendientes.Push(raiz);
+            while (pendientes.Count > 0)
+            {
+                string dir = pendientes.Pop();
+                try
+                {
+                    foreach (string d in Directory.GetDirectories(dir))
+                    {
+                        string n = Path.GetFileName(d).ToLowerInvariant();
+                        if (n.StartsWith("cuda_v"))
+                        {
+                            long bytes = 0;
+                            try { foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) { try { bytes += new FileInfo(f).Length; } catch { } } } catch { }
+                            salida.Add(d + " (" + (bytes / (1024 * 1024)) + " MB)");
+                        }
+                        pendientes.Push(d);
+                    }
+                }
+                catch { }
+            }
+            return salida;
+        }
+
         static string CorrerNvidiaSmi()
         {
             try
@@ -75,6 +160,37 @@ namespace Visor
             catch (Exception e)
             {
                 return "nvidia-smi: no lo pude correr (" + Corto(e.Message) + "): sin controlador de NVIDIA o fuera del PATH";
+            }
+        }
+
+        // Quien tiene la memoria de la tarjeta. Si esta version del controlador no tiene
+        // esa consulta, se devuelve el error tal cual, sin adornarlo.
+        static string ProcesosEnLaTarjeta()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("nvidia-smi",
+                    "--query-compute-apps=pid,process_name,used_memory --format=csv,noheader");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string salida = p.StandardOutput.ReadToEnd();
+                    string err = p.StandardError.ReadToEnd();
+                    p.WaitForExit(20000);
+                    salida = (salida ?? "").Trim();
+                    err = (err ?? "").Trim();
+                    if (p.ExitCode != 0)
+                        return "nvidia-smi procesos: el comando falló (código " + p.ExitCode + "): " + (err.Length == 0 ? (salida.Length == 0 ? "no dijo nada" : salida) : err);
+                    if (salida.Length == 0) return "nvidia-smi procesos: ninguno (nadie tiene memoria de la tarjeta)";
+                    return "nvidia-smi procesos: " + salida.Replace("\r", "").Replace("\n", " | ");
+                }
+            }
+            catch (Exception e)
+            {
+                return "nvidia-smi procesos: no lo pude correr (" + Corto(e.Message) + ")";
             }
         }
 
@@ -126,42 +242,52 @@ namespace Visor
             sb.AppendLine(ver);
             if (ver.StartsWith("ollama servidor: ") && !ver.Contains("no contesta")) datos++;
 
+            string procesos = ProcesosEnLaTarjeta();
+            sb.AppendLine(procesos);
+            if (!procesos.Contains("no lo pude correr") && !procesos.Contains("el comando falló")) datos++;
+
             string log = "";
             try { log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ollama", "server.log"); } catch { }
             if (log.Length > 0 && File.Exists(log))
             {
-                try
+                string errLog = "";
+                string[] lineas = LeerLineasCompartidas(log, out errLog);
+                if (lineas == null)
+                    sb.AppendLine("registro GPU: no pude leer server.log ni pidiendo compartir el archivo (" + errLog + ")");
+                else
                 {
-                    string[] lineas = File.ReadAllLines(log);
                     List<string> utiles = LineasDeGpu(lineas, 40);
                     sb.AppendLine("registro GPU: " + utiles.Count + " líneas de " + lineas.Length + " en server.log");
                     for (int i = 0; i < utiles.Count; i++) sb.AppendLine("registro: " + utiles[i]);
                     if (utiles.Count > 0) datos++;
                 }
-                catch (Exception e) { sb.AppendLine("registro GPU: no pude leer server.log (" + Corto(e.Message) + ")"); }
             }
             else sb.AppendLine("registro GPU: no hay server.log en " + (log.Length > 0 ? log : "%LOCALAPPDATA%\\Ollama"));
 
             string carpeta = "";
             try { carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama"); } catch { }
-            bool hayDll = false, hayTmp = false;
-            long bytesDll = 0, bytesTmp = 0;
-            try
+            int vistos = 0, carpetasVistas = 0;
+            List<string> bibliotecas = BuscarCuda(carpeta, out vistos, out carpetasVistas);
+            if (bibliotecas.Count == 0)
+                sb.AppendLine("cuda: no encontré ningún ggml-cuda*.dll ni .tmp bajo " + (carpeta.Length > 0 ? carpeta : "%LOCALAPPDATA%\\Programs\\Ollama") +
+                    " (miré " + vistos + " archivos en " + carpetasVistas + " carpetas)");
+            else
             {
-                if (carpeta.Length > 0 && Directory.Exists(carpeta))
+                for (int i = 0; i < bibliotecas.Count; i++)
                 {
-                    string dll = Path.Combine(carpeta, "ggml-cuda.dll");
-                    string tmp = Path.Combine(carpeta, "ggml-cuda.dll.tmp");
-                    hayDll = File.Exists(dll);
-                    if (hayDll) bytesDll = new FileInfo(dll).Length;
-                    hayTmp = File.Exists(tmp);
-                    if (hayTmp) bytesTmp = new FileInfo(tmp).Length;
+                    long bytes = 0;
+                    try { bytes = new FileInfo(bibliotecas[i]).Length; } catch { }
+                    string nombre = Path.GetFileName(bibliotecas[i]).ToLowerInvariant();
+                    string que = nombre.EndsWith(".tmp")
+                        ? "está como .tmp: ese es el defecto conocido de la actualización automática; se arregla reinstalando Ollama"
+                        : (bytes <= 0 ? "está en cero bytes: ese es el defecto conocido de la actualización automática; se arregla reinstalando Ollama" : "presente");
+                    sb.AppendLine("cuda: " + bibliotecas[i] + " — " + bytes + " bytes (" + (bytes / (1024 * 1024)) + " MB) — " + que);
                 }
+                datos++;
             }
-            catch { }
-            string cuda = ClasificarCuda(hayDll, bytesDll, hayTmp, bytesTmp);
-            sb.AppendLine(cuda);
-            if (hayDll || hayTmp) datos++;
+            List<string> versiones = CarpetasCuda(carpeta);
+            if (versiones.Count == 0) sb.AppendLine("cuda_v*: ninguna carpeta cuda_v* bajo " + (carpeta.Length > 0 ? carpeta : "%LOCALAPPDATA%\\Programs\\Ollama"));
+            else for (int i = 0; i < versiones.Count; i++) sb.AppendLine("cuda_v*: " + versiones[i]);
 
             string variable = VariableDeUsuario("CUDA_VISIBLE_DEVICES");
             sb.AppendLine(variable);
@@ -251,6 +377,71 @@ namespace Visor
                 sb.AppendLine((dice ? "ok   " : "FALLO") + "  sin nada que leer se detiene con motivo: " + e.Message);
                 if (!dice) fallos++;
             }
+
+
+            // 6) La busqueda recursiva, con archivos de verdad en una carpeta temporal.
+            string raiz = Path.Combine(Path.GetTempPath(), "visorgpu-" + DateTime.Now.ToString("HHmmss"));
+            try
+            {
+                string c12 = Path.Combine(raiz, "lib", "ollama", "cuda_v12");
+                string c13 = Path.Combine(raiz, "lib", "ollama", "cuda_v13");
+                Directory.CreateDirectory(c12);
+                Directory.CreateDirectory(c13);
+                File.WriteAllBytes(Path.Combine(c12, "ggml-cuda.dll"), new byte[1024 * 1024]);
+                File.WriteAllBytes(Path.Combine(c13, "ggml-cuda.dll.tmp"), new byte[2 * 1024 * 1024]);
+                File.WriteAllText(Path.Combine(raiz, "ollama.exe"), "no soy una biblioteca");
+
+                int vistos = 0, carpetas = 0;
+                List<string> halladas = BuscarCuda(raiz, out vistos, out carpetas);
+                bool okDos = (halladas.Count == 2);
+                sb.AppendLine((okDos ? "ok   " : "FALLO") + "  encuentra las dos bibliotecas en subcarpetas (salieron " + halladas.Count + ", miré " + vistos + " archivos en " + carpetas + " carpetas)");
+                if (!okDos) fallos++;
+                bool rutas = halladas.Count == 2 && halladas[0].Contains("cuda_v") && halladas[1].Contains("cuda_v");
+                sb.AppendLine((rutas ? "ok   " : "FALLO") + "  devuelve la ruta completa de cada una");
+                if (!rutas) fallos++;
+                bool noExe = true;
+                for (int i = 0; i < halladas.Count; i++) if (halladas[i].EndsWith("ollama.exe")) noExe = false;
+                sb.AppendLine((noExe ? "ok   " : "FALLO") + "  no confunde el ejecutable con la biblioteca");
+                if (!noExe) fallos++;
+                List<string> versiones = CarpetasCuda(raiz);
+                bool okVers = versiones.Count == 2 && versiones[0].Contains("MB") && versiones[1].Contains("MB");
+                sb.AppendLine((okVers ? "ok   " : "FALLO") + "  lista las carpetas cuda_v* con lo que pesan (" + versiones.Count + ")");
+                if (!okVers) fallos++;
+                for (int i = 0; i < versiones.Count; i++) sb.AppendLine("       " + versiones[i]);
+
+                // Carpeta sin nada: cero hallazgos pero diciendo que si se recorrio.
+                string vacia = Path.Combine(raiz, "vacia");
+                Directory.CreateDirectory(vacia);
+                File.WriteAllText(Path.Combine(vacia, "cualquier-cosa.txt"), "x");
+                int v2 = 0, c2 = 0;
+                List<string> ninguna = BuscarCuda(vacia, out v2, out c2);
+                bool okVacia = ninguna.Count == 0 && v2 >= 1 && c2 >= 1;
+                sb.AppendLine((okVacia ? "ok   " : "FALLO") + "  carpeta sin biblioteca: cero hallazgos y dice que miró " + v2 + " archivos en " + c2 + " carpetas");
+                if (!okVacia) fallos++;
+
+                // 7) El registro se puede leer aunque otro proceso lo tenga abierto.
+                string logPrueba = Path.Combine(raiz, "server.log");
+                File.WriteAllText(logPrueba, "linea uno\nlibrary=CUDA compute=6.1\n");
+                using (FileStream abierto = new FileStream(logPrueba, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                {
+                    string errL = "";
+                    string[] leidas = LeerLineasCompartidas(logPrueba, out errL);
+                    bool okCompartido = leidas != null && leidas.Length == 2 && errL.Length == 0;
+                    sb.AppendLine((okCompartido ? "ok   " : "FALLO") + "  lee el registro mientras otro proceso lo tiene abierto" + (okCompartido ? "" : (": " + errL)));
+                    if (!okCompartido) fallos++;
+                }
+                // Y si de verdad esta bloqueado sin compartir, lo dice con el error.
+                using (FileStream cerrado = new FileStream(logPrueba, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    string errL2 = "";
+                    string[] leidas2 = LeerLineasCompartidas(logPrueba, out errL2);
+                    bool okBloqueado = leidas2 == null && errL2.Length > 0;
+                    sb.AppendLine((okBloqueado ? "ok   " : "FALLO") + "  si está bloqueado del todo lo dice con el motivo: " + errL2);
+                    if (!okBloqueado) fallos++;
+                }
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  la prueba de la busqueda recursiva reviento: " + e.Message); fallos++; }
+            finally { try { Directory.Delete(raiz, true); } catch { } }
 
             string plan = Path.Combine(Carpeta, "plan.txt");
             try { if (File.Exists(plan)) File.Delete(plan); } catch { }
