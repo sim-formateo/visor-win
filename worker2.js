@@ -200,6 +200,9 @@ function planificar(texto) {
           if (pasos.length) await kv.put(clave, JSON.stringify(pasos), { expirationTtl: 2592000 });
         }
         ord.pasos = pasos;
+        // De que orden salio este plan. El agente lo compara con el texto que le llega
+        // y se niega a ejecutar un plan que no corresponde a la orden nueva.
+        ord.pasosDe = textoOrden;
         ord.action = "plan";
       }
       // Si la maquina no da senal, la orden nace sabiendo que no hay a quien entregarla.
