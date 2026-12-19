@@ -8,6 +8,7 @@ permissions:
 jobs:
   objetivo:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Compilar el agente
@@ -95,5 +96,9 @@ jobs:
           "### actualizacion automatica" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "version antes: $antes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "version despues: $((Get-Item (Join-Path $dir 'VisorAgente.exe')).VersionInfo.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # El reemplazo arranca el exe nuevo (una ventana). Si queda viva, el paso no
+          # termina nunca: se le da tiempo a que arranque y se cierra.
+          Start-Sleep -Seconds 10
+          Get-Process VisorAgente -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
           if (-not $bien) { throw "la app no se actualizo sola al release publicado" }
           "se actualizo sola: $antes -> 2.1.18" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
