@@ -165,4 +165,3 @@ begin
   if CurStep = ssPostInstall then
     RegistrarTareas();
 end;
-; 2.1.17: el actualizador busca el release del visor aunque haya otros productos publicados
