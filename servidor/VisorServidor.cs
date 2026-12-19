@@ -9,16 +9,21 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.ServiceProcess;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 
 static class Servidor
 {
-    const string Version = "1.0.0";
+    const string Version = "1.0.1";
     static string Puerto = "8787";
     static string Carpeta = "";
     static string ArchivoDatos = "";
     static Dictionary<string, object> datos = null;
     static readonly object candado = new object();
     static JavaScriptSerializer js = new JavaScriptSerializer();
+    static string IpPublica = "no disponible";
+    static string IpLocal = "";
+    static string ArchivoIp = "";
 
     // Servicio de Windows de verdad: el sistema espera que el proceso se registre
     // como servicio en los primeros segundos o lo mata. Un exe suelto registrado con
@@ -52,7 +57,13 @@ static class Servidor
             Directory.CreateDirectory(Carpeta);
             Directory.CreateDirectory(Path.Combine(Carpeta, "capturas"));
             ArchivoDatos = Path.Combine(Carpeta, "datos.json");
+            ArchivoIp = Path.Combine(Carpeta, "ip.txt");
             Cargar();
+            IpLocal = IpDeLaRed();
+            try { if (File.Exists(ArchivoIp)) { string t = File.ReadAllText(ArchivoIp).Trim(); if (t.Length > 0) IpPublica = t; } } catch { }
+            Thread vigia = new Thread(VigilarIp);
+            vigia.IsBackground = true;
+            vigia.Start();
             if (comoServicio) { ServiceBase.Run(new MiServicio()); return; }
             Escuchar();
         }
@@ -80,12 +91,101 @@ static class Servidor
                 l.Start();
             }
             Anotar("servidor escuchando en " + url + " (datos en " + Carpeta + ")");
+            EscribirLeeme();
             while (true)
             {
                 HttpListenerContext c = l.GetContext();
                 ThreadPool.QueueUserWorkItem(delegate(object o) { Atender((HttpListenerContext)o); }, c);
             }
         }
+    }
+
+    // IP de la red local: la primera que no sea la de loopback.
+    static string IpDeLaRed()
+    {
+        try
+        {
+            foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (UnicastIPAddressInformation u in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (u.Address.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        string ip = u.Address.ToString();
+                        if (ip.StartsWith("169.254.")) continue;
+                        return ip;
+                    }
+                }
+            }
+        }
+        catch { }
+        return "no disponible";
+    }
+
+    // La IP publica se pregunta cada 15 minutos, con 5 segundos de paciencia como
+    // mucho. Si no hay internet, dice "no disponible" y no se queda esperando: el
+    // servidor tiene que arrancar igual.
+    static void VigilarIp()
+    {
+        while (true)
+        {
+            string nueva = "no disponible";
+            string[] fuentes = new string[] { "https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com" };
+            foreach (string u in fuentes)
+            {
+                try
+                {
+                    HttpWebRequest r = (HttpWebRequest)WebRequest.Create(u);
+                    r.Timeout = 5000;
+                    r.ReadWriteTimeout = 5000;
+                    r.UserAgent = "Visor/" + Version;
+                    using (HttpWebResponse resp = (HttpWebResponse)r.GetResponse())
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+                    {
+                        string t = sr.ReadToEnd().Trim();
+                        if (t.Length > 6 && t.Length < 60) { nueva = t; break; }
+                    }
+                }
+                catch { }
+            }
+            IpLocal = IpDeLaRed();
+            if (nueva != IpPublica)
+            {
+                IpPublica = nueva;
+                Anotar("ip publica: " + IpPublica + " ; ip local: " + IpLocal);
+                try { File.WriteAllText(ArchivoIp, IpPublica); } catch { }
+                EscribirLeeme();
+            }
+            Thread.Sleep(900000);
+        }
+    }
+
+    // El resumen que se lee al terminar de instalar, con las dos formas de entrar.
+    static void EscribirLeeme()
+    {
+        try
+        {
+            string t = "VISOR SERVIDOR - LEEME PRIMERO\r\n\r\n"
+                + "QUE ES\r\n  El portal de vision corriendo en este equipo. No necesita internet para trabajar.\r\n\r\n"
+                + "DONDE QUEDO\r\n  Programa:  " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Visor Servidor") + "\r\n"
+                + "  Datos:     " + Carpeta + "\r\n"
+                + "  Bitacora:  " + Path.Combine(Carpeta, "servidor.log") + "\r\n\r\n"
+                + "COMO SE ENTRA\r\n"
+                + "  En este mismo equipo:        http://localhost:" + Puerto + "\r\n"
+                + "  Desde otra maquina de la red: http://" + IpLocal + ":" + Puerto + "\r\n"
+                + "  Desde fuera de la red:        http://" + IpPublica + ":" + Puerto + "   (solo si abres el puerto " + Puerto + " en el router)\r\n"
+                + "  OJO: abrir el puerto en el router deja este servicio al alcance de internet.\r\n"
+                + "  Para entrar desde fuera es mas seguro un tunel privado (Tailscale) que abrir el puerto.\r\n\r\n"
+                + "LA CLAVE\r\n  La clave del panel esta en " + Path.Combine(Carpeta, "clave.txt") + "\r\n\r\n"
+                + "EL SERVICIO\r\n  Ver estado:  sc query \"Visor servidor\"\r\n  Detener:     sc stop \"Visor servidor\"\r\n  Arrancar:    sc start \"Visor servidor\"\r\n\r\n"
+                + "EL AGENTE\r\n  Corre al iniciar sesion y habla con http://localhost:" + Puerto + "\r\n  Ver la tarea:    schtasks /Query /TN \"Visor agente\"\r\n  Quitar la tarea: schtasks /Delete /F /TN \"Visor agente\"\r\n\r\n"
+                + "COMO SE DESINSTALA\r\n  Panel de control > Programas > Visor servidor > Desinstalar.\r\n\r\n"
+                + "SI ALGO NO ARRANCA\r\n  Mira " + Path.Combine(Carpeta, "servidor.log") + "\r\n";
+            File.WriteAllText(Path.Combine(Carpeta, "LEEME-PRIMERO.txt"), t);
+        }
+        catch (Exception e) { Anotar("no pude escribir el LEEME: " + e.Message); }
     }
 
     static void Anotar(string linea)
@@ -244,6 +344,7 @@ static class Servidor
 
             if (p == "/api/state")
             {
+                if (!Autorizado(c)) { Json(c, 401, new Dictionary<string, object> { { "error", "pon la clave" } }); return; }
                 Dictionary<string, object> r = new Dictionary<string, object>();
                 lock (candado)
                 {
@@ -266,6 +367,9 @@ static class Servidor
                     for (int i = todas.Count - 1; i >= 0 && ords.Count < 8; i--) ords.Add(todas[i]);
                     r["orders"] = ords;
                     r["version"] = Version;
+                    r["ipPublica"] = IpPublica;
+                    r["ipLocal"] = IpLocal;
+                    r["puerto"] = Puerto;
                 }
                 Json(c, 200, r);
                 return;
@@ -273,6 +377,7 @@ static class Servidor
 
             if (p == "/api/order" && metodo == "POST")
             {
+                if (!Autorizado(c)) { Json(c, 401, new Dictionary<string, object> { { "error", "pon la clave" } }); return; }
                 Dictionary<string, object> b = Cuerpo(c);
                 string ag = S(b, "agent"), texto = S(b, "prompt");
                 if (ag == "") { Json(c, 400, new Dictionary<string, object> { { "error", "falta agente" } }); return; }
@@ -297,6 +402,19 @@ static class Servidor
             Anotar("error atendiendo " + c.Request.Url + ": " + e.Message);
             try { Json(c, 500, new Dictionary<string, object> { { "error", e.Message } }); } catch { }
         }
+    }
+
+    static bool Autorizado(HttpListenerContext c)
+    {
+        try
+        {
+            string k = c.Request.QueryString["k"];
+            if (!string.IsNullOrEmpty(k) && k == Clave()) return true;
+            Cookie ck = c.Request.Cookies["visor"];
+            if (ck != null && ck.Value == Clave()) return true;
+        }
+        catch { }
+        return false;
     }
 
     static string Clave()
@@ -398,6 +516,12 @@ static class Servidor
             + "button{margin-top:10px;background:#2e60dc;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer}"
             + "code{color:#9fd0ff}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid #222c44}</style>"
             + "<h1>Visor</h1><p class=sub>servidor local en <code>" + u + "</code> &middot; version " + Version + "</p>"
+            + "<div class=c><b>Como se entra</b><div>En este equipo: <code>http://localhost:" + Puerto + "</code></div>"
+            + "<div>Desde la red: <code>http://" + IpLocal + ":" + Puerto + "</code></div>"
+            + "<div>Desde fuera: <code>http://" + IpPublica + ":" + Puerto + "</code> "
+            + (IpPublica == "no disponible" ? "(sin internet o sin IP publica ahora mismo)" : "(hay que abrir el puerto " + Puerto + " en el router; mejor un tunel privado)") + "</div></div>"
+            + "<div class=c id=clave><b>Clave</b><div>La clave del panel esta en <code>C:\\ProgramData\\VisorServidor\\clave.txt</code></div>"
+            + "<input id=ck placeholder='pega aqui la clave'><button onclick=entrar()>Entrar</button></div>"
             + "<div class=c><b>Maquinas</b><div id=maquinas>cargando...</div></div>"
             + "<div class=c><b>Mandar una orden</b><br><br>"
             + "<input id=ag placeholder='maquina (por ejemplo DESKTOP-U4U1AEP)'><br><br>"
@@ -405,7 +529,9 @@ static class Servidor
             + "<button onclick=enviar()>Enviar</button> <span id=aviso></span></div>"
             + "<div class=c><b>Ordenes</b><div id=ordenes></div></div>"
             + "<script>"
-            + "async function ver(){const r=await fetch('/api/state');const d=await r.json();"
+            + "async function entrar(){const k=document.getElementById('ck').value.trim();"
+            + "await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pw:k})});ver();}"
+            + "async function ver(){const r=await fetch('/api/state');if(r.status===401){document.getElementById('maquinas').innerHTML='pon la clave';return;}const d=await r.json();"
             + "document.getElementById('maquinas').innerHTML=(d.agents||[]).map(a=>'<div>'+a.name+' &middot; v'+a.ver+' &middot; '+(a.online?'en linea':'sin latido')+'</div>').join('')||'ninguna';"
             + "document.getElementById('ordenes').innerHTML=(d.orders||[]).map(o=>'<div><code>'+o.id+'</code> '+o.agent+' &rarr; '+(o.prompt||'')+' &middot; '+o.status+'</div>').join('')||'ninguna';}"
             + "async function enviar(){const ag=document.getElementById('ag').value.trim();const pt=document.getElementById('pt').value.trim();"

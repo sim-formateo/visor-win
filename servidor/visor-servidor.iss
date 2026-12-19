@@ -1,6 +1,6 @@
 ; Instalador del servidor de vision para infraestructura propia.
 ; Un solo exe: servicio de Windows + portal local + agente. Sin Cloudflare y sin KV.
-#define MiVersion "1.0.0"
+#define MiVersion "1.0.1"
 
 [Setup]
 AppName=Visor servidor

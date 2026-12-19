@@ -63,16 +63,26 @@ jobs:
           }
           if (-not $r) { throw "el servidor no contesta en el puerto 8787" }
           Write-Host "health: $r"
-          $st = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10
-          Write-Host "state: maquinas=$(@($st.agents).Count) ordenes=$(@($st.orders).Count)"
-          $o = Invoke-RestMethod -Uri "http://localhost:8787/api/order" -Method Post -Body '{"agent":"prueba","prompt":"Abre Paint","action":"objetivo"}' -ContentType 'application/json'
+          # El panel pide clave: se lee del archivo que deja el servidor y se entra.
+          $clave = (Get-Content (Join-Path $env:ProgramData "VisorServidor\clave.txt") -Raw).Trim()
+          Write-Host "clave leida: $($clave.Length) caracteres"
+          $ses = $null
+          Invoke-RestMethod -Uri "http://localhost:8787/api/login" -Method Post -Body (@{ pw = $clave } | ConvertTo-Json) -ContentType 'application/json' -SessionVariable ses | Out-Null
+          try { Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10 | Out-Null; throw "el panel contesto SIN clave" } catch { Write-Host "sin clave no deja entrar: bien" }
+          $st = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -WebSession $ses -TimeoutSec 10
+          Write-Host "state: maquinas=$(@($st.agents).Count) ordenes=$(@($st.orders).Count) ipPublica=$($st.ipPublica) ipLocal=$($st.ipLocal)"
+          if (-not $st.ipLocal) { throw "no dijo la ip local" }
+          $o = Invoke-RestMethod -Uri "http://localhost:8787/api/order" -Method Post -Body '{"agent":"prueba","prompt":"Abre Paint","action":"objetivo"}' -ContentType 'application/json' -WebSession $ses
           Write-Host "orden creada: $($o.order.id)"
-          $st2 = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -TimeoutSec 10
+          $st2 = Invoke-RestMethod -Uri "http://localhost:8787/api/state" -WebSession $ses -TimeoutSec 10
           if (@($st2.orders).Count -lt 1) { throw "la orden no quedo guardada" }
           $f = Join-Path $env:ProgramData "VisorServidor\datos.json"
           if (!(Test-Path $f)) { throw "no se creo la base de datos" }
-          $leeme = "C:\Program Files\Visor Servidor\LEEME-PRIMERO.txt"
-          if (!(Test-Path $leeme)) { throw "no se escribio el LEEME" }
+          $leeme = Join-Path $env:ProgramData "VisorServidor\LEEME-PRIMERO.txt"
+          if (!(Test-Path $leeme)) { throw "el servidor no escribio el LEEME con las IPs" }
+          $txt = Get-Content $leeme -Raw
+          if ($txt -notmatch "COMO SE ENTRA") { throw "el LEEME no explica como se entra" }
+          if ($txt -notmatch "localhost:8787") { throw "el LEEME no trae la direccion local" }
           Get-Content $leeme | Select-Object -First 12 | Write-Host
           # desinstalar y comprobar que no queda nada
           $u = "C:\Program Files\Visor Servidor\unins000.exe"
@@ -92,8 +102,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: servidor-v1.0.0
-          name: Visor servidor 1.0.0
+          tag_name: servidor-v1.0.1
+          name: Visor servidor 1.0.1
           body: "Servidor de vision para infraestructura propia: servicio de Windows, portal local, agente incluido. Sin Cloudflare y sin KV."
           fail_on_unmatched_files: true
           files: |
