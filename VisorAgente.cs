@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.17")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.17")]
+[assembly: System.Reflection.AssemblyVersion("2.3.18")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.18")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1965,7 +1965,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     string vk = Str(pk, "verificar_con_ocr");
                     if (vk == "si" || vk == "true" || vk == "1" || vk == "sí") verifica = true;
                 }
+                // El objetivo puede venir con varios nombres. Si viene por cualquiera de ellos,
+                // la orden pide algo mas que los pasos y hay que exigir verificacion.
                 string objetivoOrden = Str(orden, "objetivo");
+                if (objetivoOrden.Length == 0) objetivoOrden = Str(orden, "prompt");
+                if (objetivoOrden.Length == 0) objetivoOrden = Str(orden, "texto");
+                if (objetivoOrden.Length == 0) objetivoOrden = Str(orden, "orden");
                 bool quedaTrabajo = false;
                 string[] marcas = new string[] { "sin_receta", "pendiente", "resto", "sin_resolver" };
                 for (int k = 0; k < marcas.Length; k++)
@@ -1973,7 +1978,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     string mv = Str(orden, marcas[k]);
                     if (mv.Length > 0 && mv != "false" && mv != "no" && mv != "0") quedaTrabajo = true;
                 }
-                if ((objetivoOrden.Length > 0 && !verifica) || quedaTrabajo)
+                // Un ultimo paso que se comprueba solo (cerrar, escribir por automatizacion,
+                // leer) vale como verificacion. Abrir no: abrir no dice que la orden quedo hecha.
+                bool ultimoSeComprueba = false;
+                if (pasos.Length > 0)
+                {
+                    Dictionary<string, object> pu = pasos[pasos.Length - 1] as Dictionary<string, object>;
+                    string tu = pu == null ? "" : Str(pu, "tipo");
+                    string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "leer_ocr", "leer_uia", "uia_escribir" };
+                    for (int k = 0; k < seComprueban.Length; k++) if (tu == seComprueban[k]) ultimoSeComprueba = true;
+                }
+                if ((objetivoOrden.Length > 0 && !verifica && !ultimoSeComprueba) || quedaTrabajo)
                     Paso(id, total + 1, total + 1, "Hice los " + total + " pasos del plan, pero no comprobé que la orden completa quedara hecha: el plan no trae cómo verificarlo. No la doy por buena.", "error", true, jpg != null ? id + ":" + (total + 1) : null);
                 else
                     Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
