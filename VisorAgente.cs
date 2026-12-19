@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.10")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.10")]
+[assembly: System.Reflection.AssemblyVersion("2.3.11")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.11")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -87,6 +87,7 @@ namespace Visor
             bool pruebaCamara = false;
             bool pruebaOcr = false;
             bool pruebaFondo = false;
+            bool pruebaAbrir = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -118,6 +119,7 @@ namespace Visor
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
                     if (args[i] == "--prueba-ocr") { pruebaOcr = true; }
                     if (args[i] == "--prueba-fondo") { pruebaFondo = true; }
+                    if (args[i] == "--prueba-abrir") { pruebaAbrir = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -153,6 +155,7 @@ namespace Visor
                 if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
                 if (pruebaOcr) { Environment.Exit(PruebaOcr()); return; }
                 if (pruebaFondo) { Environment.Exit(PruebaFondo()); return; }
+                if (pruebaAbrir) { Environment.Exit(PruebaAbrir()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -1019,6 +1022,21 @@ namespace Visor
         }
 
         class App { public string nombre; public string ruta; public bool aumid; }
+
+        // El nombre del proceso con el que Windows conoce ese programa. Es lo que permite
+        // encontrar su ventana aunque el documento se llame distinto.
+        internal static string ExeDeApp(string nombre)
+        {
+            string n = Sin(nombre);
+            if (n.IndexOf("word") >= 0) return "WINWORD";
+            if (n.IndexOf("excel") >= 0) return "EXCEL";
+            if (n.IndexOf("powerpoint") >= 0) return "POWERPNT";
+            if (n.IndexOf("outlook") >= 0) return "OUTLOOK";
+            if (n.IndexOf("bloc") >= 0 || n.IndexOf("notepad") >= 0) return "notepad";
+            if (n.IndexOf("paint") >= 0) return "mspaint";
+            if (n.IndexOf("explorador") >= 0) return "explorer";
+            return "";
+        }
         static List<App> catalogo = null;
 
         static List<App> Catalogo()
@@ -1348,20 +1366,28 @@ namespace Visor
 
         internal static string AbrirApp(string app)
         {
+            return AbrirApp(app, 25000);
+        }
+
+        // Abrir son dos cosas y aqui se hacen en orden: lanzar el proceso y esperar a que su
+        // ventana exista de verdad (por proceso, con reintento y tope). Traerla al frente se
+        // intenta despues, y si no se deja, se dice: no se finge que quedo al frente.
+        internal static string AbrirApp(string app, int ms)
+        {
             App a = Resolver(app);
             if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
-            if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
-            else System.Diagnostics.Process.Start(a.ruta);
-            AutomationElement w = EsperarVentana(a.nombre, 20000);
-            if (w == null) throw new Exception("lance " + a.nombre + " pero no aparecio su ventana en 20 s");
-            ultimaVentana = w;
-            IntPtr h = new IntPtr(0);
-            try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
-            bool alFrente = TraerAlFrente(h);
-            string titulo = "";
-            try { titulo = w.Current.Name; } catch { }
-            if (!alFrente) throw new Exception("abri " + a.nombre + " (" + titulo + ") pero no logre ponerla al frente, no escribo para no equivocarme de ventana");
-            return "abri " + a.nombre + " (" + titulo + ")";
+            string linea = AbrirYEsperar(a, ms);
+            IntPtr h = IntPtr.Zero;
+            try { if (ultimaVentana != null) h = new IntPtr(ultimaVentana.Current.NativeWindowHandle); } catch { }
+            bool alFrente = false;
+            if (h != IntPtr.Zero)
+            {
+                alFrente = TraerAlFrente(h);
+                Thread.Sleep(250);
+                alFrente = alFrente && GetForegroundWindow() == h;
+            }
+            if (alFrente) return linea + " y quedo al frente";
+            return linea + "; todavia no esta al frente (el paso siguiente la trae)";
         }
 
         internal static AutomationElement EsperarVentana(string nombre, int ms)
@@ -3730,7 +3756,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             {
                 string t = pa.texto == null ? "" : pa.texto;
                 if (t.IndexOf("{texto}") >= 0) t = t.Replace("{texto}", texto == null ? "" : texto);
-                if (pa.tipo == "abrir") return Programa.AbrirApp(pa.app);
+                if (pa.tipo == "abrir") return Programa.AbrirApp(pa.app, Math.Max(5, pa.segundos) * 1000);
                 if (pa.tipo == "pulsar") return Programa.UiaPulsar(pa.control, pa.ventana);
                 if (pa.tipo == "teclas") return Programa.Teclas(pa.teclas);
                 if (pa.tipo == "teclear")
@@ -3762,8 +3788,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (pa.tipo == "enfocar")
                 {
                     string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;
-                    AutomationElement w = Programa.EsperarVentana(nombre, Math.Max(3, pa.segundos) * 1000);
-                    if (w == null) throw new Exception("no aparecio la ventana " + nombre);
+                    string tituloF, procF, vistoF; long espF;
+                    IntPtr hF = Programa.EsperarVentanaDeApp(Programa.ExeDeApp(nombre), nombre, Math.Max(3, pa.segundos) * 1000, out tituloF, out procF, out vistoF, out espF);
+                    AutomationElement w = null;
+                    if (hF != IntPtr.Zero) { try { w = AutomationElement.FromHandle(hF); } catch { } }
+                    if (w == null) throw new Exception("espere " + (espF / 1000) + " s y no aparecio la ventana \"" + nombre + "\"; las que vi: " + (vistoF.Length == 0 ? "ninguna" : vistoF));
                     Programa.ultimaVentana = w;
                     IntPtr hw = IntPtr.Zero;
                     try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }

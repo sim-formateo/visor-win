@@ -1,353 +1,362 @@
 {
-  "generado": "2026-12-18",
-  "nota": "Recetas armadas desde la documentacion oficial del fabricante, con la URL citada. probada=false significa que todavia no se ha corrido completa en una maquina con la aplicacion instalada; el agente la ejecuta pero la anuncia como sin probar.",
-  "recetas": [
+ "generado": "2026-12-18",
+ "nota": "Recetas armadas desde la documentacion oficial del fabricante, con la URL citada. probada=false significa que todavia no se ha corrido completa en una maquina con la aplicacion instalada; el agente la ejecuta pero la anuncia como sin probar.",
+ "recetas": [
+  {
+   "id": "word-documento-nuevo",
+   "app": "Word",
+   "titulo": "Crear un documento en blanco en Word y escribir texto",
+   "fuente": "https://support.microsoft.com/es-es/word/training/create-a-document-in-word",
+   "probada": false,
+   "disparadores": [
+    "documento nuevo",
+    "documento en blanco",
+    "documento de word",
+    "crear un documento"
+   ],
+   "pasos": [
     {
-      "id": "word-documento-nuevo",
-      "app": "Word",
-      "titulo": "Crear un documento en blanco en Word y escribir texto",
-      "fuente": "https://support.microsoft.com/es-es/word/training/create-a-document-in-word",
-      "probada": false,
-      "disparadores": [
-        "documento nuevo",
-        "documento en blanco",
-        "documento de word",
-        "crear un documento"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Abrir Word",
-          "tipo": "abrir",
-          "app": "Word",
-          "ventana": "Word",
-          "segundos": 25,
-          "probado": true,
-          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
-        },
-        {
-          "n": 2,
-          "que": "Elegir Documento en blanco en la pantalla de inicio",
-          "tipo": "pulsar",
-          "control": "Documento en blanco",
-          "ventana": "Word",
-          "segundos": 12,
-          "opcional": true,
-          "probado": true,
-          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
-        },
-        {
-          "n": 3,
-          "que": "Quedar en la ventana del documento con la hoja lista",
-          "tipo": "enfocar",
-          "ventana": "Documento",
-          "titulo": "Documento",
-          "segundos": 25,
-          "probado": false,
-          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8",
-          "causa": "la ventana de la pantalla de inicio de Word se titula 'Documento5 - Word' y contiene la palabra 'Documento', asi que el paso la dio por buena. Hay que exigir que la ventana NO muestre la galeria de plantillas y que sea la ventana al frente."
-        },
-        {
-          "n": 4,
-          "que": "Escribir el texto en la hoja",
-          "tipo": "teclear",
-          "texto": "{texto}",
-          "ventana": "Documento",
-          "segundos": 10,
-          "probado": false,
-          "causa": "escribio y su verificacion leyo el texto en la pantalla de inicio, no en un documento abierto. La verificacion tiene que leer la ventana al frente y comprobar que hay hoja."
-        }
-      ],
-      "probado_en": "2026-12-18 19:53, DESKTOP-U4U1AEP, agente 2.1.10 (intento fallido)",
-      "resultado": "18dic 20:26 — NO probada en el runner: en la maquina del flujo de compilacion no hay Word instalado, asi que la receta se detiene en el paso 1 diciendo que no encuentra Word (que es lo correcto y no un verde falso). Donde si se puede probar: en una maquina con Word instalado y abierto en su pantalla de inicio, con la sesion desbloqueada. El paso 4 solo cuenta como probado si la captura muestra el texto en la hoja del documento, no en la ventana.",
-      "probada_en": "",
-      "probar_en": "maquina con Word instalado, sesion desbloqueada, Word cerrado antes de empezar"
+     "n": 1,
+     "que": "Abrir Word",
+     "tipo": "abrir",
+     "app": "Word",
+     "ventana": "Word",
+     "segundos": 25,
+     "probado": true,
+     "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
     },
     {
-      "id": "word-guardar",
-      "app": "Word",
-      "titulo": "Guardar el documento de Word con un nombre",
-      "fuente": "https://support.microsoft.com/es-es/word/training/save-a-document",
-      "probada": false,
-      "disparadores": [
-        "guardar el documento",
-        "guardar documento",
-        "guardar en word"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Estar en la ventana del documento",
-          "tipo": "enfocar",
-          "ventana": "Documento",
-          "titulo": "Documento",
-          "segundos": 15
-        },
-        {
-          "n": 2,
-          "que": "Pedir guardar (Ctrl+G en Office en espanol)",
-          "tipo": "teclas",
-          "teclas": "ctrl+g",
-          "segundos": 8
-        },
-        {
-          "n": 3,
-          "que": "Elegir donde guardar",
-          "tipo": "enfocar",
-          "ventana": "Guardar como",
-          "segundos": 15,
-          "opcional": true
-        },
-        {
-          "n": 4,
-          "que": "Escribir el nombre del archivo",
-          "tipo": "teclear",
-          "texto": "{texto}",
-          "ventana": "Guardar como",
-          "segundos": 10,
-          "opcional": true
-        },
-        {
-          "n": 5,
-          "que": "Confirmar con Enter",
-          "tipo": "teclas",
-          "teclas": "enter",
-          "segundos": 8
-        },
-        {
-          "n": 6,
-          "que": "El documento queda guardado, sin el aviso de guardar",
-          "tipo": "esperar",
-          "segundos": 3
-        }
-      ]
+     "n": 2,
+     "que": "Traer la ventana de Word al frente",
+     "tipo": "enfocar",
+     "ventana": "Word",
+     "segundos": 25,
+     "probado": false,
+     "causa": "antes iba pegado al paso de abrir, y abrir se quedaba con la ventana de carga de Word: el parentesis vacio de \"abri Word () pero no logre ponerla al frente\""
     },
     {
-      "id": "word-abrir-archivo",
-      "app": "Word",
-      "titulo": "Abrir un archivo de Word que ya existe",
-      "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
-      "probada": false,
-      "disparadores": [
-        "abrir un archivo de word",
-        "abrir el documento",
-        "abrir documento existente"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Abrir Word",
-          "tipo": "abrir",
-          "app": "Word",
-          "ventana": "Word",
-          "segundos": 25
-        },
-        {
-          "n": 2,
-          "que": "Pedir abrir archivo (Ctrl+A en Office en espanol)",
-          "tipo": "teclas",
-          "teclas": "ctrl+a",
-          "segundos": 8
-        },
-        {
-          "n": 3,
-          "que": "Aparece el cuadro de abrir",
-          "tipo": "enfocar",
-          "ventana": "Abrir",
-          "segundos": 15
-        },
-        {
-          "n": 4,
-          "que": "Escribir la ruta del archivo",
-          "tipo": "teclear",
-          "texto": "{texto}",
-          "ventana": "Abrir",
-          "segundos": 10
-        },
-        {
-          "n": 5,
-          "que": "Confirmar con Enter",
-          "tipo": "teclas",
-          "teclas": "enter",
-          "segundos": 10
-        },
-        {
-          "n": 6,
-          "que": "Queda abierta la ventana del documento",
-          "tipo": "enfocar",
-          "ventana": "Documento",
-          "segundos": 25
-        }
-      ]
+     "n": 3,
+     "que": "Elegir Documento en blanco en la pantalla de inicio",
+     "tipo": "pulsar",
+     "control": "Documento en blanco",
+     "ventana": "Word",
+     "segundos": 12,
+     "opcional": true,
+     "probado": true,
+     "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
     },
     {
-      "id": "excel-libro-nuevo",
-      "app": "Excel",
-      "titulo": "Crear un libro en blanco en Excel y escribir en una celda",
-      "fuente": "https://support.microsoft.com/es-es/excel/basic-tasks-in-excel",
-      "probada": false,
-      "disparadores": [
-        "libro nuevo",
-        "libro en blanco",
-        "hoja de excel",
-        "crear un libro"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Abrir Excel",
-          "tipo": "abrir",
-          "app": "Excel",
-          "ventana": "Excel",
-          "segundos": 25
-        },
-        {
-          "n": 2,
-          "que": "Elegir Libro en blanco",
-          "tipo": "pulsar",
-          "control": "Libro en blanco",
-          "ventana": "Excel",
-          "segundos": 12,
-          "opcional": true
-        },
-        {
-          "n": 3,
-          "que": "Quedar en la hoja con la celda A1 activa",
-          "tipo": "enfocar",
-          "ventana": "Libro",
-          "titulo": "Libro",
-          "segundos": 25
-        },
-        {
-          "n": 4,
-          "que": "Escribir el texto en la celda activa",
-          "tipo": "teclear",
-          "texto": "{texto}",
-          "ventana": "Libro",
-          "segundos": 10
-        }
-      ],
-      "resultado": "Sin probar en maquina con Excel."
+     "n": 4,
+     "que": "Quedar en la ventana del documento con la hoja lista",
+     "tipo": "enfocar",
+     "ventana": "Documento",
+     "titulo": "Documento",
+     "segundos": 25,
+     "probado": false,
+     "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8",
+     "causa": "la ventana de la pantalla de inicio de Word se titula 'Documento5 - Word' y contiene la palabra 'Documento', asi que el paso la dio por buena. Hay que exigir que la ventana NO muestre la galeria de plantillas y que sea la ventana al frente."
     },
     {
-      "id": "windows-cerrar-aviso",
-      "app": "Windows",
-      "titulo": "Cerrar un aviso que estorba en el camino",
-      "fuente": "https://support.microsoft.com/es-es/windows",
-      "probada": false,
-      "nivel": 1,
-      "disparadores": [
-        "cerrar el aviso",
-        "quitar el aviso",
-        "cerrar el dialogo",
-        "quitar la ventana de novedades"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Buscar el boton de cerrar del aviso",
-          "tipo": "pulsar",
-          "control": "Cerrar",
-          "segundos": 6,
-          "opcional": true,
-          "nivel": 1
-        },
-        {
-          "n": 2,
-          "que": "Si no hay Cerrar, probar Aceptar",
-          "tipo": "pulsar",
-          "control": "Aceptar",
-          "segundos": 6,
-          "opcional": true,
-          "nivel": 1
-        },
-        {
-          "n": 3,
-          "que": "Si no, probar Ahora no o Mas tarde",
-          "tipo": "pulsar",
-          "control": "Ahora no",
-          "segundos": 6,
-          "opcional": true,
-          "nivel": 1
-        }
-      ]
-    },
-    {
-      "id": "windows-guardar-cambios",
-      "app": "Windows",
-      "titulo": "Responder al aviso de guardar cambios",
-      "fuente": "https://support.microsoft.com/es-es/windows",
-      "probada": false,
-      "nivel": 1,
-      "disparadores": [
-        "guardar los cambios",
-        "aviso de guardar",
-        "quieres guardar"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Esperar a que aparezca el aviso de guardar",
-          "tipo": "esperar",
-          "segundos": 4
-        },
-        {
-          "n": 2,
-          "que": "Pulsar Guardar, que es lo que se pidio",
-          "tipo": "pulsar",
-          "control": "Guardar",
-          "segundos": 8,
-          "nivel": 1
-        }
-      ]
-    },
-    {
-      "id": "word-primera-vez",
-      "app": "Word",
-      "titulo": "Pasar la pantalla de inicio y el aviso de licencia la primera vez",
-      "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
-      "probada": false,
-      "nivel": 1,
-      "disparadores": [
-        "primera vez word",
-        "aviso de licencia",
-        "pantalla de inicio de word"
-      ],
-      "pasos": [
-        {
-          "n": 1,
-          "que": "Abrir Word",
-          "tipo": "abrir",
-          "app": "Word",
-          "ventana": "Word",
-          "segundos": 25
-        },
-        {
-          "n": 2,
-          "que": "Aceptar el aviso de licencia o privacidad si aparece",
-          "tipo": "pulsar",
-          "control": "Aceptar",
-          "ventana": "Word",
-          "segundos": 10,
-          "opcional": true,
-          "nivel": 1
-        },
-        {
-          "n": 3,
-          "que": "Elegir Documento en blanco en la pantalla de inicio",
-          "tipo": "pulsar",
-          "control": "Documento en blanco",
-          "ventana": "Word",
-          "segundos": 12,
-          "opcional": true,
-          "nivel": 1
-        }
-      ]
+     "n": 5,
+     "que": "Escribir el texto en la hoja",
+     "tipo": "teclear",
+     "texto": "{texto}",
+     "ventana": "Documento",
+     "segundos": 10,
+     "probado": false,
+     "causa": "escribio y su verificacion leyo el texto en la pantalla de inicio, no en un documento abierto. La verificacion tiene que leer la ventana al frente y comprobar que hay hoja."
     }
-  ],
-  "niveles": {
-    "1": "actua solo: cerrar dialogos y avisos que estorban, quitar novedades y publicidad, abrir y cerrar programas, navegar menus, escribir en un documento, guardar lo que ya se pidio, desplazarse",
-    "2": "pregunta y se detiene: borrar cualquier cosa, enviar algo a alguien, instalar o desinstalar, cuentas, contrasenas, permisos o privacidad, dinero, y cerrar algo con cambios sin guardar",
-    "3": "lo abierto es del usuario: un documento o ventana con trabajo suyo no se cierra ni se mueve aunque estorbe; si estorba se minimiza o se mueve"
+   ],
+   "probado_en": "2026-12-18 19:53, DESKTOP-U4U1AEP, agente 2.1.10 (intento fallido)",
+   "resultado": "18dic 20:26 — NO probada en el runner: en la maquina del flujo de compilacion no hay Word instalado, asi que la receta se detiene en el paso 1 diciendo que no encuentra Word (que es lo correcto y no un verde falso). Donde si se puede probar: en una maquina con Word instalado y abierto en su pantalla de inicio, con la sesion desbloqueada. El paso 4 solo cuenta como probado si la captura muestra el texto en la hoja del documento, no en la ventana.",
+   "probada_en": "",
+   "probar_en": "maquina con Word instalado, sesion desbloqueada, Word cerrado antes de empezar"
+  },
+  {
+   "id": "word-guardar",
+   "app": "Word",
+   "titulo": "Guardar el documento de Word con un nombre",
+   "fuente": "https://support.microsoft.com/es-es/word/training/save-a-document",
+   "probada": false,
+   "disparadores": [
+    "guardar el documento",
+    "guardar documento",
+    "guardar en word"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Estar en la ventana del documento",
+     "tipo": "enfocar",
+     "ventana": "Documento",
+     "titulo": "Documento",
+     "segundos": 15
+    },
+    {
+     "n": 2,
+     "que": "Pedir guardar (Ctrl+G en Office en espanol)",
+     "tipo": "teclas",
+     "teclas": "ctrl+g",
+     "segundos": 8
+    },
+    {
+     "n": 3,
+     "que": "Elegir donde guardar",
+     "tipo": "enfocar",
+     "ventana": "Guardar como",
+     "segundos": 15,
+     "opcional": true
+    },
+    {
+     "n": 4,
+     "que": "Escribir el nombre del archivo",
+     "tipo": "teclear",
+     "texto": "{texto}",
+     "ventana": "Guardar como",
+     "segundos": 10,
+     "opcional": true
+    },
+    {
+     "n": 5,
+     "que": "Confirmar con Enter",
+     "tipo": "teclas",
+     "teclas": "enter",
+     "segundos": 8
+    },
+    {
+     "n": 6,
+     "que": "El documento queda guardado, sin el aviso de guardar",
+     "tipo": "esperar",
+     "segundos": 3
+    }
+   ]
+  },
+  {
+   "id": "word-abrir-archivo",
+   "app": "Word",
+   "titulo": "Abrir un archivo de Word que ya existe",
+   "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
+   "probada": false,
+   "disparadores": [
+    "abrir un archivo de word",
+    "abrir el documento",
+    "abrir documento existente"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Abrir Word",
+     "tipo": "abrir",
+     "app": "Word",
+     "ventana": "Word",
+     "segundos": 25
+    },
+    {
+     "n": 2,
+     "que": "Pedir abrir archivo (Ctrl+A en Office en espanol)",
+     "tipo": "teclas",
+     "teclas": "ctrl+a",
+     "segundos": 8
+    },
+    {
+     "n": 3,
+     "que": "Aparece el cuadro de abrir",
+     "tipo": "enfocar",
+     "ventana": "Abrir",
+     "segundos": 15
+    },
+    {
+     "n": 4,
+     "que": "Escribir la ruta del archivo",
+     "tipo": "teclear",
+     "texto": "{texto}",
+     "ventana": "Abrir",
+     "segundos": 10
+    },
+    {
+     "n": 5,
+     "que": "Confirmar con Enter",
+     "tipo": "teclas",
+     "teclas": "enter",
+     "segundos": 10
+    },
+    {
+     "n": 6,
+     "que": "Queda abierta la ventana del documento",
+     "tipo": "enfocar",
+     "ventana": "Documento",
+     "segundos": 25
+    }
+   ]
+  },
+  {
+   "id": "excel-libro-nuevo",
+   "app": "Excel",
+   "titulo": "Crear un libro en blanco en Excel y escribir en una celda",
+   "fuente": "https://support.microsoft.com/es-es/excel/basic-tasks-in-excel",
+   "probada": false,
+   "disparadores": [
+    "libro nuevo",
+    "libro en blanco",
+    "hoja de excel",
+    "crear un libro"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Abrir Excel",
+     "tipo": "abrir",
+     "app": "Excel",
+     "ventana": "Excel",
+     "segundos": 25
+    },
+    {
+     "n": 2,
+     "que": "Elegir Libro en blanco",
+     "tipo": "pulsar",
+     "control": "Libro en blanco",
+     "ventana": "Excel",
+     "segundos": 12,
+     "opcional": true
+    },
+    {
+     "n": 3,
+     "que": "Quedar en la hoja con la celda A1 activa",
+     "tipo": "enfocar",
+     "ventana": "Libro",
+     "titulo": "Libro",
+     "segundos": 25
+    },
+    {
+     "n": 4,
+     "que": "Escribir el texto en la celda activa",
+     "tipo": "teclear",
+     "texto": "{texto}",
+     "ventana": "Libro",
+     "segundos": 10
+    }
+   ],
+   "resultado": "Sin probar en maquina con Excel."
+  },
+  {
+   "id": "windows-cerrar-aviso",
+   "app": "Windows",
+   "titulo": "Cerrar un aviso que estorba en el camino",
+   "fuente": "https://support.microsoft.com/es-es/windows",
+   "probada": false,
+   "nivel": 1,
+   "disparadores": [
+    "cerrar el aviso",
+    "quitar el aviso",
+    "cerrar el dialogo",
+    "quitar la ventana de novedades"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Buscar el boton de cerrar del aviso",
+     "tipo": "pulsar",
+     "control": "Cerrar",
+     "segundos": 6,
+     "opcional": true,
+     "nivel": 1
+    },
+    {
+     "n": 2,
+     "que": "Si no hay Cerrar, probar Aceptar",
+     "tipo": "pulsar",
+     "control": "Aceptar",
+     "segundos": 6,
+     "opcional": true,
+     "nivel": 1
+    },
+    {
+     "n": 3,
+     "que": "Si no, probar Ahora no o Mas tarde",
+     "tipo": "pulsar",
+     "control": "Ahora no",
+     "segundos": 6,
+     "opcional": true,
+     "nivel": 1
+    }
+   ]
+  },
+  {
+   "id": "windows-guardar-cambios",
+   "app": "Windows",
+   "titulo": "Responder al aviso de guardar cambios",
+   "fuente": "https://support.microsoft.com/es-es/windows",
+   "probada": false,
+   "nivel": 1,
+   "disparadores": [
+    "guardar los cambios",
+    "aviso de guardar",
+    "quieres guardar"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Esperar a que aparezca el aviso de guardar",
+     "tipo": "esperar",
+     "segundos": 4
+    },
+    {
+     "n": 2,
+     "que": "Pulsar Guardar, que es lo que se pidio",
+     "tipo": "pulsar",
+     "control": "Guardar",
+     "segundos": 8,
+     "nivel": 1
+    }
+   ]
+  },
+  {
+   "id": "word-primera-vez",
+   "app": "Word",
+   "titulo": "Pasar la pantalla de inicio y el aviso de licencia la primera vez",
+   "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
+   "probada": false,
+   "nivel": 1,
+   "disparadores": [
+    "primera vez word",
+    "aviso de licencia",
+    "pantalla de inicio de word"
+   ],
+   "pasos": [
+    {
+     "n": 1,
+     "que": "Abrir Word",
+     "tipo": "abrir",
+     "app": "Word",
+     "ventana": "Word",
+     "segundos": 25
+    },
+    {
+     "n": 2,
+     "que": "Aceptar el aviso de licencia o privacidad si aparece",
+     "tipo": "pulsar",
+     "control": "Aceptar",
+     "ventana": "Word",
+     "segundos": 10,
+     "opcional": true,
+     "nivel": 1
+    },
+    {
+     "n": 3,
+     "que": "Elegir Documento en blanco en la pantalla de inicio",
+     "tipo": "pulsar",
+     "control": "Documento en blanco",
+     "ventana": "Word",
+     "segundos": 12,
+     "opcional": true,
+     "nivel": 1
+    }
+   ]
   }
+ ],
+ "niveles": {
+  "1": "actua solo: cerrar dialogos y avisos que estorban, quitar novedades y publicidad, abrir y cerrar programas, navegar menus, escribir en un documento, guardar lo que ya se pidio, desplazarse",
+  "2": "pregunta y se detiene: borrar cualquier cosa, enviar algo a alguien, instalar o desinstalar, cuentas, contrasenas, permisos o privacidad, dinero, y cerrar algo con cambios sin guardar",
+  "3": "lo abierto es del usuario: un documento o ventana con trabajo suyo no se cierra ni se mueve aunque estorbe; si estorba se minimiza o se mueve"
+ }
 }

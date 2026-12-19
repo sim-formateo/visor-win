@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
+using System.Threading;
+using System.Windows.Automation;
+
+// Visor - encontrar la ventana de un programa que acaba de arrancar.
+//
+// El fallo que esto arregla, visto en su maquina con Word: la orden "abre Word y escribe"
+// decia "abri Word () pero no logre ponerla al frente". El parentesis vacio era el dato:
+// el agente se quedo con una ventana que estaba apareciendo (la de carga de Word) y que un
+// instante despues ya no existia. Sin ventana no hay titulo, sin titulo no hay handle, y
+// sin handle no se puede traer al frente.
+//
+// Lo que se hace ahora:
+//   - se busca por PROCESO, no solo por titulo: su documento puede llamarse distinto,
+//   - se espera a que la ventana exista de verdad: handle valido, titulo no vacio, visible,
+//     y la misma ventana en dos vueltas seguidas (asi se descarta la pantalla de carga),
+//   - con tope de tiempo, y si no aparece se dice cuanto se espero y que ventanas se vieron,
+//   - traer al frente es un paso aparte, y se comprueba que de verdad quedo al frente.
+namespace Visor
+{
+    static partial class Programa
+    {
+        internal struct VentanaVista
+        {
+            public IntPtr Handle;
+            public string Titulo;
+            public string Proceso;
+        }
+
+        // Todas las ventanas de nivel superior que se ven y tienen titulo.
+        internal static List<VentanaVista> VentanasVisibles()
+        {
+            List<VentanaVista> lista = new List<VentanaVista>();
+            int yo = Process.GetCurrentProcess().Id;
+            EnumWindowsProc proc = delegate(IntPtr h, IntPtr l)
+            {
+                try
+                {
+                    if (!IsWindowVisible(h)) return true;
+                    if (GetWindowTextLength(h) == 0) return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if ((int)pid == yo) return true;
+                    string titulo = TituloDe(h);
+                    string proceso = "";
+                    try { proceso = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                    VentanaVista v = new VentanaVista();
+                    v.Handle = h; v.Titulo = titulo; v.Proceso = proceso;
+                    lista.Add(v);
+                }
+                catch { }
+                return true;
+            };
+            try { EnumWindows(proc, IntPtr.Zero); } catch { }
+            return lista;
+        }
+
+        static string TituloDe(IntPtr h)
+        {
+            try
+            {
+                int n = GetWindowTextLength(h);
+                if (n <= 0) return "";
+                StringBuilder sb = new StringBuilder(n + 2);
+                GetWindowText(h, sb, sb.Capacity);
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        // La ventana de ese programa: primero por proceso (WINWORD, EXCEL...), despues por
+        // titulo. Nunca devuelve una ventana sin handle ni sin titulo.
+        internal static IntPtr BuscarVentanaDeApp(string exe, string nombre, out string titulo, out string proceso)
+        {
+            titulo = ""; proceso = "";
+            List<VentanaVista> vs = VentanasVisibles();
+            IntPtr porProceso = IntPtr.Zero;
+            int mejorTitulo = 0;
+            IntPtr porTitulo = IntPtr.Zero;
+            for (int i = 0; i < vs.Count; i++)
+            {
+                VentanaVista v = vs[i];
+                if (v.Handle == IntPtr.Zero || string.IsNullOrEmpty(v.Titulo)) continue;
+                if (!string.IsNullOrEmpty(exe) && string.Equals(v.Proceso, exe, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (porProceso == IntPtr.Zero) { porProceso = v.Handle; titulo = v.Titulo; proceso = v.Proceso; }
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(nombre))
+                {
+                    int p = Puntaje(v.Titulo, nombre);
+                    if (p > mejorTitulo && p >= 45) { mejorTitulo = p; porTitulo = v.Handle; }
+                }
+            }
+            if (porProceso != IntPtr.Zero) return porProceso;
+            if (porTitulo != IntPtr.Zero)
+            {
+                for (int i = 0; i < vs.Count; i++)
+                    if (vs[i].Handle == porTitulo) { titulo = vs[i].Titulo; proceso = vs[i].Proceso; break; }
+                return porTitulo;
+            }
+            return IntPtr.Zero;
+        }
+
+        // Espera a que la ventana exista de verdad. La misma ventana tiene que verse en dos
+        // vueltas seguidas: asi no se agarra la pantalla de carga que desaparece.
+        internal static IntPtr EsperarVentanaDeApp(string exe, string nombre, int ms, out string titulo, out string proceso, out string visto, out long esperadoMs)
+        {
+            titulo = ""; proceso = ""; visto = "";
+            DateTime t0 = DateTime.Now;
+            DateTime tope = t0.AddMilliseconds(ms);
+            IntPtr anterior = IntPtr.Zero;
+            DateTime desde = DateTime.MinValue;
+            List<string> titulosVistos = new List<string>();
+            while (DateTime.Now < tope)
+            {
+                string t, pr;
+                IntPtr h = BuscarVentanaDeApp(exe, nombre, out t, out pr);
+                if (h != IntPtr.Zero)
+                {
+                    if (h == anterior && (DateTime.Now - desde).TotalMilliseconds >= 400)
+                    {
+                        titulo = t; proceso = pr;
+                        esperadoMs = (long)(DateTime.Now - t0).TotalMilliseconds;
+                        return h;
+                    }
+                    if (h != anterior) { anterior = h; desde = DateTime.Now; }
+                }
+                List<VentanaVista> vs = VentanasVisibles();
+                for (int i = 0; i < vs.Count && titulosVistos.Count < 12; i++)
+                {
+                    string linea = vs[i].Titulo + (string.IsNullOrEmpty(vs[i].Proceso) ? "" : " [" + vs[i].Proceso + "]");
+                    if (!titulosVistos.Contains(linea)) titulosVistos.Add(linea);
+                }
+                Thread.Sleep(200);
+            }
+            esperadoMs = (long)(DateTime.Now - t0).TotalMilliseconds;
+            visto = string.Join(", ", titulosVistos.ToArray());
+            return IntPtr.Zero;
+        }
+
+        // Abrir sin traer al frente: lanzar y esperar a que la ventana exista.
+        // Devolver la linea que va al registro, con el titulo de verdad.
+        internal static string AbrirYEsperar(App a, int ms)
+        {
+            Process p = null;
+            if (a.aumid) p = Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
+            else p = Process.Start(a.ruta);
+            string titulo, proceso, visto;
+            long esperado;
+            IntPtr h = EsperarVentanaDeApp(ExeDeApp(a.nombre), a.nombre, ms, out titulo, out proceso, out visto, out esperado);
+            if (h == IntPtr.Zero)
+                throw new Exception("abrí " + a.nombre + " y esperé " + (esperado / 1000) + " s, pero no apareció su ventana. " +
+                    "Las ventanas que vi: " + (visto.Length == 0 ? "ninguna" : visto));
+            AutomationElement w = null;
+            try { w = AutomationElement.FromHandle(h); } catch { }
+            if (w == null)
+                throw new Exception("la ventana de " + a.nombre + " apareció (\"" + titulo + "\") pero no la pude leer");
+            ultimaVentana = w;
+            return "abrí " + a.nombre + " (\"" + titulo + "\") en " + esperado + " ms";
+        }
+
+        // Prueba del camino completo sin depender de Word: se abre el Bloc de notas, se
+        // comprueba que la ventana se encuentra por proceso, se trae al frente, se escribe
+        // "LUIS" y "Paco" y se lee de vuelta para ver que las mayusculas y minusculas
+        // quedaron como venian. Y se prueba el caso de una ventana que no aparece, para ver
+        // que dice cuanto espero y que ventanas vio.
+        internal static int PruebaAbrir()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("PRUEBA ABRIR " + DateTime.Now.ToString("s"));
+            int fallos = 0;
+            try
+            {
+                App a = Resolver("bloc de notas");
+                if (a == null) a = Resolver("notepad");
+                if (a == null)
+                {
+                    sb.AppendLine("FALLO no encuentro el Bloc de notas en esta maquina");
+                    fallos++;
+                }
+                else
+                {
+                    string linea = "";
+                    try { linea = AbrirApp("bloc de notas"); }
+                    catch (Exception e) { linea = "FALLO " + e.Message; fallos++; }
+                    sb.AppendLine("abrir: " + linea);
+
+                    // La ventana se encontro por proceso y tiene titulo.
+                    string titulo, proceso, visto; long esperado;
+                    IntPtr h = EsperarVentanaDeApp(ExeDeApp(a.nombre), a.nombre, 10000, out titulo, out proceso, out visto, out esperado);
+                    if (h == IntPtr.Zero) { sb.AppendLine("FALLO no encontre la ventana del Bloc: vi " + visto); fallos++; }
+                    else sb.AppendLine("ok    ventana encontrada por proceso: \"" + titulo + "\" [" + proceso + "] en " + esperado + " ms");
+
+                    // Traerla al frente y comprobar que quedo al frente.
+                    bool alFrente = false;
+                    if (h != IntPtr.Zero)
+                    {
+                        alFrente = TraerAlFrente(h);
+                        Thread.Sleep(300);
+                        alFrente = alFrente && GetForegroundWindow() == h;
+                        sb.AppendLine((alFrente ? "ok    " : "FALLO ") + "quedo al frente");
+                        if (!alFrente) fallos++;
+                    }
+
+                    // Escribir respetando mayusculas y minusculas.
+                    if (alFrente)
+                    {
+                        string texto = "LUIS mayúsculas y Paco en minúsculas";
+                        string hecho = UiaEscribir2(texto, "", "bloc de notas");
+                        sb.AppendLine("escribir: " + hecho);
+                        string leido = "";
+                        try
+                        {
+                            AutomationElement w = AutomationElement.FromHandle(h);
+                            AutomationElement campo = BuscarPorTipo(w, ControlType.Edit);
+                            object tp;
+                            if (campo != null && campo.TryGetCurrentPattern(TextPattern.Pattern, out tp))
+                                leido = ((TextPattern)tp).DocumentRange.GetText(400);
+                        }
+                        catch { }
+                        if (leido.Length == 0)
+                        {
+                            // Sin TextPattern se lee con el OCR del visor, que ya esta probado.
+                            string error; long ms; System.Drawing.Rectangle zona;
+                            leido = OcrDeVentana("bloc de notas", out error, out ms, out zona, null);
+                        }
+                        sb.AppendLine("leido: \"" + (leido == null ? "" : leido.Trim()) + "\"");
+                        bool luis = leido != null && leido.IndexOf("LUIS") >= 0;
+                        bool paco = leido != null && leido.IndexOf("Paco") >= 0;
+                        bool minus = leido != null && leido.IndexOf("mayúsculas") >= 0;
+                        sb.AppendLine((luis ? "ok    " : "FALLO ") + "LUIS quedo en mayusculas");
+                        sb.AppendLine((paco ? "ok    " : "FALLO ") + "Paco quedo con mayuscula inicial");
+                        sb.AppendLine((minus ? "ok    " : "FALLO ") + "las tildes se respetaron");
+                        if (!luis || !paco) fallos++;
+                    }
+
+                    try
+                    {
+                        IntPtr cierre = h;
+                        if (cierre != IntPtr.Zero) SendMessage(cierre, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    }
+                    catch { }
+                }
+
+                // Caso malo: una ventana que no va a aparecer. Tiene que decir cuanto espero
+                // y que ventanas vio, no un parentesis vacio.
+                string tit, proc, vis; long esp;
+                IntPtr nada = EsperarVentanaDeApp("no-existe-este-programa", "programa que no existe", 1500, out tit, out proc, out vis, out esp);
+                if (nada != IntPtr.Zero) { sb.AppendLine("FALLO encontro una ventana de un programa que no existe"); fallos++; }
+                else if (vis.Length == 0) { sb.AppendLine("FALLO no dijo que ventanas vio"); fallos++; }
+                else sb.AppendLine("ok    con un programa que no existe dijo cuanto espero (" + esp + " ms) y vio: " + (vis.Length > 160 ? vis.Substring(0, 160) + "..." : vis));
+            }
+            catch (Exception e)
+            {
+                sb.AppendLine("FALLO la prueba de abrir: " + e.Message);
+                fallos++;
+            }
+            sb.AppendLine(fallos == 0 ? "PRUEBA ABRIR OK" : ("PRUEBA ABRIR FALLOS " + fallos));
+            try { System.IO.File.WriteAllText(System.IO.Path.Combine(Carpeta, "prueba-abrir.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetWindowText(IntPtr h, StringBuilder texto, int max);
+    }
+}
