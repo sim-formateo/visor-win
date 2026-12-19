@@ -36,7 +36,7 @@ function render(){
       else if(a.sesion==='bloqueada'){ses='<span class="pill aviso">sesion bloqueada</span>'}
       else if(a.sesion==='abierta'){ses='<span class="pill">sesion abierta</span>'}
       var olv=a.online?'':'<button class="pill btn-mini" data-olvidar="'+esc(a.id)+'">olvidar</button>';
-      var act=a.online?'<button class="pill btn-mini" data-actualizar="'+esc(a.id)+'">actualizar</button>':'';
+      var act=a.online?'<button class="pill btn-mini" data-actualizar="'+esc(a.id)+'">Actualizar</button>':'';
       return '<div class="maq"><div style="min-width:0"><div style="font-size:13px">'+esc(a.name)+'</div><div class="small">'+esc(a.os||'')+(a.ver?' - v'+esc(a.ver):'')+'</div>'+(a.log&&a.log.length?'<div class="small" style="opacity:.65;font-size:11px">consola: '+esc(a.log[a.log.length-1].l)+'</div>':'')+'</div><div style="display:flex;gap:6px;align-items:center">'+ses+'<span class="pill '+cls+'">'+est+'</span>'+act+olv+'<button class="pill btn-mini" data-pausar="'+esc(a.id)+'" data-valor="'+(a.paused?0:1)+'">'+acc+'</button></div></div>'
     }).join('');
     var bs=$('agents').querySelectorAll('[data-pausar]');
@@ -59,7 +59,7 @@ function render(){
   if(ords.length){
     $('orders').innerHTML=ords.map(function(o){
       var st=(o.steps||[]).map(function(s){var txt=String(s.text||'');if(txt.indexOf('Controlador no v')>=0||txt.indexOf('BitBlt')>=0){txt='sin pantalla: reconecta el Escritorio Remoto o espera el traspaso a la consola'}return '<div class="step"><div class="n">'+esc(s.n)+'</div><div style="min-width:0"><div>'+esc(txt)+'</div>'+(s.cap?'<div><img class="cap" src="/cap/'+esc(s.cap)+'"><div class="small" style="display:flex;gap:8px;margin-top:4px"><a class="pill btn-mini" href="/cap/'+esc(s.cap)+'" download="captura-'+esc(s.n)+'.jpg">guardar</a><button class="pill btn-mini" data-compartir="/cap/'+esc(s.cap)+'" data-n="'+esc(s.n)+'">compartir</button></div></div>':'')+'</div></div>'}).join('');
-      var stTxt={'queued':'en espera','running':'ejecutando','done':'listo','error':'falló','vencida':'venció'}[o.status]||esc(o.status);
+      var stTxt={'queued':'en espera','running':'ejecutando','done':'listo','error':'falló','vencida':'venció','ok':'listo'}[o.status]||esc(o.status);
       return '<div class="ord"><h3><span>'+esc(o.action)+'</span><span class="pill '+(o.status==='done'?'on':'')+'">'+stTxt+'</span></h3><div class="small">'+esc(o.prompt||'')+'</div>'+st+'</div>'
     }).join('')
   }else{
