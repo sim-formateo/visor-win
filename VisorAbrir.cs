@@ -243,15 +243,24 @@ namespace Visor
                         f.Controls.Add(tb);
                         f.Show();
                         f.Activate();
-                        tb.Focus();
                         Thread.Sleep(500);
-                        TeclearTexto(texto);
-                        Thread.Sleep(700);
+                        // Camino que no necesita foco ni teclado: el mismo que usa el agente
+                        // cuando el campo expone patron de valor.
+                        string como = "";
+                        bool escrito = EscribirEnFondo(AutomationElement.FromHandle(tb.Handle), texto, out como);
                         leido = tb.Text;
+                        sb.AppendLine("escribir: " + (escrito ? como : "no se pudo por el patron de valor"));
                         sb.AppendLine("leido: \"" + leido + "\"");
-                        bool exacto = leido == texto;
+                        bool exacto = escrito && leido == texto;
                         sb.AppendLine((exacto ? "ok    " : "FALLO ") + "el texto quedo exacto, con mayusculas y tildes: \"" + texto + "\"");
                         if (!exacto) fallos++;
+                        // El camino del teclado necesita un escritorio interactivo. En el runner
+                        // no lo hay: se prueba y si no llega se dice, no se finge.
+                        tb.Clear();
+                        TeclearTexto(texto);
+                        Thread.Sleep(700);
+                        if (tb.Text == texto) sb.AppendLine("ok    el teclado tambien escribio el texto exacto");
+                        else sb.AppendLine("OMITIDO el teclado no llega en esta sesion (sin escritorio interactivo); se prueba en su maquina");
                         f.Close();
                     }
                     try
