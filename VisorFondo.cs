@@ -130,12 +130,20 @@ namespace Visor
             catch { }
             try
             {
-                object viejo;
-                if (el.TryGetCurrentPattern(LegacyIAccessiblePattern.Pattern, out viejo))
+                // La accion por defecto del control viejo. Se busca por numero de patron y se
+                // llama por reflexion porque el tipo LegacyIAccessiblePattern no esta en el
+                // ensamblado de accesibilidad que trae el compilador de .NET 4.0.
+                AutomationPattern viejo = AutomationPattern.LookupById(10020);
+                object pat2;
+                if (viejo != null && el.TryGetCurrentPattern(viejo, out pat2) && pat2 != null)
                 {
-                    ((LegacyIAccessiblePattern)viejo).DoDefaultAction();
-                    como = "pulsé con la acción por defecto del control viejo, sin traer la ventana al frente";
-                    return true;
+                    System.Reflection.MethodInfo m = pat2.GetType().GetMethod("DoDefaultAction", Type.EmptyTypes);
+                    if (m != null)
+                    {
+                        m.Invoke(pat2, null);
+                        como = "pulsé con la acción por defecto del control viejo, sin traer la ventana al frente";
+                        return true;
+                    }
                 }
             }
             catch { }
