@@ -43,8 +43,9 @@
           "ventana": "Documento",
           "titulo": "Documento",
           "segundos": 25,
-          "probado": true,
-          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8"
+          "probado": false,
+          "probado_en": "2026-12-18 19:15, su maquina, agente 2.1.8",
+          "causa": "la ventana de la pantalla de inicio de Word se titula 'Documento5 - Word' y contiene la palabra 'Documento', asi que el paso la dio por buena. Hay que exigir que la ventana NO muestre la galeria de plantillas y que sea la ventana al frente."
         },
         {
           "n": 4,
@@ -54,11 +55,11 @@
           "ventana": "Documento",
           "segundos": 10,
           "probado": false,
-          "causa": "Con el agente 2.1.8 escribir en Word falla: hace clic en la hoja y teclea, pero el texto no aparece en el documento (queda en 0 palabras) y la verificacion lo detecta. El paso 'teclear' con foco verificado, que es el que lo resuelve, va en el 2.1.9 y sigue sin publicar."
+          "causa": "escribio y su verificacion leyo el texto en la pantalla de inicio, no en un documento abierto. La verificacion tiene que leer la ventana al frente y comprobar que hay hoja."
         }
       ],
-      "probado_en": "2026-12-18 19:15, DESKTOP-U4U1AEP (su maquina), agente 2.1.8",
-      "resultado": "Pasos 1 a 3 probados en su maquina con captura: abre Word, pulsa Documento en blanco y queda la hoja lista (Documento1 - Word, pagina 1 de 1). Paso 4 (escribir) FALLA con el agente 2.1.8."
+      "probado_en": "2026-12-18 19:53, DESKTOP-U4U1AEP, agente 2.1.10 (intento fallido)",
+      "resultado": "19:53 en su maquina con 2.1.10: los 4 pasos reportaron verde (orden omxtrk8a3) pero la captura final muestra Word en su pantalla de inicio, ventana 'Documento5 - Word', sin el texto. NO probada."
     },
     {
       "id": "word-guardar",
@@ -225,6 +226,126 @@
         }
       ],
       "resultado": "Sin probar en maquina con Excel."
+    },
+    {
+      "id": "windows-cerrar-aviso",
+      "app": "Windows",
+      "titulo": "Cerrar un aviso que estorba en el camino",
+      "fuente": "https://support.microsoft.com/es-es/windows",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "cerrar el aviso",
+        "quitar el aviso",
+        "cerrar el dialogo",
+        "quitar la ventana de novedades"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Buscar el boton de cerrar del aviso",
+          "tipo": "pulsar",
+          "control": "Cerrar",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 2,
+          "que": "Si no hay Cerrar, probar Aceptar",
+          "tipo": "pulsar",
+          "control": "Aceptar",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 3,
+          "que": "Si no, probar Ahora no o Mas tarde",
+          "tipo": "pulsar",
+          "control": "Ahora no",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        }
+      ]
+    },
+    {
+      "id": "windows-guardar-cambios",
+      "app": "Windows",
+      "titulo": "Responder al aviso de guardar cambios",
+      "fuente": "https://support.microsoft.com/es-es/windows",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "guardar los cambios",
+        "aviso de guardar",
+        "quieres guardar"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Esperar a que aparezca el aviso de guardar",
+          "tipo": "esperar",
+          "segundos": 4
+        },
+        {
+          "n": 2,
+          "que": "Pulsar Guardar, que es lo que se pidio",
+          "tipo": "pulsar",
+          "control": "Guardar",
+          "segundos": 8,
+          "nivel": 1
+        }
+      ]
+    },
+    {
+      "id": "word-primera-vez",
+      "app": "Word",
+      "titulo": "Pasar la pantalla de inicio y el aviso de licencia la primera vez",
+      "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "primera vez word",
+        "aviso de licencia",
+        "pantalla de inicio de word"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Abrir Word",
+          "tipo": "abrir",
+          "app": "Word",
+          "ventana": "Word",
+          "segundos": 25
+        },
+        {
+          "n": 2,
+          "que": "Aceptar el aviso de licencia o privacidad si aparece",
+          "tipo": "pulsar",
+          "control": "Aceptar",
+          "ventana": "Word",
+          "segundos": 10,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 3,
+          "que": "Elegir Documento en blanco en la pantalla de inicio",
+          "tipo": "pulsar",
+          "control": "Documento en blanco",
+          "ventana": "Word",
+          "segundos": 12,
+          "opcional": true,
+          "nivel": 1
+        }
+      ]
     }
-  ]
+  ],
+  "niveles": {
+    "1": "actua solo: cerrar dialogos y avisos que estorban, quitar novedades y publicidad, abrir y cerrar programas, navegar menus, escribir en un documento, guardar lo que ya se pidio, desplazarse",
+    "2": "pregunta y se detiene: borrar cualquier cosa, enviar algo a alguien, instalar o desinstalar, cuentas, contrasenas, permisos o privacidad, dinero, y cerrar algo con cambios sin guardar",
+    "3": "lo abierto es del usuario: un documento o ventana con trabajo suyo no se cierra ni se mueve aunque estorbe; si estorba se minimiza o se mueve"
+  }
 }
