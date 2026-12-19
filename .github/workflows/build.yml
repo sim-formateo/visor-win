@@ -220,12 +220,21 @@ jobs:
             Start-Sleep -Seconds 3
             $rutaViva = (Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
             Write-Host "ruta del proceso vivo: $rutaViva"
-            Start-Sleep -Seconds 12
+            # El portal guarda con consistencia eventual: se le da hasta un minuto,
+            # preguntando cada seis segundos, en vez de una sola lectura a los 12 s.
             $s = $null
             Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/login' -Method Post -Body '{"pw":"Visor-Azul-2026"}' -ContentType 'application/json' -SessionVariable s | Out-Null
-            $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
-            $yo = @($est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }) | Sort-Object { [int64]$_.last } -Descending | Select-Object -First 1
-            if (!$yo) { throw "el agente instalado no aparece en el portal" }
+            $yo = $null
+            for ($k = 1; $k -le 10; $k++) {
+              Start-Sleep -Seconds 6
+              try {
+                $est = Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/api/state' -WebSession $s
+                $yo = @($est.agents | Where-Object { $_.name -eq $env:COMPUTERNAME }) | Sort-Object { [int64]$_.last } -Descending | Select-Object -First 1
+                Write-Host "lectura $k del portal: maquinas=$(@($est.agents).Count) encontrada=$([bool]$yo)"
+                if ($yo) { break }
+              } catch { Write-Host "lectura $k fallo: $($_.Exception.Message)" }
+            }
+            if (!$yo) { throw "el agente instalado no aparece en el portal tras un minuto" }
             Write-Host "TERNA ver=$($yo.ver) os=$($yo.os)"
             $log = ($yo.log | Select-Object -Last 1).l
             Write-Host "TERNA log=$log"
