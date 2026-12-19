@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.9")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.9")]
+[assembly: System.Reflection.AssemblyVersion("2.3.10")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.10")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -86,6 +86,7 @@ namespace Visor
             bool pruebaReemplazo = false;
             bool pruebaCamara = false;
             bool pruebaOcr = false;
+            bool pruebaFondo = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -116,6 +117,7 @@ namespace Visor
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
                     if (args[i] == "--prueba-ocr") { pruebaOcr = true; }
+                    if (args[i] == "--prueba-fondo") { pruebaFondo = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -150,6 +152,7 @@ namespace Visor
                 if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
                 if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
                 if (pruebaOcr) { Environment.Exit(PruebaOcr()); return; }
+                if (pruebaFondo) { Environment.Exit(PruebaFondo()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -585,6 +588,13 @@ namespace Visor
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
+                    // El portal puede pedir que esta orden no mueva ventanas: "fondo": true.
+                    fondoOrden = false;
+                    object pideFondo;
+                    if (d != null && d.TryGetValue("fondo", out pideFondo) && pideFondo != null)
+                    {
+                        try { fondoOrden = Convert.ToBoolean(pideFondo); } catch { }
+                    }
                     // El portal pide una foto tocando su boton: viene como "camara": true.
                     // Solo aqui se enciende la camara; nunca por iniciativa propia.
                     object pideCamara;
@@ -606,6 +616,11 @@ namespace Visor
                     if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
                     {
                         Dictionary<string, object> orden = (Dictionary<string, object>)o;
+                        object fOrden;
+                        if (orden.TryGetValue("fondo", out fOrden) && fOrden != null)
+                        {
+                            try { fondoOrden = Convert.ToBoolean(fOrden); } catch { }
+                        }
                         if (Pausado) Paso(Str(orden, "id"), 0, 1, "El agente esta en pausa", "error", true, null);
                         else
                         {
@@ -1420,10 +1435,27 @@ namespace Visor
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = BuscarControl(w, nombre);
                 if (e == null) throw new Exception("no encontre un control llamado " + nombre);
+                string comoFondo = "";
+                if (PulsarEnFondo(e, out comoFondo))
+                {
+                    ultimoPasoFondo = 1;
+                    return "pulsé " + nombre + ": " + comoFondo;
+                }
+                ExigirFrente(ventana, "pulsar " + nombre);
+                ultimoPasoFondo = 0;
                 object pat;
                 if (e.TryGetCurrentPattern(InvokePattern.Pattern, out pat)) { ((InvokePattern)pat).Invoke(); return "pulse " + nombre; }
                 if (e.TryGetCurrentPattern(TogglePattern.Pattern, out pat)) { ((TogglePattern)pat).Toggle(); return "marque " + nombre; }
                 if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat)) { ((SelectionItemPattern)pat).Select(); return "seleccione " + nombre; }
+                IntPtr hVentana = IntPtr.Zero;
+                try { hVentana = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                if (hVentana != IntPtr.Zero && GetForegroundWindow() != hVentana)
+                {
+                    TraerAlFrente(hVentana);
+                    Thread.Sleep(150);
+                }
+                if (hVentana != IntPtr.Zero && GetForegroundWindow() != hVentana)
+                    throw new Exception("la ventana no quedo al frente: no pulso para no tocar otro programa");
                 System.Windows.Rect r = e.Current.BoundingRectangle;
                 if (r.Width <= 0 || r.Height <= 0) throw new Exception("el control " + nombre + " no tiene area visible");
                 Clic((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2));
@@ -1559,6 +1591,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
     {
         AutomationElement destino = DestinoEscribir(campo, ventana);
         if (destino == null) throw new Exception("no hay campo donde escribir");
+        string comoFondo = "";
+        if (EscribirEnFondo(destino, texto, out comoFondo))
+        {
+            cron.Stop();
+            ultimoPasoFondo = 1;
+            return comoFondo + ", verificado en " + cron.ElapsedMilliseconds + " ms";
+        }
+        ExigirFrente(ventana, "escribir");
+        ultimoPasoFondo = 0;
         try { destino.SetFocus(); } catch { }
         IntPtr h = IntPtr.Zero;
         if (ultimaVentana != null) { try { h = new IntPtr(ultimaVentana.Current.NativeWindowHandle); } catch { } }
@@ -1783,6 +1824,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 string r = "";
                 System.Diagnostics.Stopwatch cron = System.Diagnostics.Stopwatch.StartNew();
                 bool ok = true;
+                ultimoPasoFondo = -1;
                 try
                 {
                     int nivelPlan = NivelDe(tipo, Str(p, "nombre") + " " + Str(p, "teclas") + " " + Str(p, "texto"), Num(p, "nivel", 0));
@@ -1794,9 +1836,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"), id);
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
                     else if (tipo == "uia_escribir") r = UiaEscribir2(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
-                    else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
+                    else if (tipo == "teclas") { ExigirFrente(Str(p, "ventana"), "usar el teclado"); ultimoPasoFondo = 0; r = Teclas(Str(p, "teclas")); }
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
-                    else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo"));
+                    else if (tipo == "arrastrar_en") { ExigirFrente(Str(p, "ventana"), "arrastrar con el ratón"); ultimoPasoFondo = 0; r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo")); }
                     else if (tipo == "cerrar_app") r = CerrarApp(Str(p, "app"));
                     else if (tipo == "cerrar_ventana") r = CerrarVentanaFrente();
                     else if (tipo == "minimizar_todo") r = MinimizarTodo();
@@ -1822,7 +1864,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 CuadroPlan();
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r + Environment.NewLine); } catch { }
                 if (id == "local") AnotarConsola("PLAN " + (i + 1) + " " + tipo + " -> " + (ok ? "ok: " : "FALLO: ") + r);
-                if (id != "local") Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null);
+                if (id != "local") Paso(id, i + 1, total + 1, ok ? r : "Fallo: " + r, ok ? "ok" : "error", false, null, ultimoPasoFondo);
                 if (!ok)
                 {
                     if (id != "local")
@@ -2763,6 +2805,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         static void Paso(string orden, int n, int total, string texto, string estado, bool fin, string cap)
         {
+            Paso(orden, n, total, texto, estado, fin, cap, -1);
+        }
+
+        static void Paso(string orden, int n, int total, string texto, string estado, bool fin, string cap, int fondo)
+        {
             try
             {
                 StringBuilder sb = new StringBuilder();
@@ -2770,6 +2817,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.Append(",\"text\":\"").Append(Esc(texto)).Append("\",\"status\":\"").Append(Esc(estado)).Append("\"");
                 sb.Append(",\"done\":").Append(fin ? "true" : "false");
                 if (!string.IsNullOrEmpty(cap)) sb.Append(",\"cap\":\"").Append(Esc(cap)).Append("\"");
+                if (fondo == 1) sb.Append(",\"fondo\":true");
+                else if (fondo == 0) sb.Append(",\"fondo\":false");
                 sb.Append("}");
                 Post(Servidor + "/a/step", sb.ToString(), 30000);
             }
