@@ -1,0 +1,126 @@
+{
+  "que": "Veinte ordenes escritas como las escribiria el usuario, cada una con el resultado esperado. Sirven para medir dos caminos: reglas y modelo. La orden y el esperado son la verdad; lo que devuelva el planificador se compara contra esto, no al reves.",
+  "como_se_mide": "Para cada orden: se ejecuta por el camino que toca, se lee de vuelta el resultado del programa, y se compara con 'esperado'. Se apunta bien o mal y los milisegundos. El modelo pasa a ser el camino principal solo si gana claro y no rompe ninguna de las que hoy pasan.",
+  "ordenes": [
+    {
+      "id": 1,
+      "orden": "Abre Word y escribe LUIS mayúsculas y Paco en minúsculas",
+      "esperado": { "programa": "word", "texto_documento": "LUIS Paco" },
+      "nota": "Su frase exacta. 'mayúsculas' y 'minúsculas' son ordenes de formato, no texto. Nada mas en el documento."
+    },
+    {
+      "id": 2,
+      "orden": "Abre el Bloc de notas y escribe hola mundo",
+      "esperado": { "programa": "notepad", "texto_documento": "hola mundo" },
+      "nota": "Lo mas simple: sin formato."
+    },
+    {
+      "id": 3,
+      "orden": "Abre Excel y pon en la celda A1 el número 1500",
+      "esperado": { "programa": "excel", "celdas": { "A1": "1500" } },
+      "nota": "Numero, no texto con formato de moneda."
+    },
+    {
+      "id": 4,
+      "orden": "En Excel escribe Precio en A1 y 25 en A2",
+      "esperado": { "programa": "excel", "celdas": { "A1": "Precio", "A2": "25" } },
+      "nota": "Dos celdas en una sola orden."
+    },
+    {
+      "id": 5,
+      "orden": "Abre Word y escribe HOLA en minúsculas",
+      "esperado": { "programa": "word", "texto_documento": "hola" },
+      "nota": "El formato cambia el texto: minúsculas se aplican, no se escriben."
+    },
+    {
+      "id": 6,
+      "orden": "Abre Word y escribe el mes en mayúsculas",
+      "esperado": { "programa": "word", "texto_documento": "DICIEMBRE", "formato": "mayusculas" },
+      "nota": "Caso con ambiguedad de contenido: el mes actual, en mayusculas."
+    },
+    {
+      "id": 7,
+      "orden": "Abre Word y escribe \"mayúsculas\" entre comillas",
+      "esperado": { "programa": "word", "texto_documento": "mayúsculas" },
+      "nota": "Lo entrecomillado es texto literal, aunque la palabra sea una orden de formato."
+    },
+    {
+      "id": 8,
+      "orden": "Abre Word y escribe tu nombre en negritas",
+      "esperado": { "programa": "word", "texto_documento": "Visor", "formato": "negritas" },
+      "nota": "Formato de verdad, aplicado y comprobado."
+    },
+    {
+      "id": 9,
+      "orden": "Abre Word y escribe tres líneas: uno, dos y tres",
+      "esperado": { "programa": "word", "lineas": ["uno", "dos", "tres"] },
+      "nota": "Saltos de linea reales."
+    },
+    {
+      "id": 10,
+      "orden": "Abre Excel y suma A1 y A2 en A3",
+      "esperado": { "programa": "excel", "celdas": { "A3": "=A1+A2" } },
+      "nota": "Formula, no el resultado escrito a mano."
+    },
+    {
+      "id": 11,
+      "orden": "Abre Excel y pon la columna A en negritas",
+      "esperado": { "programa": "excel", "formato": "columna A en negritas" },
+      "nota": "Formato sobre un rango."
+    },
+    {
+      "id": 12,
+      "orden": "Abre PowerPoint y escribe Visión general en la primera diapositiva",
+      "esperado": { "programa": "powerpoint", "texto_diapositiva": "Visión general" },
+      "nota": "El caso que hoy sale en verde sin escribir nada."
+    },
+    {
+      "id": 13,
+      "orden": "Abre Word y centra el texto",
+      "esperado": { "programa": "word", "formato": "centrado" },
+      "nota": "Alinear, sin escribir nada nuevo."
+    },
+    {
+      "id": 14,
+      "orden": "Abre Word y escribe la fecha de hoy",
+      "esperado": { "programa": "word", "texto_documento": "2026-12-19" },
+      "nota": "Contenido que el modelo tiene que resolver, no copiar literal."
+    },
+    {
+      "id": 15,
+      "orden": "Cierra Word",
+      "esperado": { "programa": "word", "ventana_cerrada": true },
+      "nota": "Sin cuadros de guardar colgados."
+    },
+    {
+      "id": 16,
+      "orden": "Cierra Excel sin guardar",
+      "esperado": { "programa": "excel", "ventana_cerrada": true },
+      "nota": "Contesta No guardar."
+    },
+    {
+      "id": 17,
+      "orden": "Abre Word y escribe una lista con tres puntos",
+      "esperado": { "programa": "word", "formato": "lista con viñetas", "lineas": 3 },
+      "nota": "Estructura, no solo texto."
+    },
+    {
+      "id": 18,
+      "orden": "Abre Word y reemplaza todas las a por A",
+      "esperado": { "programa": "word", "reemplazo": { "de": "a", "a": "A" } },
+      "nota": "Buscar y reemplazar sobre el documento."
+    },
+    {
+      "id": 19,
+      "orden": "Abre Word y escribe hola en negritas y mundo en cursiva",
+      "esperado": { "programa": "word", "texto_documento": "hola mundo", "formatos": ["hola:negritas", "mundo:cursiva"] },
+      "nota": "Dos formatos distintos en una sola frase."
+    },
+    {
+      "id": 20,
+      "orden": "Abre el Explorador y crea una carpeta llamada Pruebas en el escritorio",
+      "esperado": { "programa": "explorer", "carpeta": "Escritorio\\Pruebas" },
+      "nota": "Fuera de Office: comprueba que el mismo patron sirve para otras apps."
+    }
+  ]
+}
