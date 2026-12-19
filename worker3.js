@@ -3,7 +3,9 @@ import { rutasAgente } from "./api2.js";
 import { json, estado } from "./lib2.js";
 
 const COOKIE = "vses";
-const PASS_SHA = "ac3585befd8e9f212b7666902e460162861d1eda32c6e0092ed6d0d5e8de95d1";
+// Version vieja del worker, sin desplegar. El hash de la clave ya no vive en el codigo:
+// el worker del portal lo lee del secreto PASS_SHA.
+const PASS_SHA = "";
 const K = (env) => env.VISOR;
 
 function cookie(req) {
