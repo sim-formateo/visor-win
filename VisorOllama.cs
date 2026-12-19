@@ -158,6 +158,16 @@ namespace Visor
             return linea;
         }
 
+        static long Num64(Dictionary<string, object> d, string k)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null)
+            {
+                try { return Convert.ToInt64(v); } catch { }
+            }
+            return 0;
+        }
+
         // Lee la respuesta cruda de /api/ps y saca lo que hace falta, sin interpretar de mas.
         // Devuelve false si el modelo no aparece o si no trae size_vram: en ese caso NO se
         // puede decir "en CPU", porque no saberlo no es lo mismo que saberlo.
