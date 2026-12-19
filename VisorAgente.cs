@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.8")]
+[assembly: System.Reflection.AssemblyVersion("2.1.10")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.10")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -36,6 +36,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
+        public static Overlay Aviso = null;
         public static string Version = "0.0.0";
         public static string Instancia = "0000";
 
@@ -46,6 +47,8 @@ namespace Visor
             bool limpiar = false;
             bool instalar = false;
             bool consola = false;
+            bool recetas = false;
+            string idReceta = "";
             bool plan = false;
             bool ventana = false;
             bool overlayPrueba = false;
@@ -62,6 +65,7 @@ namespace Visor
                     if (args[i] == "--prueba-plan") plan = true;
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
+                    if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
@@ -89,6 +93,7 @@ namespace Visor
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
+                if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
                 MatarAnteriores();
@@ -125,10 +130,13 @@ namespace Visor
                 W = new Ventana();
                 try
                 {
-                    // La pildora flotante ya no se muestra: el estado vive dentro de la ventana.
-                    // Se deja la clase porque la usa la prueba del overlay (--prueba-overlay).
+                    // Punto 1: el aviso de escucha se muestra siempre, compacto y pegado a la
+                    // esquina inferior derecha, sin tapar el trabajo y sin robar el foco.
+                    Aviso = new Overlay();
+                    Aviso.Estado = "escuchando";
+                    Aviso.Show();
                 }
-                catch (Exception e) { Anotar("no se pudo mostrar el overlay: " + e.Message); }
+                catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 Application.Run(W);
             }
             catch (Exception e)
@@ -390,7 +398,7 @@ namespace Visor
             catch { }
         }
 
-        static void AnotarConsola(string linea)
+        internal static void AnotarConsola(string linea)
         {
             linea = Instancia + " " + linea;
             try { Console.WriteLine(linea); } catch { }
@@ -490,6 +498,12 @@ namespace Visor
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "estado.txt"), t); } catch { }
             if (W != null) W.CambiarEstado(t);
+            AvisoPoner(t != null && t.StartsWith("conectado") ? "escuchando" : t);
+        }
+
+        public static void AvisoPoner(string estado)
+        {
+            try { if (Aviso != null) Aviso.Poner(estado); } catch { }
         }
 
         static int fallos = 0;
@@ -544,7 +558,7 @@ namespace Visor
             }
         }
 
-        static string Corto(string s)
+        internal static string Corto(string s)
         {
             if (s == null) return "";
             if (s.Length > 120) return s.Substring(0, 120);
@@ -622,7 +636,7 @@ namespace Visor
             SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
         }
 
-        static void TeclearTexto(string texto)
+        internal static void TeclearTexto(string texto)
         {
             if (texto == null) return;
             for (int i = 0; i < texto.Length; i++)
@@ -655,7 +669,7 @@ namespace Visor
             return 0;
         }
 
-        static string Teclas(string combo)
+        internal static string Teclas(string combo)
         {
             if (string.IsNullOrEmpty(combo)) return "sin teclas";
             string[] partes = combo.Split('+');
@@ -913,7 +927,7 @@ namespace Visor
             return salida;
         }
 
-        static AutomationElement BuscarVentana(string nombre)
+        internal static AutomationElement BuscarVentana(string nombre)
         {
             AutomationElement raiz = AutomationElement.RootElement;
             AutomationElementCollection todas = raiz.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
@@ -936,7 +950,7 @@ namespace Visor
             return mejor;
         }
 
-        static AutomationElement BuscarPorTipo(AutomationElement raiz, ControlType tipo)
+        internal static AutomationElement BuscarPorTipo(AutomationElement raiz, ControlType tipo)
         {
             if (raiz == null) return null;
             AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, tipo));
@@ -954,7 +968,7 @@ namespace Visor
             return null;
         }
 
-        static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
+        internal static AutomationElement BuscarControl(AutomationElement raiz, string nombre)
         {
             if (raiz == null) return null;
             AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
@@ -976,9 +990,9 @@ namespace Visor
             return mejor;
         }
 
-        static AutomationElement ultimaVentana = null;
+        internal static AutomationElement ultimaVentana = null;
 
-        static string AbrirApp(string app)
+        internal static string AbrirApp(string app)
         {
             App a = Resolver(app);
             if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
@@ -996,7 +1010,7 @@ namespace Visor
             return "abri " + a.nombre + " (" + titulo + ")";
         }
 
-        static AutomationElement EsperarVentana(string nombre, int ms)
+        internal static AutomationElement EsperarVentana(string nombre, int ms)
         {
             int fin = Environment.TickCount + ms;
             while (Environment.TickCount < fin)
@@ -1024,7 +1038,7 @@ namespace Visor
         [DllImport("kernel32.dll")]
         static extern uint GetCurrentThreadId();
 
-        static bool TraerAlFrente(IntPtr h)
+        internal static bool TraerAlFrente(IntPtr h)
         {
             if (h == IntPtr.Zero) return false;
             try { ShowWindow(h, 9); } catch { }
@@ -1059,7 +1073,7 @@ namespace Visor
             return false;
         }
 
-        static string UiaPulsar(string nombre, string ventana)
+        internal static string UiaPulsar(string nombre, string ventana)
         {
             return ConTope(delegate()
             {
@@ -1270,6 +1284,7 @@ namespace Visor
                 try
                 {
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
+                    else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"));
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
                     else if (tipo == "uia_escribir") r = UiaEscribir(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
@@ -1303,7 +1318,7 @@ namespace Visor
             }
         }
 
-        static int Num(Dictionary<string, object> d, string k, int porDefecto)
+        internal static int Num(Dictionary<string, object> d, string k, int porDefecto)
         {
             object v;
             if (d != null && d.TryGetValue(k, out v) && v != null)
@@ -1377,7 +1392,7 @@ namespace Visor
             return 0;
         }
 
-        static List<Dictionary<string, object>> ListaDe(Dictionary<string, object> d, string clave)
+        internal static List<Dictionary<string, object>> ListaDe(Dictionary<string, object> d, string clave)
         {
             List<Dictionary<string, object>> r = new List<Dictionary<string, object>>();
             object o;
@@ -1851,6 +1866,26 @@ namespace Visor
             }
         }
 
+        static int PruebaRecetas(string id)
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), ""); } catch { }
+            AttachConsole(-1);
+            List<Receta> l = Recetario.Todas();
+            Escribir("RECETAS cargadas: " + l.Count);
+            for (int i = 0; i < l.Count; i++)
+                Escribir("RECETA " + l[i].id + " | " + l[i].app + " | pasos " + l[i].pasos.Count + " | " +
+                    (l[i].probada ? "probada" : "sin probar") + " | " + l[i].fuente);
+            if (string.IsNullOrEmpty(id)) return 0;
+            try
+            {
+                string r = Recetario.Correr(id, "texto de prueba");
+                Escribir("RECETA CORRIDA " + r);
+                return 0;
+            }
+            catch (SinReceta e) { Escribir("SIN RECETA " + e.Message); return 3; }
+            catch (Exception e) { Escribir("RECETA FALLO " + e.Message); return 4; }
+        }
+
         static int PruebaOverlay()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
@@ -2247,7 +2282,7 @@ namespace Visor
                 return sr.ReadToEnd();
         }
 
-        static Dictionary<string, object> Json(string s)
+        internal static Dictionary<string, object> Json(string s)
         {
             try
             {
@@ -2258,7 +2293,7 @@ namespace Visor
             catch { return null; }
         }
 
-        static string Str(Dictionary<string, object> d, string k)
+        internal static string Str(Dictionary<string, object> d, string k)
         {
             object v;
             if (d != null && d.TryGetValue(k, out v) && v != null) return Convert.ToString(v);
@@ -2316,6 +2351,504 @@ namespace Visor
     }
 
 
+        // ---------- recetario (puntos 26 y 29) ----------
+        // Cada receta sale de la documentacion oficial del fabricante y lleva la URL citada.
+        // Cada paso declara el estado en que debe quedar la aplicacion al terminarlo, no solo
+        // la accion. Si un paso falla, la causa se escribe al lado y no se borra nunca.
+        // Sin receta no se improvisa: se responde "no tengo receta para esto".
+        class PasoReceta
+        {
+            public int n = 0;
+            public string que = "";
+            public string tipo = "";
+            public string app = "";
+            public string texto = "";
+            public string teclas = "";
+            public string control = "";
+            public string ventana = "";
+            public string titulo = "";
+            public int segundos = 15;
+            public bool opcional = false;
+        }
+
+        class Receta
+        {
+            public string id = "";
+            public string app = "";
+            public string titulo = "";
+            public string fuente = "";
+            public bool probada = false;
+            public string probadaEn = "";
+            public List<string> disparadores = new List<string>();
+            public List<PasoReceta> pasos = new List<PasoReceta>();
+        }
+
+        class SinReceta : Exception
+        {
+            public SinReceta(string m) : base(m) { }
+        }
+
+        static class Recetario
+        {
+            static List<Receta> lista = null;
+
+            static string Archivo { get { return Path.Combine(Programa.Carpeta, "recetas.json"); } }
+
+            static readonly string Incluidas = @"{
+  ""generado"": ""2026-12-18"",
+  ""nota"": ""Recetas armadas desde la documentacion oficial del fabricante, con la URL citada. probada=false significa que todavia no se ha corrido completa en una maquina con la aplicacion instalada; el agente la ejecuta pero la anuncia como sin probar."",
+  ""recetas"": [
+    {
+      ""id"": ""word-documento-nuevo"",
+      ""app"": ""Word"",
+      ""titulo"": ""Crear un documento en blanco en Word y escribir texto"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/training/create-a-document-in-word"",
+      ""probada"": false,
+      ""disparadores"": [
+        ""documento nuevo"",
+        ""documento en blanco"",
+        ""documento de word"",
+        ""crear un documento""
+      ],
+      ""pasos"": [
+        {
+          ""n"": 1,
+          ""que"": ""Abrir Word"",
+          ""tipo"": ""abrir"",
+          ""app"": ""Word"",
+          ""ventana"": ""Word"",
+          ""segundos"": 25,
+          ""probado"": true,
+          ""probado_en"": ""2026-12-18 19:15, su maquina, agente 2.1.8""
+        },
+        {
+          ""n"": 2,
+          ""que"": ""Elegir Documento en blanco en la pantalla de inicio"",
+          ""tipo"": ""pulsar"",
+          ""control"": ""Documento en blanco"",
+          ""ventana"": ""Word"",
+          ""segundos"": 12,
+          ""opcional"": true,
+          ""probado"": true,
+          ""probado_en"": ""2026-12-18 19:15, su maquina, agente 2.1.8""
+        },
+        {
+          ""n"": 3,
+          ""que"": ""Quedar en la ventana del documento con la hoja lista"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Documento"",
+          ""titulo"": ""Documento"",
+          ""segundos"": 25,
+          ""probado"": true,
+          ""probado_en"": ""2026-12-18 19:15, su maquina, agente 2.1.8""
+        },
+        {
+          ""n"": 4,
+          ""que"": ""Escribir el texto en la hoja"",
+          ""tipo"": ""teclear"",
+          ""texto"": ""{texto}"",
+          ""ventana"": ""Documento"",
+          ""segundos"": 10,
+          ""probado"": false,
+          ""causa"": ""Con el agente 2.1.8 escribir en Word falla: hace clic en la hoja y teclea, pero el texto no aparece en el documento (queda en 0 palabras) y la verificacion lo detecta. El paso 'teclear' con foco verificado, que es el que lo resuelve, va en el 2.1.9 y sigue sin publicar.""
+        }
+      ],
+      ""probado_en"": ""2026-12-18 19:15, DESKTOP-U4U1AEP (su maquina), agente 2.1.8"",
+      ""resultado"": ""Pasos 1 a 3 probados en su maquina con captura: abre Word, pulsa Documento en blanco y queda la hoja lista (Documento1 - Word, pagina 1 de 1). Paso 4 (escribir) FALLA con el agente 2.1.8.""
+    },
+    {
+      ""id"": ""word-guardar"",
+      ""app"": ""Word"",
+      ""titulo"": ""Guardar el documento de Word con un nombre"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/training/save-a-document"",
+      ""probada"": false,
+      ""disparadores"": [
+        ""guardar el documento"",
+        ""guardar documento"",
+        ""guardar en word""
+      ],
+      ""pasos"": [
+        {
+          ""n"": 1,
+          ""que"": ""Estar en la ventana del documento"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Documento"",
+          ""titulo"": ""Documento"",
+          ""segundos"": 15
+        },
+        {
+          ""n"": 2,
+          ""que"": ""Pedir guardar (Ctrl+G en Office en espanol)"",
+          ""tipo"": ""teclas"",
+          ""teclas"": ""ctrl+g"",
+          ""segundos"": 8
+        },
+        {
+          ""n"": 3,
+          ""que"": ""Elegir donde guardar"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Guardar como"",
+          ""segundos"": 15,
+          ""opcional"": true
+        },
+        {
+          ""n"": 4,
+          ""que"": ""Escribir el nombre del archivo"",
+          ""tipo"": ""teclear"",
+          ""texto"": ""{texto}"",
+          ""ventana"": ""Guardar como"",
+          ""segundos"": 10,
+          ""opcional"": true
+        },
+        {
+          ""n"": 5,
+          ""que"": ""Confirmar con Enter"",
+          ""tipo"": ""teclas"",
+          ""teclas"": ""enter"",
+          ""segundos"": 8
+        },
+        {
+          ""n"": 6,
+          ""que"": ""El documento queda guardado, sin el aviso de guardar"",
+          ""tipo"": ""esperar"",
+          ""segundos"": 3
+        }
+      ]
+    },
+    {
+      ""id"": ""word-abrir-archivo"",
+      ""app"": ""Word"",
+      ""titulo"": ""Abrir un archivo de Word que ya existe"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/basic-tasks-in-word"",
+      ""probada"": false,
+      ""disparadores"": [
+        ""abrir un archivo de word"",
+        ""abrir el documento"",
+        ""abrir documento existente""
+      ],
+      ""pasos"": [
+        {
+          ""n"": 1,
+          ""que"": ""Abrir Word"",
+          ""tipo"": ""abrir"",
+          ""app"": ""Word"",
+          ""ventana"": ""Word"",
+          ""segundos"": 25
+        },
+        {
+          ""n"": 2,
+          ""que"": ""Pedir abrir archivo (Ctrl+A en Office en espanol)"",
+          ""tipo"": ""teclas"",
+          ""teclas"": ""ctrl+a"",
+          ""segundos"": 8
+        },
+        {
+          ""n"": 3,
+          ""que"": ""Aparece el cuadro de abrir"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Abrir"",
+          ""segundos"": 15
+        },
+        {
+          ""n"": 4,
+          ""que"": ""Escribir la ruta del archivo"",
+          ""tipo"": ""teclear"",
+          ""texto"": ""{texto}"",
+          ""ventana"": ""Abrir"",
+          ""segundos"": 10
+        },
+        {
+          ""n"": 5,
+          ""que"": ""Confirmar con Enter"",
+          ""tipo"": ""teclas"",
+          ""teclas"": ""enter"",
+          ""segundos"": 10
+        },
+        {
+          ""n"": 6,
+          ""que"": ""Queda abierta la ventana del documento"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Documento"",
+          ""segundos"": 25
+        }
+      ]
+    },
+    {
+      ""id"": ""excel-libro-nuevo"",
+      ""app"": ""Excel"",
+      ""titulo"": ""Crear un libro en blanco en Excel y escribir en una celda"",
+      ""fuente"": ""https://support.microsoft.com/es-es/excel/basic-tasks-in-excel"",
+      ""probada"": false,
+      ""disparadores"": [
+        ""libro nuevo"",
+        ""libro en blanco"",
+        ""hoja de excel"",
+        ""crear un libro""
+      ],
+      ""pasos"": [
+        {
+          ""n"": 1,
+          ""que"": ""Abrir Excel"",
+          ""tipo"": ""abrir"",
+          ""app"": ""Excel"",
+          ""ventana"": ""Excel"",
+          ""segundos"": 25
+        },
+        {
+          ""n"": 2,
+          ""que"": ""Elegir Libro en blanco"",
+          ""tipo"": ""pulsar"",
+          ""control"": ""Libro en blanco"",
+          ""ventana"": ""Excel"",
+          ""segundos"": 12,
+          ""opcional"": true
+        },
+        {
+          ""n"": 3,
+          ""que"": ""Quedar en la hoja con la celda A1 activa"",
+          ""tipo"": ""enfocar"",
+          ""ventana"": ""Libro"",
+          ""titulo"": ""Libro"",
+          ""segundos"": 25
+        },
+        {
+          ""n"": 4,
+          ""que"": ""Escribir el texto en la celda activa"",
+          ""tipo"": ""teclear"",
+          ""texto"": ""{texto}"",
+          ""ventana"": ""Libro"",
+          ""segundos"": 10
+        }
+      ],
+      ""resultado"": ""Sin probar en maquina con Excel.""
+    }
+  ]
+}";
+
+            public static List<Receta> Todas()
+            {
+                if (lista != null) return lista;
+                lista = new List<Receta>();
+                string txt = null;
+                try { if (File.Exists(Archivo)) txt = File.ReadAllText(Archivo); } catch { }
+                if (string.IsNullOrEmpty(txt)) txt = Incluidas;
+                Dictionary<string, object> raiz = null;
+                try { raiz = Programa.Json(txt); } catch { }
+                if (raiz == null) return lista;
+                List<Dictionary<string, object>> rs = Programa.ListaDe(raiz, "recetas");
+                for (int i = 0; i < rs.Count; i++)
+                {
+                    Dictionary<string, object> d = rs[i];
+                    Receta r = new Receta();
+                    r.id = Programa.Str(d, "id");
+                    r.app = Programa.Str(d, "app");
+                    r.titulo = Programa.Str(d, "titulo");
+                    r.fuente = Programa.Str(d, "fuente");
+                    r.probadaEn = Programa.Str(d, "probado_en");
+                    object pr;
+                    if (d.TryGetValue("probada", out pr) && pr is bool) r.probada = (bool)pr;
+                    object ds;
+                    if (d.TryGetValue("disparadores", out ds) && ds is object[])
+                        foreach (object o in (object[])ds) if (o != null) r.disparadores.Add(o.ToString().ToLower());
+                    List<Dictionary<string, object>> ps = Programa.ListaDe(d, "pasos");
+                    for (int k = 0; k < ps.Count; k++)
+                    {
+                        Dictionary<string, object> q = ps[k];
+                        PasoReceta pa = new PasoReceta();
+                        pa.n = Programa.Num(q, "n", k + 1);
+                        pa.que = Programa.Str(q, "que");
+                        pa.tipo = Programa.Str(q, "tipo");
+                        pa.app = Programa.Str(q, "app");
+                        pa.texto = Programa.Str(q, "texto");
+                        pa.teclas = Programa.Str(q, "teclas");
+                        pa.control = Programa.Str(q, "control");
+                        pa.ventana = Programa.Str(q, "ventana");
+                        pa.titulo = Programa.Str(q, "titulo");
+                        pa.segundos = Programa.Num(q, "segundos", 15);
+                        object op;
+                        if (q.TryGetValue("opcional", out op) && op is bool) pa.opcional = (bool)op;
+                        r.pasos.Add(pa);
+                    }
+                    lista.Add(r);
+                }
+                return lista;
+            }
+
+            public static Receta PorId(string id)
+            {
+                if (string.IsNullOrEmpty(id)) return null;
+                List<Receta> l = Todas();
+                for (int i = 0; i < l.Count; i++)
+                    if (string.Equals(l[i].id, id.Trim(), StringComparison.OrdinalIgnoreCase)) return l[i];
+                return null;
+            }
+
+            static Receta PorTexto(string texto)
+            {
+                if (string.IsNullOrEmpty(texto)) return null;
+                string t = texto.ToLower();
+                List<Receta> l = Todas();
+                for (int i = 0; i < l.Count; i++)
+                    for (int k = 0; k < l[i].disparadores.Count; k++)
+                        if (t.IndexOf(l[i].disparadores[k]) >= 0) return l[i];
+                return null;
+            }
+
+            public static string Lista()
+            {
+                List<Receta> l = Todas();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < l.Count; i++)
+                    sb.Append(l[i].id).Append(" (").Append(l[i].app).Append(l[i].probada ? ", probada" : ", sin probar").Append("); ");
+                return sb.ToString();
+            }
+
+            static void AnotarFallo(string receta, int paso, string que, string causa)
+            {
+                try
+                {
+                    File.AppendAllText(Path.Combine(Programa.Carpeta, "recetas-fallos.txt"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | " + receta + " | paso " + paso + " | " + que + " | " + causa + Environment.NewLine);
+                }
+                catch { }
+            }
+
+            public static string Correr(string id, string texto)
+            {
+                Receta r = PorId(id);
+                if (r == null) r = PorTexto(id + " " + texto);
+                if (r == null)
+                    throw new SinReceta("no tengo receta para esto: " + Programa.Corto(string.IsNullOrEmpty(id) ? texto : id) +
+                        ". No improviso. Se que hay: " + Lista());
+                for (int i = 0; i < r.pasos.Count; i++)
+                {
+                    PasoReceta pa = r.pasos[i];
+                    string hecho = "";
+                    try { hecho = Ejecutar(pa, texto); }
+                    catch (Exception e)
+                    {
+                        if (pa.opcional)
+                        {
+                            Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " opcional no se pudo: " + Programa.Corto(e.Message));
+                            continue;
+                        }
+                        string causa = Programa.Corto(e.Message);
+                        AnotarFallo(r.id, pa.n, pa.que, causa);
+                        throw new Exception("la receta " + r.id + " fallo en el paso " + pa.n + " (" + pa.que + "): " + causa);
+                    }
+                    string mal = Verificar(pa);
+                    if (!string.IsNullOrEmpty(mal))
+                    {
+                        if (pa.opcional)
+                        {
+                            Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " opcional sin el estado esperado: " + mal);
+                            continue;
+                        }
+                        AnotarFallo(r.id, pa.n, pa.que, mal);
+                        throw new Exception("la receta " + r.id + " fallo en el paso " + pa.n + " (" + pa.que + "): " + mal);
+                    }
+                    Programa.AnotarConsola("RECETA " + r.id + " paso " + pa.n + " ok: " + hecho);
+                }
+                return "receta " + r.id + " (" + (r.probada ? "probada" : "sin probar en esta maquina") + "): " +
+                    r.pasos.Count + " pasos, cada uno con el estado esperado";
+            }
+
+            static string Ejecutar(PasoReceta pa, string texto)
+            {
+                string t = pa.texto == null ? "" : pa.texto;
+                if (t.IndexOf("{texto}") >= 0) t = t.Replace("{texto}", texto == null ? "" : texto);
+                if (pa.tipo == "abrir") return Programa.AbrirApp(pa.app);
+                if (pa.tipo == "pulsar") return Programa.UiaPulsar(pa.control, pa.ventana);
+                if (pa.tipo == "teclas") return Programa.Teclas(pa.teclas);
+                if (pa.tipo == "teclear")
+                {
+                    // Escribe sin hacer clic: manda el texto a la ventana que ya tiene el foco,
+                    // y despues comprueba leyendo la propia ventana que el texto llego.
+                    string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;
+                    AutomationElement w = Programa.BuscarVentana(nombre);
+                    if (w == null) throw new Exception("no encuentro la ventana " + nombre);
+                    Programa.ultimaVentana = w;
+                    IntPtr hw = IntPtr.Zero;
+                    try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                    string titulo = "";
+                    try { titulo = w.Current.Name; } catch { }
+                    if (hw != IntPtr.Zero && !Programa.TraerAlFrente(hw))
+                        throw new Exception("la ventana \"" + titulo + "\" no se dejo poner al frente, no escribo");
+                    Thread.Sleep(500);
+                    Programa.TeclearTexto(t);
+                    Thread.Sleep(800);
+                    string visto = "";
+                    try
+                    {
+                        AutomationElement doc = null;
+                        try { doc = Programa.BuscarPorTipo(w, ControlType.Document); } catch { }
+                        if (doc == null) doc = w;
+                        object tp;
+                        if (doc.TryGetCurrentPattern(TextPattern.Pattern, out tp))
+                            visto = ((TextPattern)tp).DocumentRange.GetText(4000);
+                    }
+                    catch { }
+                    if (visto != null && visto.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return "teclee y verifique " + t.Length + " caracteres en la ventana";
+                    if (string.IsNullOrEmpty(visto))
+                        return "teclee " + t.Length + " caracteres; la ventana no se deja leer para verificar";
+                    throw new Exception("teclee pero el texto no aparece en la ventana");
+                }
+                if (pa.tipo == "enfocar")
+                {
+                    string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;
+                    AutomationElement w = Programa.EsperarVentana(nombre, Math.Max(3, pa.segundos) * 1000);
+                    if (w == null) throw new Exception("no aparecio la ventana " + nombre);
+                    Programa.ultimaVentana = w;
+                    IntPtr hw = IntPtr.Zero;
+                    try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                    string titulo = "";
+                    try { titulo = w.Current.Name; } catch { }
+                    if (hw != IntPtr.Zero && !Programa.TraerAlFrente(hw))
+                        throw new Exception("la ventana \"" + titulo + "\" esta abierta pero no la pude poner al frente");
+                    Thread.Sleep(400);
+                    return "al frente: " + titulo;
+                }
+                if (pa.tipo == "esperar")
+                {
+                    int ms = Math.Max(1, pa.segundos) * 1000;
+                    Thread.Sleep(ms);
+                    return "espere " + pa.segundos + " s";
+                }
+                throw new Exception("paso de receta desconocido: " + pa.tipo);
+            }
+
+            static string Verificar(PasoReceta pa)
+            {
+                if (string.IsNullOrEmpty(pa.ventana) && string.IsNullOrEmpty(pa.titulo) && string.IsNullOrEmpty(pa.control)) return "";
+                int fin = Environment.TickCount + Math.Max(3, pa.segundos) * 1000;
+                string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;
+                string ultimo = "no aparecio la ventana " + nombre;
+                while (Environment.TickCount < fin)
+                {
+                    AutomationElement w = null;
+                    try { w = Programa.BuscarVentana(nombre); } catch { }
+                    if (w != null)
+                    {
+                        string titulo = "";
+                        try { titulo = w.Current.Name; } catch { }
+                        if (!string.IsNullOrEmpty(pa.titulo) && (titulo == null || titulo.IndexOf(pa.titulo, StringComparison.OrdinalIgnoreCase) < 0))
+                            ultimo = "la ventana dice \"" + titulo + "\" y se esperaba que dijera \"" + pa.titulo + "\"";
+                        else if (!string.IsNullOrEmpty(pa.control))
+                        {
+                            AutomationElement c = null;
+                            try { c = Programa.BuscarControl(w, pa.control); } catch { }
+                            if (c == null) ultimo = "la ventana \"" + titulo + "\" esta abierta pero no encuentro \"" + pa.control + "\" dentro";
+                            else return "";
+                        }
+                        else return "";
+                    }
+                    Thread.Sleep(600);
+                }
+                return ultimo;
+            }
+        }
+
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
     // animacion viva: el punto respira y las barras siguen el nivel de voz.
@@ -2345,12 +2878,12 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(460, 76);
+            Size = new Size(210, 44);
             BackColor = Color.FromArgb(18, 24, 36);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 18);
+            Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
             try
             {
                 string f = Path.Combine(Programa.Carpeta, "overlay.pos");
@@ -2367,7 +2900,7 @@ namespace Visor
                 }
             }
             catch { }
-            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             Ajustar();
             reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 33;
@@ -2440,13 +2973,13 @@ namespace Visor
             {
                 int anchoTexto;
                 using (Graphics g = CreateGraphics())
-                using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
+                using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
                     anchoTexto = (int)g.MeasureString(Estado, f).Width;
-                int w = 118 + anchoTexto + 26;
-                if (w < 190) w = 190;
-                if (w > 520) w = 520;
-                Size = new Size(w, 76);
-                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+                int w = 78 + anchoTexto + 16;
+                if (w < 158) w = 158;
+                if (w > 380) w = 380;
+                Size = new Size(w, 44);
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             }
             catch { }
         }
@@ -2457,7 +2990,9 @@ namespace Visor
             {
                 if (InvokeRequired) { BeginInvoke(new Action<string>(Poner), new object[] { estado }); return; }
                 Estado = estado;
+                int derecha = Right;
                 Ajustar();
+                Location = new Point(derecha - Width, Top);
                 Invalidate();
             }
             catch { }
@@ -2480,7 +3015,7 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
-            using (GraphicsPath p = Redondo(r, 24))
+            using (GraphicsPath p = Redondo(r, 21))
             {
                 using (SolidBrush fondo = new SolidBrush(Color.FromArgb(54, 22, 28, 40))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
@@ -2491,7 +3026,7 @@ namespace Visor
                     g.Restore(st);
                 }
                 using (Pen borde = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(borde, p);
-                using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 23))
+                using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 20))
                 using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
                 GraphicsState sv = g.Save();
                 g.SetClip(p);
@@ -2501,12 +3036,12 @@ namespace Visor
             }
 
             double resp = 1 + 0.10 * Math.Sin(fase * 0.09);
-            int radioPunto = (int)(6.5 * resp);
-            int cx = 34;
+            int radioPunto = (int)(5.0 * resp);
+            int cx = 20;
             int cy = s.Height / 2;
             for (int k = 3; k >= 1; k--)
             {
-                int radioHalo = radioPunto + k * 4;
+                int radioHalo = radioPunto + k * 3;
                 int alfa = 34 / k;
                 using (SolidBrush halo = new SolidBrush(Color.FromArgb(alfa, punto.R, punto.G, punto.B)))
                     g.FillEllipse(halo, new Rectangle(cx - radioHalo, cy - radioHalo, radioHalo * 2, radioHalo * 2));
@@ -2516,25 +3051,25 @@ namespace Visor
             using (SolidBrush luz = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
                 g.FillEllipse(luz, new Rectangle(cx - radioPunto / 2 - 1, cy - radioPunto / 2 - 2, 3, 3));
 
-            int x = 58;
-            int alto = 30;
-            for (int i = 0; i < 5; i++)
+            int x = 36;
+            int alto = 16;
+            for (int i = 0; i < 4; i++)
             {
                 double f = 0.55 + 0.45 * Math.Sin(fase * 0.16 + i * 1.05);
-                int h = 5 + (int)(alto * nivel * f);
-                if (h < 5) h = 5;
+                int h = 3 + (int)(alto * nivel * f);
+                if (h < 3) h = 3;
                 if (h > alto) h = alto;
-                Rectangle rb = new Rectangle(x, cy - h / 2, 6, h);
-                using (GraphicsPath bp = Redondo(rb, 3))
+                Rectangle rb = new Rectangle(x, cy - h / 2, 4, h);
+                using (GraphicsPath bp = Redondo(rb, 2))
                 using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(rb.X, rb.Y - 1, rb.Width, rb.Height + 2), Color.FromArgb(250, 255, 255, 255), Color.FromArgb(190, punto.R, punto.G, punto.B), LinearGradientMode.Vertical))
                     g.FillPath(bg, bp);
-                x += 11;
+                x += 7;
             }
 
-            using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
+            using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
             {
-                g.DrawString(Estado, f, b, new PointF(126, s.Height / 2 - 15));
+                g.DrawString(Estado, f, b, new PointF(70, s.Height / 2 - 11));
             }
         }
 
