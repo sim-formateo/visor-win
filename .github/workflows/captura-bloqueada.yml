@@ -1,0 +1,106 @@
+name: captura-bloqueada
+# Rama de trabajo: el servicio de captura con la sesion bloqueada. NO publica nada.
+# Lo que se prueba aqui es el andamio: compila, se instala, arranca, se detiene solo,
+# rechaza lo que no es del usuario y no deja archivos. La funcion de verdad (bloquear con
+# Win+L y que la imagen siga llegando) necesita una maquina con sesion y se prueba aparte.
+
+on:
+  push:
+    branches:
+      - sesion-bloqueada
+    paths:
+      - "VisorCaptura.cs"
+      - ".github/workflows/captura-bloqueada.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar el servicio
+        shell: pwsh
+        run: |
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          $csc = "$fw\csc.exe"
+          if (!(Test-Path $csc)) { throw "no encuentro csc.exe en $fw" }
+          $salida = & $csc /nologo /target:exe /out:VisorCaptura.exe /r:"$fw\System.ServiceProcess.dll" /r:"$fw\System.Core.dll" /r:"$fw\System.Drawing.dll" /r:"$fw\System.Windows.Forms.dll" VisorCaptura.cs 2>&1 | Out-String
+          Write-Host $salida
+          if ($LASTEXITCODE -ne 0) { throw "csc fallo con codigo $LASTEXITCODE" }
+          Get-Item VisorCaptura.exe | Select-Object Name,Length | Format-List
+
+      - name: Probar el SID (quien puede hablarle al servicio)
+        shell: pwsh
+        run: |
+          .\VisorCaptura.exe --prueba-sid
+          if ($LASTEXITCODE -ne 0) { throw "la prueba del SID fallo" }
+
+      - name: Hablarle al servicio por el pipe (sin sala no captura, y no acepta otros comandos)
+        shell: pwsh
+        run: |
+          $antes = @(Get-ChildItem -Path $env:TEMP, (Join-Path $env:LOCALAPPDATA 'Visor') -Filter *.jpg -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+          $p = Start-Process -FilePath .\VisorCaptura.exe -ArgumentList '--consola' -PassThru -RedirectStandardOutput pipe-salida.txt -RedirectStandardError pipe-error.txt
+          Start-Sleep -Seconds 3
+          $fallos = 0
+          function Pedir($que) {
+            $r = (& .\VisorCaptura.exe --cliente $que) -join ' '
+            Write-Host ("$que -> " + $r)
+            return $r
+          }
+          $estado = Pedir 'estado'
+          if ($estado -notmatch 'SIN SALA') { Write-Host "::error::sin sala el estado deberia ser SIN SALA"; $fallos++ }
+          $captura = Pedir 'captura'
+          if ($captura -notmatch 'SIN SALA') { Write-Host "::error::sin sala no deberia capturar"; $fallos++ }
+          $malo = Pedir 'borra-todo'
+          if ($malo -notmatch 'NO ') { Write-Host "::error::acepto un comando que no conoce"; $fallos++ }
+          $sala = Pedir 'sala'
+          if ($sala -notmatch 'SALA VIVA') { Write-Host "::error::el latido de la sala no se registro"; $fallos++ }
+          $estado2 = Pedir 'estado'
+          if ($estado2 -notmatch 'SALA VIVA') { Write-Host "::error::con latido el estado deberia ser SALA VIVA"; $fallos++ }
+          $captura2 = Pedir 'captura'
+          if ($captura2 -notmatch '^(NO|OK) ') { Write-Host "::error::la captura no contesto ni OK ni el motivo"; $fallos++ }
+          if ($captura2 -match 'OK ' -and $captura2 -notmatch 'CUADRO') { Write-Host "::warning::capturo algo en la sesion de CI; se anota" }
+          $cierra = Pedir 'cierra'
+          if ($cierra -notmatch 'OK') { Write-Host "::error::no cerro cuando se le pidio"; $fallos++ }
+          Start-Sleep -Seconds 2
+          if (!$p.HasExited) { $p.Kill() }
+          Write-Host "--- salida del servicio ---"
+          if (Test-Path pipe-salida.txt) { Get-Content pipe-salida.txt }
+          if (Test-Path pipe-error.txt) { Get-Content pipe-error.txt }
+          $despues = @(Get-ChildItem -Path $env:TEMP, (Join-Path $env:LOCALAPPDATA 'Visor') -Filter *.jpg -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+          $nuevos = @($despues | Where-Object { $antes -notcontains $_ })
+          Write-Host ("archivos jpg nuevos: " + $nuevos.Count)
+          if ($nuevos.Count -gt 0) { Write-Host "::error::dejo archivos en disco: $($nuevos -join ', ')"; $fallos++ }
+          if ($fallos -gt 0) { throw "el servicio no paso las pruebas del pipe ($fallos fallos)" }
+
+      - name: Instalarlo como servicio, arrancarlo, pararlo y quitarlo
+        shell: pwsh
+        run: |
+          $fallos = 0
+          .\VisorCaptura.exe --instalar
+          Start-Sleep -Seconds 3
+          $q = (& sc.exe query VisorCaptura) -join "`n"
+          Write-Host $q
+          if ($q -notmatch 'RUNNING') { Write-Host "::error::el servicio no quedo corriendo"; $fallos++ }
+          & sc.exe stop VisorCaptura | Out-Null
+          Start-Sleep -Seconds 4
+          $q2 = (& sc.exe query VisorCaptura) -join "`n"
+          Write-Host $q2
+          if ($q2 -notmatch 'STOPPED') { Write-Host "::error::el servicio no se detuvo"; $fallos++ }
+          .\VisorCaptura.exe --quitar
+          Start-Sleep -Seconds 2
+          $q3 = (& sc.exe query VisorCaptura) -join "`n"
+          Write-Host $q3
+          if ($q3 -match 'RUNNING') { Write-Host "::error::el servicio sigue ahi despues de quitarlo"; $fallos++ }
+          if ($fallos -gt 0) { throw "el servicio no se instala, arranca o se detiene como debe ($fallos fallos)" }
+
+      - name: Guardar el servicio como artefacto (sin release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VisorCaptura-rama
+          path: VisorCaptura.exe
+          if-no-files-found: error
