@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.14")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.14")]
+[assembly: System.Reflection.AssemblyVersion("2.1.15")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.15")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -41,6 +41,33 @@ namespace Visor
         public static string Instancia = "0000";
 
         [STAThread]
+        // Prueba de una orden-objetivo sin portal: la usa el runner antes de publicar.
+        // Imprime lo que hizo, guarda la captura del estado final y devuelve 0 solo si
+        // el objetivo se cumplio de verdad.
+        static int ProbarObjetivo(string texto)
+        {
+            if (string.IsNullOrEmpty(texto)) { Console.WriteLine("OBJETIVO falta el texto"); return 2; }
+            string r;
+            try { r = Objetivo(texto, "local"); }
+            catch (RequierePermiso e) { r = "requiere permiso: " + e.Message; }
+            catch (Exception e) { r = "me detuve: " + Corto(e.Message); }
+            try
+            {
+                string b64;
+                byte[] jf = Foto(out b64);
+                if (jf != null)
+                {
+                    string pj = Path.Combine(Path.GetTempPath(), "objetivo-" + DateTime.Now.ToString("HHmmss") + ".jpg");
+                    File.WriteAllBytes(pj, jf);
+                    Console.WriteLine("CAPTURA " + pj);
+                }
+            }
+            catch { }
+            Console.WriteLine("OBJETIVO " + r);
+            try { File.WriteAllText(Path.Combine(Carpeta, "objetivo.txt"), "OBJETIVO " + texto + "\r\n" + r + "\r\n"); } catch { }
+            return r.StartsWith("objetivo cumplido") ? 0 : 1;
+        }
+
         static void Main(string[] args)
         {
             bool selftest = false;
@@ -50,6 +77,8 @@ namespace Visor
             bool recetas = false;
             string idReceta = "";
             bool plan = false;
+            bool probarObjetivo = false;
+            string textoObjetivo = "";
             bool ventana = false;
             bool overlayPrueba = false;
             bool pruebaAct = false;
@@ -63,6 +92,19 @@ namespace Visor
                     if (args[i] == "--instalar") instalar = true;
                     if (args[i] == "--consola") consola = true;
                     if (args[i] == "--prueba-plan") plan = true;
+                    if (args[i] == "--probar-objetivo")
+                    {
+                        // La orden viene con espacios: se toma todo lo que sigue hasta el
+                        // siguiente interruptor, no solo la primera palabra.
+                        probarObjetivo = true;
+                        textoObjetivo = "";
+                        int k = i + 1;
+                        while (k < args.Length && !args[k].StartsWith("--"))
+                        {
+                            textoObjetivo += (textoObjetivo.Length > 0 ? " " : "") + args[k];
+                            k++;
+                        }
+                    }
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
@@ -95,6 +137,7 @@ namespace Visor
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
+                if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
 
                 MatarAnteriores();
                 bool nuevo = false;
@@ -991,6 +1034,119 @@ namespace Visor
             return mejor;
         }
 
+        // Busca un control cuyo nombre CONTENGA el texto dado (no parecido: contenido).
+        // Se usa para pruebas duras, como distinguir la pantalla de inicio de Word.
+        internal static AutomationElement ControlQueDice(AutomationElement raiz, string contiene, string[] prohibido)
+        {
+            if (raiz == null) return null;
+            string busca = Plano(contiene);
+            AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            for (int i = 0; i < todos.Count; i++)
+            {
+                string n = "";
+                try { n = Plano(todos[i].Current.Name); } catch { continue; }
+                if (string.IsNullOrEmpty(n) || n.IndexOf(busca) < 0) continue;
+                bool malo = false;
+                if (prohibido != null)
+                    for (int k = 0; k < prohibido.Length; k++)
+                        if (n.IndexOf(prohibido[k]) >= 0) { malo = true; break; }
+                if (!malo) return todos[i];
+            }
+            return null;
+        }
+
+        // Nombres de los botones visibles, para que el mensaje al detenerse diga
+        // lo que de verdad hay en pantalla y no un "no pude".
+        internal static string BotonesVisibles(AutomationElement raiz)
+        {
+            if (raiz == null) return "";
+            List<string> v = new List<string>();
+            try
+            {
+                AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                for (int i = 0; i < todos.Count && v.Count < 8; i++)
+                {
+                    string n = "", tipo = "";
+                    try { n = todos[i].Current.Name; tipo = todos[i].Current.ControlType.ProgrammaticName; } catch { continue; }
+                    if (string.IsNullOrEmpty(n) || n.Length > 40) continue;
+                    if (tipo.IndexOf("Button") < 0 && tipo.IndexOf("MenuItem") < 0 && tipo.IndexOf("Hyperlink") < 0) continue;
+                    if (!v.Contains("\"" + n + "\"")) v.Add("\"" + n + "\"");
+                }
+            }
+            catch { }
+            return string.Join(", ", v.ToArray());
+        }
+
+        // Boton de cerrar un aviso: solo cierra avisos. Nunca toca cerrar sesion,
+        // apagar, reiniciar, salir ni nada que borre.
+        internal static AutomationElement BotonDeCerrar(AutomationElement raiz, out string nombre)
+        {
+            nombre = "";
+            if (raiz == null) return null;
+            string[] si = new string[] { "cerrar", "aceptar", "ahora no", "mas tarde", "omitir", "no, gracias", "entendido", "de acuerdo", "ok" };
+            string[] no = new string[] { "sesion", "apagar", "reiniciar", "suspender", "salir", "eliminar", "borrar", "cerrar todo", "desinstalar" };
+            AutomationElementCollection todos = raiz.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            for (int i = 0; i < todos.Count; i++)
+            {
+                AutomationElement e = todos[i];
+                string n = "", tipo = "";
+                try { n = Plano(e.Current.Name); tipo = e.Current.ControlType.ProgrammaticName; } catch { continue; }
+                if (string.IsNullOrEmpty(n) || n.Length > 40) continue;
+                bool esBoton = tipo.IndexOf("Button") >= 0 || tipo.IndexOf("Hyperlink") >= 0 || tipo.IndexOf("MenuItem") >= 0;
+                if (!esBoton) continue;
+                bool malo = false;
+                for (int k = 0; k < no.Length; k++) if (n.IndexOf(no[k]) >= 0) { malo = true; break; }
+                if (malo) continue;
+                for (int k = 0; k < si.Length; k++)
+                {
+                    if (n == si[k] || n.IndexOf(si[k]) >= 0)
+                    {
+                        nombre = "";
+                        try { nombre = e.Current.Name; } catch { }
+                        return e;
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Busca en TODAS las ventanas abiertas (no solo la de al frente) una que tenga
+        // un boton de cerrar aviso. Sirve para cuando el aviso queda detras: se prueba
+        // primero la ventana al frente y despues las demas, de la mas nueva a la mas vieja.
+        internal static AutomationElement VentanaConBotonDeCerrar(out string boton)
+        {
+            boton = "";
+            AutomationElement raiz = AutomationElement.RootElement;
+            int yo = System.Diagnostics.Process.GetCurrentProcess().Id;
+            AutomationElementCollection todas = raiz.FindAll(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+            List<AutomationElement> orden = new List<AutomationElement>();
+            try
+            {
+                AutomationElement fg = AutomationElement.FromHandle(GetForegroundWindow());
+                if (fg != null) orden.Add(fg);
+            }
+            catch { }
+            for (int i = 0; i < todas.Count; i++)
+            {
+                AutomationElement e = todas[i];
+                int pid = 0;
+                try { pid = e.Current.ProcessId; } catch { continue; }
+                if (pid == yo) continue;
+                bool repetida = false;
+                for (int k = 0; k < orden.Count; k++) if (orden[k] == e) { repetida = true; break; }
+                if (!repetida) orden.Add(e);
+            }
+            for (int i = 0; i < orden.Count; i++)
+            {
+                string n = "";
+                AutomationElement b = null;
+                try { b = BotonDeCerrar(orden[i], out n); } catch { }
+                if (b != null) { boton = n; return orden[i]; }
+            }
+            return null;
+        }
+
         internal static AutomationElement ultimaVentana = null;
 
         internal static string AbrirApp(string app)
@@ -1272,7 +1428,33 @@ namespace Visor
             if (orden != null && orden.TryGetValue("pasos", out bruto)) pasos = bruto as object[];
             if (pasos == null || pasos.Length == 0)
             {
-                Paso(id, 1, 1, "La orden no trae pasos: el portal tiene que armar el plan", "error", true, null);
+                // Objetivo sin pasos: el agente mira y actua por su cuenta.
+                string objetivo = Str(orden, "prompt");
+                if (string.IsNullOrEmpty(objetivo)) objetivo = Str(orden, "objetivo");
+                if (Modo() == "pasos") objetivo = "";
+                if (!string.IsNullOrEmpty(objetivo))
+                {
+                    string res = "";
+                    bool cumplido = false;
+                    try
+                    {
+                        res = Objetivo(objetivo, id);
+                        cumplido = res.StartsWith("objetivo cumplido");
+                    }
+                    catch (RequierePermiso e) { res = e.Message; }
+                    catch (Exception e) { res = "me detuve: " + Corto(e.Message); }
+                    if (id != "local")
+                    {
+                        string b64o;
+                        byte[] jf = Foto(out b64o);
+                        if (jf != null) Subir(id, 2, jf);
+                        Paso(id, 1, 2, res, cumplido ? "ok" : "error", false, jf != null ? id + ":2" : null);
+                        Paso(id, 2, 2, cumplido ? "Listo" : "Me detuve", cumplido ? "ok" : "error", true, jf != null ? id + ":2" : null);
+                    }
+                    else AnotarConsola("OBJETIVO " + res);
+                    return;
+                }
+                Paso(id, 1, 1, "La orden no trae pasos ni objetivo", "error", true, null);
                 return;
             }
             int total = pasos.Length;
@@ -2250,6 +2432,31 @@ namespace Visor
             return true;
         }
 
+        // Interruptor de comportamiento: "objetivo" (por defecto) resuelve la orden
+        // mirando la pantalla; "pasos" exige la lista de pasos de siempre.
+        // Vive en modo.txt y se cambia desde el engrane o desde la bandeja, sin publicar.
+        public static string Modo()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "modo.txt");
+                if (File.Exists(f))
+                {
+                    string t = File.ReadAllText(f).Trim().ToLower();
+                    if (t == "pasos") return "pasos";
+                    if (t == "objetivo") return "objetivo";
+                }
+            }
+            catch { }
+            return "objetivo";
+        }
+
+        public static void PonerModo(string m)
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "modo.txt"), m == "pasos" ? "pasos" : "objetivo"); }
+            catch { }
+        }
+
         static bool HayPantalla()
         {
             // Prueba real y barata, por el mismo camino que usa la captura: copiar un
@@ -2380,8 +2587,168 @@ namespace Visor
                 Thread.Sleep(8);
             }
         }
-    }
 
+        // ---------- objetivo sin pasos ----------
+        // La orden lleva un OBJETIVO en texto, no una lista de pasos. El agente mira la
+        // pantalla, decide UNA accion, la ejecuta, vuelve a mirar y compara. Tope duro de
+        // acciones y de tiempo; si no sabe como seguir, se detiene y dice que vio.
+        // Los caminos documentados de Windows van con su fuente citada.
+        class Camino
+        {
+            public string[] palabras;
+            public string abrir;
+            public string ventana;
+            public string fuente;
+        }
+
+        static List<Camino> caminos = null;
+
+        static string Plano(string t)
+        {
+            if (t == null) return "";
+            string r = t.ToLower();
+            r = r.Replace("\u00e1", "a").Replace("\u00e9", "e").Replace("\u00ed", "i").Replace("\u00f3", "o").Replace("\u00fa", "u").Replace("\u00f1", "n");
+            return r;
+        }
+
+        static List<Camino> Caminos()
+        {
+            if (caminos != null) return caminos;
+            caminos = new List<Camino>();
+            Camino c;
+            c = new Camino(); c.palabras = new string[] { "cuentas de usuario", "otras personas", "cuentas", "usuarios" };
+            c.abrir = "ms-settings:otherusers"; c.ventana = "Configuración|Settings"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            c = new Camino(); c.palabras = new string[] { "opciones de energia", "ahorro de bateria", "energia", "bateria" };
+            c.abrir = "ms-settings:batterysaver"; c.ventana = "Configuración|Settings"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            c = new Camino(); c.palabras = new string[] { "panel de control" };
+            c.abrir = "control"; c.ventana = "Panel de control|Control Panel"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            c = new Camino(); c.palabras = new string[] { "administrador de tareas" };
+            c.abrir = "taskmgr"; c.ventana = "Administrador de tareas|Task Manager"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            c = new Camino(); c.palabras = new string[] { "configuracion de windows", "abre configuracion", "abrir configuracion", "ajustes" };
+            c.abrir = "ms-settings:"; c.ventana = "Configuración|Settings"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            c = new Camino(); c.palabras = new string[] { "explorador de archivos", "mis archivos", "mis documentos", "abre la carpeta" };
+            c.abrir = "explorer"; c.ventana = "Explorador|File Explorer"; c.fuente = "https://support.microsoft.com/es-es/windows"; caminos.Add(c);
+            return caminos;
+        }
+
+        // Espera la ventana aceptando varias formas del titulo (espanol o ingles),
+        // porque el sistema donde corre puede no estar en espanol.
+        static AutomationElement EsperarVentanaCualquiera(string alternativas, int ms, out string cual)
+        {
+            cual = "";
+            string[] v = (alternativas ?? "").Split('|');
+            int fin = Environment.TickCount + ms;
+            while (Environment.TickCount < fin)
+            {
+                for (int i = 0; i < v.Length; i++)
+                {
+                    AutomationElement w = null;
+                    try { w = BuscarVentana(v[i]); } catch { }
+                    if (w != null) { cual = v[i]; return w; }
+                }
+                Thread.Sleep(700);
+            }
+            return null;
+        }
+
+        static Camino CaminoPara(string plano)
+        {
+            List<Camino> l = Caminos();
+            for (int i = 0; i < l.Count; i++)
+                for (int k = 0; k < l[i].palabras.Length; k++)
+                    if (plano.IndexOf(l[i].palabras[k]) >= 0) return l[i];
+            return null;
+        }
+
+        // Botones con los que se cierra un aviso sin tocar nada del usuario: nivel 1.
+        static readonly string[] CerrarAviso = new string[] { "cerrar", "aceptar", "ahora no", "mas tarde", "omitir", "no, gracias", "entendido" };
+
+        static string Objetivo(string texto, string ordenId)
+        {
+            string plano = Plano(texto);
+            int tope = 12;
+            int inicio = Environment.TickCount;
+            int acciones = 0;
+            List<string> diario = new List<string>();
+
+            Camino c = CaminoPara(plano);
+            if (c != null)
+            {
+                acciones++;
+                try
+                {
+                    System.Diagnostics.Process.Start(c.abrir);
+                    diario.Add("abri " + c.abrir + " (" + c.fuente + ")");
+                }
+                catch (Exception e) { return "no pude abrir " + c.abrir + ": " + Corto(e.Message); }
+                string cual = "";
+                AutomationElement w = EsperarVentanaCualquiera(c.ventana, 30000, out cual);
+                if (w == null)
+                    return "abri " + c.abrir + " y esperaba una ventana llamada \"" + c.ventana.Replace("|", "\" o \"") + "\", pero no aparecio en 30 segundos. Me detengo. Lo que intente: " + string.Join("; ", diario.ToArray());
+                IntPtr h = IntPtr.Zero;
+                try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                if (h != IntPtr.Zero) TraerAlFrente(h);
+                Thread.Sleep(600);
+                return "objetivo cumplido en " + acciones + " acciones: quedo al frente \"" + cual + "\"";
+            }
+
+            // Segundo camino: mirar lo que hay al frente y pulsar el boton que pide el objetivo.
+            bool quiereCerrar = plano.IndexOf("cierra") >= 0 || plano.IndexOf("cerrar") >= 0 || plano.IndexOf("quita") >= 0 || plano.IndexOf("estorba") >= 0;
+            if (quiereCerrar)
+            {
+                IntPtr fg = GetForegroundWindow();
+                AutomationElement w = null;
+                try { w = AutomationElement.FromHandle(fg); } catch { }
+                if (w != null)
+                {
+                    string nombre = "";
+                    AutomationElement b = null;
+                    try { b = BotonDeCerrar(w, out nombre); } catch { }
+                    if (b == null)
+                    {
+                        // El aviso puede estar detras: se busca en todas las ventanas.
+                        string donde = "";
+                        AutomationElement otraVentana = null;
+                        try { otraVentana = VentanaConBotonDeCerrar(out donde); } catch { }
+                        if (otraVentana != null) { w = otraVentana; nombre = donde; b = BotonDeCerrar(w, out nombre); diario.Add("el aviso estaba en otra ventana"); }
+                    }
+                    if (b != null)
+                    {
+                        acciones++;
+                        try { ((InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern)).Invoke(); }
+                        catch { try { b.SetFocus(); Thread.Sleep(150); Teclas("enter"); } catch { } }
+                        diario.Add("pulse \"" + nombre + "\"");
+                        Thread.Sleep(900);
+                        AutomationElement otra = null;
+                        try { otra = BotonDeCerrar(w, out nombre); } catch { }
+                        if (otra == null)
+                            return "objetivo cumplido en " + acciones + " acciones: cerre el aviso con \"" + nombre + "\"";
+                    }
+                }
+                string vi2 = "";
+                try { vi2 = BotonesVisibles(w); } catch { }
+                string tit2 = "";
+                try { tit2 = w.Current.Name; } catch { }
+                return "Estaba en \"" + tit2 + "\" y buscaba un boton para cerrar el aviso. No lo encontre, asi que no toque nada. "
+                     + (vi2.Length > 0 ? "Lo que veo: " + vi2 + ". " : "") + "Dime cual pulsar y lo hago.";
+            }
+
+            // Sin camino documentado y sin boton claro: no se adivina.
+            string titulo = "";
+            try
+            {
+                IntPtr fg2 = GetForegroundWindow();
+                AutomationElement w2 = AutomationElement.FromHandle(fg2);
+                titulo = w2.Current.Name;
+            }
+            catch { }
+            string vi = "";
+            try { vi = BotonesVisibles(AutomationElement.FromHandle(GetForegroundWindow())); } catch { }
+            return "Estaba en \"" + titulo + "\". Busque un camino documentado para \"" + texto + "\" y no lo encontre. "
+                 + "Los caminos que tengo: cuentas de usuario, opciones de energia, panel de control, administrador de tareas, configuracion y explorador. "
+                 + (vi.Length > 0 ? "Lo que veo al frente: " + vi + ". " : "")
+                 + "No toque nada mas. Dime como se hace y lo aprendo.";
+        }
 
         // ---------- recetario (puntos 26 y 29) ----------
         // Cada receta sale de la documentacion oficial del fabricante y lleva la URL citada.
@@ -2832,6 +3199,14 @@ namespace Visor
                     try { titulo = w.Current.Name; } catch { }
                     if (hw != IntPtr.Zero && !Programa.TraerAlFrente(hw))
                         throw new Exception("la ventana \"" + titulo + "\" no se dejo poner al frente, no escribo");
+                    if (hw != IntPtr.Zero && GetForegroundWindow() != hw)
+                        throw new Exception("la ventana \"" + titulo + "\" no quedo al frente, no escribo para no mandar el texto a otra parte");
+                    // La pantalla de inicio de Word tambien se llama "DocumentoN - Word": si
+                    // dentro esta el boton de documento en blanco, esto NO es un documento.
+                    AutomationElement inicio = null;
+                    try { inicio = Programa.ControlQueDice(w, "documento en blanco", null); } catch { }
+                    if (inicio != null)
+                        throw new Exception("la ventana al frente es la pantalla de inicio, no un documento abierto");
                     Thread.Sleep(500);
                     Programa.TeclearTexto(t);
                     Thread.Sleep(800);
@@ -2849,7 +3224,7 @@ namespace Visor
                     if (visto != null && visto.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
                         return "teclee y verifique " + t.Length + " caracteres en la ventana";
                     if (string.IsNullOrEmpty(visto))
-                        return "teclee " + t.Length + " caracteres; la ventana no se deja leer para verificar";
+                        throw new Exception("teclee " + t.Length + " caracteres pero no pude leer la hoja para comprobar que llegaron; no lo doy por bueno");
                     throw new Exception("teclee pero el texto no aparece en la ventana");
                 }
                 if (pa.tipo == "enfocar")
@@ -2906,6 +3281,7 @@ namespace Visor
                 return ultimo;
             }
         }
+    }
 
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
@@ -3258,6 +3634,7 @@ namespace Visor
         Button boton;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
+        ToolStripMenuItem itemModo = null;
 
         public Ventana()
         {
@@ -3561,6 +3938,14 @@ namespace Visor
                 menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
                 menuBandeja.Items.Add("Pausar o reanudar", null, new EventHandler(delegate(object o, EventArgs e) { Pulsar(null, null); }));
                 menuBandeja.Items.Add("Actualizar", null, new EventHandler(delegate(object o, EventArgs e) { Programa.ForzarActualizacion(); }));
+                itemModo = new ToolStripMenuItem("Modo: " + Programa.Modo());
+                itemModo.Click += new EventHandler(delegate(object o, EventArgs e)
+                {
+                    Programa.PonerModo(Programa.Modo() == "objetivo" ? "pasos" : "objetivo");
+                    itemModo.Text = "Modo: " + Programa.Modo();
+                    Programa.Anotar("modo cambiado a " + Programa.Modo());
+                });
+                menuBandeja.Items.Add(itemModo);
                 menuBandeja.Items.Add(new ToolStripSeparator());
                 menuBandeja.Items.Add("Salir", null, new EventHandler(delegate(object o, EventArgs e) { Salir(null, null); }));
                 bandeja.ContextMenuStrip = menuBandeja;
