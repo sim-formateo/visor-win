@@ -134,18 +134,20 @@ namespace Visor
 
         static void Atender(NamedPipeServerStream pipe)
         {
+            // Primero se lee el comando: Windows no deja suplantar al que se conecta hasta que
+            // hay datos leidos del pipe.
+            string comando = Leer(pipe);
+
             // Quien se conecta: si no es el usuario de la consola, no se atiende.
             string sidCliente = "";
             try { pipe.RunAsClient(delegate() { sidCliente = WindowsIdentity.GetCurrent().User.Value; }); }
-            catch (Exception e) { Escribir(pipe, "NO no pude ver quién se conecta: " + e.Message); return; }
+            catch (Exception e) { Escribir(pipe, "NO no pude ver quien se conecta: " + e.Message); return; }
             string sidConsola = SidConsola();
             if (!SidPermitido(sidCliente, sidConsola))
             {
                 Escribir(pipe, "NO el que se conecta no es el usuario de la consola (" + sidCliente + ")");
                 return;
             }
-
-            string comando = Leer(pipe);
             string c = (comando == null ? "" : comando.Trim().ToLower());
             if (c == "estado")
             {
