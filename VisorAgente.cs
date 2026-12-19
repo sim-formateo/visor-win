@@ -1215,14 +1215,63 @@ namespace Visor
 
         internal static AutomationElement ultimaVentana = null;
 
+        static List<string> TitulosVentanas()
+        {
+            List<string> l = new List<string>();
+            try
+            {
+                AutomationElementCollection todas = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+                for (int i = 0; i < todas.Count; i++)
+                {
+                    try
+                    {
+                        string n = todas[i].Current.Name;
+                        if (!string.IsNullOrEmpty(n)) l.Add(n);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return l;
+        }
+
+        // Cualquier ventana que no estaba antes de lanzar la aplicacion. Sirve para las
+        // aplicaciones modernas (Bloc de notas, Paint de la tienda) cuyo titulo no se
+        // parece al nombre con el que se abren.
+        static AutomationElement VentanaNueva(List<string> antes, int ms)
+        {
+            int fin = Environment.TickCount + ms;
+            while (Environment.TickCount < fin)
+            {
+                try
+                {
+                    AutomationElementCollection todas = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window));
+                    for (int i = 0; i < todas.Count; i++)
+                    {
+                        AutomationElement e = todas[i];
+                        string n = "";
+                        try { n = e.Current.Name; } catch { continue; }
+                        if (string.IsNullOrEmpty(n)) continue;
+                        if (!antes.Contains(n)) return e;
+                    }
+                }
+                catch { }
+                Thread.Sleep(700);
+            }
+            return null;
+        }
+
         internal static string AbrirApp(string app)
         {
             App a = Resolver(app);
             if (a == null) throw new Exception("no encuentro " + app + " en esta maquina");
+            List<string> antes = TitulosVentanas();
             if (a.aumid) System.Diagnostics.Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
             else System.Diagnostics.Process.Start(a.ruta);
-            AutomationElement w = EsperarVentana(a.nombre, 20000);
-            if (w == null) throw new Exception("lance " + a.nombre + " pero no aparecio su ventana en 20 s");
+            AutomationElement w = EsperarVentana(a.nombre, 25000);
+            bool porTitulo = w != null;
+            if (w == null) w = VentanaNueva(antes, 15000);
+            if (w == null) throw new Exception("lance " + a.nombre + " pero no aparecio ninguna ventana suya en 40 s");
             ultimaVentana = w;
             IntPtr h = new IntPtr(0);
             try { h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
@@ -1230,7 +1279,7 @@ namespace Visor
             string titulo = "";
             try { titulo = w.Current.Name; } catch { }
             if (!alFrente) throw new Exception("abri " + a.nombre + " (" + titulo + ") pero no logre ponerla al frente, no escribo para no equivocarme de ventana");
-            return "abri " + a.nombre + " (" + titulo + ")";
+            return "abri " + a.nombre + " (" + titulo + ")" + (porTitulo ? "" : " [por la ventana nueva]");
         }
 
         internal static AutomationElement EsperarVentana(string nombre, int ms)
