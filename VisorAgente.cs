@@ -2787,6 +2787,7 @@ namespace Visor
 
             Label mover = new Label();
             mover.Text = "";
+            mover.BackColor = Color.Transparent;
             mover.Location = new Point(0, 0);
             mover.Size = new Size(380, 44);
             mover.MouseDown += new MouseEventHandler(ArrastrarVentana);
@@ -2820,7 +2821,7 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(60, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
                     g.SetClip(p);
