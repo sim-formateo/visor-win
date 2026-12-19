@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.13")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.13")]
+[assembly: System.Reflection.AssemblyVersion("2.1.14")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.14")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1284,6 +1284,11 @@ namespace Visor
                 bool ok = true;
                 try
                 {
+                    int nivelPlan = NivelDe(tipo, Str(p, "nombre") + " " + Str(p, "teclas") + " " + Str(p, "texto"), Num(p, "nivel", 0));
+                    if (nivelPlan == 2)
+                        throw new RequierePermiso("me detuve en el paso " + (i + 1) + ": eso es del nivel 2 y necesito que me lo confirmes antes de hacerlo");
+                    if (nivelPlan == 3)
+                        throw new RequierePermiso("me detuve en el paso " + (i + 1) + ": eso es trabajo abierto del usuario y no lo toco sin que me lo diga");
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
                     else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"));
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
@@ -2396,6 +2401,7 @@ namespace Visor
             public string titulo = "";
             public int segundos = 15;
             public bool opcional = false;
+            public int nivel = 0;   // 0 = lo decide la tabla; 1, 2 o 3 = lo dice la receta
         }
 
         class Receta
@@ -2413,6 +2419,25 @@ namespace Visor
         class SinReceta : Exception
         {
             public SinReceta(string m) : base(m) { }
+        }
+
+        class RequierePermiso : Exception
+        {
+            public RequierePermiso(string m) : base(m) { }
+        }
+
+        // Tabla de decision (docs/reglas-agente.md). Se aplica ANTES de ejecutar cada paso.
+        // 1 = actua solo. 2 = se detiene y pregunta. 3 = es trabajo del usuario, no se toca.
+        internal static int NivelDe(string tipo, string dato, int explicito)
+        {
+            if (explicito > 0) return explicito;
+            string t = ((tipo ?? "") + " " + (dato ?? "")).ToLower();
+            if (System.Text.RegularExpressions.Regex.IsMatch(t,
+                @"borrar|borra\b|eliminar|elimina\b|desinstalar|instalar|enviar|envia\b|compartir|pagar|comprar|contrasen|contrase|password|permiso|privacidad|cuenta|cerrar sesion"))
+                return 2;
+            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"alt\+f4|\bcerrar ventana\b"))
+                return 3;
+            return 1;
         }
 
         static class Recetario
@@ -2694,6 +2719,7 @@ namespace Visor
                         pa.segundos = Programa.Num(q, "segundos", 15);
                         object op;
                         if (q.TryGetValue("opcional", out op) && op is bool) pa.opcional = (bool)op;
+                        pa.nivel = Programa.Num(q, "nivel", 0);
                         r.pasos.Add(pa);
                     }
                     lista.Add(r);
@@ -2750,6 +2776,11 @@ namespace Visor
                 for (int i = 0; i < r.pasos.Count; i++)
                 {
                     PasoReceta pa = r.pasos[i];
+                    int nivelPaso = Programa.NivelDe(pa.tipo, pa.control + " " + pa.teclas + " " + pa.texto, pa.nivel);
+                    if (nivelPaso == 2)
+                        throw new RequierePermiso("me detuve en el paso " + pa.n + " (" + pa.que + "): eso es del nivel 2 y necesito que me lo confirmes antes de hacerlo");
+                    if (nivelPaso == 3)
+                        throw new RequierePermiso("me detuve en el paso " + pa.n + " (" + pa.que + "): eso es trabajo abierto del usuario y no lo toco sin que me lo diga");
                     string hecho = "";
                     try { hecho = Ejecutar(pa, texto); }
                     catch (Exception e)

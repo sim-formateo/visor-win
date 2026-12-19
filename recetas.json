@@ -225,6 +225,126 @@
         }
       ],
       "resultado": "Sin probar en maquina con Excel."
+    },
+    {
+      "id": "windows-cerrar-aviso",
+      "app": "Windows",
+      "titulo": "Cerrar un aviso que estorba en el camino",
+      "fuente": "https://support.microsoft.com/es-es/windows",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "cerrar el aviso",
+        "quitar el aviso",
+        "cerrar el dialogo",
+        "quitar la ventana de novedades"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Buscar el boton de cerrar del aviso",
+          "tipo": "pulsar",
+          "control": "Cerrar",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 2,
+          "que": "Si no hay Cerrar, probar Aceptar",
+          "tipo": "pulsar",
+          "control": "Aceptar",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 3,
+          "que": "Si no, probar Ahora no o Mas tarde",
+          "tipo": "pulsar",
+          "control": "Ahora no",
+          "segundos": 6,
+          "opcional": true,
+          "nivel": 1
+        }
+      ]
+    },
+    {
+      "id": "windows-guardar-cambios",
+      "app": "Windows",
+      "titulo": "Responder al aviso de guardar cambios",
+      "fuente": "https://support.microsoft.com/es-es/windows",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "guardar los cambios",
+        "aviso de guardar",
+        "quieres guardar"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Esperar a que aparezca el aviso de guardar",
+          "tipo": "esperar",
+          "segundos": 4
+        },
+        {
+          "n": 2,
+          "que": "Pulsar Guardar, que es lo que se pidio",
+          "tipo": "pulsar",
+          "control": "Guardar",
+          "segundos": 8,
+          "nivel": 1
+        }
+      ]
+    },
+    {
+      "id": "word-primera-vez",
+      "app": "Word",
+      "titulo": "Pasar la pantalla de inicio y el aviso de licencia la primera vez",
+      "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
+      "probada": false,
+      "nivel": 1,
+      "disparadores": [
+        "primera vez word",
+        "aviso de licencia",
+        "pantalla de inicio de word"
+      ],
+      "pasos": [
+        {
+          "n": 1,
+          "que": "Abrir Word",
+          "tipo": "abrir",
+          "app": "Word",
+          "ventana": "Word",
+          "segundos": 25
+        },
+        {
+          "n": 2,
+          "que": "Aceptar el aviso de licencia o privacidad si aparece",
+          "tipo": "pulsar",
+          "control": "Aceptar",
+          "ventana": "Word",
+          "segundos": 10,
+          "opcional": true,
+          "nivel": 1
+        },
+        {
+          "n": 3,
+          "que": "Elegir Documento en blanco en la pantalla de inicio",
+          "tipo": "pulsar",
+          "control": "Documento en blanco",
+          "ventana": "Word",
+          "segundos": 12,
+          "opcional": true,
+          "nivel": 1
+        }
+      ]
     }
-  ]
+  ],
+  "niveles": {
+    "1": "actua solo: cerrar dialogos y avisos que estorban, quitar novedades y publicidad, abrir y cerrar programas, navegar menus, escribir en un documento, guardar lo que ya se pidio, desplazarse",
+    "2": "pregunta y se detiene: borrar cualquier cosa, enviar algo a alguien, instalar o desinstalar, cuentas, contrasenas, permisos o privacidad, dinero, y cerrar algo con cambios sin guardar",
+    "3": "lo abierto es del usuario: un documento o ventana con trabajo suyo no se cierra ni se mueve aunque estorbe; si estorba se minimiza o se mueve"
+  }
 }
