@@ -127,6 +127,71 @@ namespace Visor
             return tope;
         }
 
+        // Prueba del tope, sin instalar nada: cada verbo trae el suyo y el de instalar
+        // manda aunque venga despues de otros pasos. Si esto se rompe, instalar se muere
+        // a los 180 s y la orden se reporta como atorada cuando solo iba a la mitad.
+        internal static int PruebaTope()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA TOPE " + DateTime.Now.ToString("s"));
+
+            fallos += CasoTope(sb, "orden normal", 180, "abrir");
+            fallos += CasoTope(sb, "orden con instalar", 900, "instalar");
+            fallos += CasoTope(sb, "orden con office_escribir", 300, "office_escribir");
+            fallos += CasoTope(sb, "orden de solo leer", 180, "leer_ocr");
+
+            int t2 = TopeDeOrden(OrdenDePrueba("esperar", "instalar"));
+            bool ok2 = (t2 == 900);
+            sb.AppendLine((ok2 ? "ok   " : "FALLO") + "  instalar al final manda: " + t2);
+            if (!ok2) fallos++;
+
+            // La orden tal como llega del portal, con su JSON de verdad.
+            try
+            {
+                string json = "{\"id\":\"tope-json\",\"pasos\":[{\"tipo\":\"instalar\",\"app\":\"ollama\"}]}";
+                Dictionary<string, object> oj = new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<Dictionary<string, object>>(json);
+                int tj = TopeDeOrden(oj);
+                bool okj = (tj == 900);
+                sb.AppendLine((okj ? "ok   " : "FALLO") + "  orden del portal con instalar -> " + tj);
+                if (!okj) fallos++;
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  no pude leer la orden de prueba: " + e.Message); fallos++; }
+
+            bool okv = (TopeDeOrden(null) == 180) && (TopeDeOrden(new Dictionary<string, object>()) == 180);
+            sb.AppendLine((okv ? "ok   " : "FALLO") + "  orden nula o sin pasos -> 180");
+            if (!okv) fallos++;
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA TOPE OK" : ("PRUEBA TOPE FALLOS " + fallos));
+            try { System.IO.File.WriteAllText(System.IO.Path.Combine(Carpeta, "prueba-tope.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        static Dictionary<string, object> OrdenDePrueba(params string[] tipos)
+        {
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["id"] = "tope-prueba";
+            object[] pasos = new object[tipos.Length];
+            for (int i = 0; i < tipos.Length; i++)
+            {
+                Dictionary<string, object> p = new Dictionary<string, object>();
+                p["tipo"] = tipos[i];
+                pasos[i] = p;
+            }
+            o["pasos"] = pasos;
+            return o;
+        }
+
+        static int CasoTope(StringBuilder sb, string nombre, int esperado, params string[] tipos)
+        {
+            int t = TopeDeOrden(OrdenDePrueba(tipos));
+            bool ok = (t == esperado);
+            sb.AppendLine((ok ? "ok   " : "FALLO") + "  " + nombre + " -> " + t + (ok ? "" : (" (esperaba " + esperado + ")")));
+            return ok ? 0 : 1;
+        }
+
         internal static void LanzarOrden(Dictionary<string, object> orden, int topeSegundos)
         {
             string idOrden = Str(orden, "id");

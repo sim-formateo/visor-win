@@ -284,5 +284,77 @@ namespace Visor
             Console.Write(sb.ToString());
             return fallos == 0 ? 0 : 1;
         }
+
+        // Prueba del paso estado_ollama: dos cosas. Primero, que la linea traiga los tres
+        // datos que importan (archivo, 11434, version) sin fingir cuando no hay Ollama.
+        // Segundo, y mas importante, que el paso exista de verdad en el ejecutor de ordenes:
+        // se arma una orden local con ese paso y se corre por el mismo camino que usa el
+        // portal. Un paso que no existe se reporta como "paso desconocido" y esto se pone rojo.
+        internal static int PruebaEstadoOllama()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA ESTADO OLLAMA " + DateTime.Now.ToString("s"));
+
+            string exeP = "";
+            try { exeP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+            bool habia = exeP.Length > 0 && File.Exists(exeP);
+
+            string linea = "";
+            try { linea = EstadoOllama(); }
+            catch (Exception e) { sb.AppendLine("FALLO  EstadoOllama reviento: " + e.Message); fallos++; }
+            sb.AppendLine("linea: " + linea);
+
+            foreach (string campo in new string[] { "Ollama: archivo", "localhost:11434", "versión", "modelos", "procesos corriendo" })
+            {
+                bool ok = linea.Contains(campo);
+                sb.AppendLine((ok ? "ok   " : "FALLO") + "  la linea trae \"" + campo + "\"");
+                if (!ok) fallos++;
+            }
+
+            bool hay = linea.Contains("archivo sí");
+            if (!hay)
+            {
+                bool dice = linea.Contains("archivo no") && linea.Contains("localhost:11434 no contesta");
+                sb.AppendLine((dice ? "ok   " : "FALLO") + "  sin Ollama lo dice tal cual, sin inventar que si esta");
+                if (!dice) fallos++;
+            }
+            else sb.AppendLine("ok   aqui si hay Ollama: " + (linea.Contains("localhost:11434 contesta") ? "y contesta" : "pero no contesta"));
+
+            // El paso es de solo mirar: no puede dejar nada instalado.
+            bool despues = exeP.Length > 0 && File.Exists(exeP);
+            bool okNoInstala = (habia == despues);
+            sb.AppendLine((okNoInstala ? "ok   " : "FALLO") + "  no instalo nada (antes " + (habia ? "si" : "no") + ", despues " + (despues ? "si" : "no") + ")");
+            if (!okNoInstala) fallos++;
+
+            // El camino de verdad: la orden con ese paso, por el ejecutor.
+            string plan = Path.Combine(Carpeta, "plan.txt");
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            try
+            {
+                Dictionary<string, object> orden = new Dictionary<string, object>();
+                orden["id"] = "local";
+                object[] pasos = new object[1];
+                Dictionary<string, object> p1 = new Dictionary<string, object>();
+                p1["tipo"] = "estado_ollama";
+                pasos[0] = p1;
+                orden["pasos"] = pasos;
+                Plan(orden);
+                string txt = File.Exists(plan) ? File.ReadAllText(plan) : "";
+                bool corrio = txt.Contains("estado_ollama -> ok:");
+                bool conocido = !txt.Contains("paso desconocido");
+                sb.AppendLine((corrio ? "ok   " : "FALLO") + "  la orden con el paso estado_ollama corrio por el ejecutor");
+                sb.AppendLine((conocido ? "ok   " : "FALLO") + "  el ejecutor conoce el paso (no dice paso desconocido)");
+                if (!corrio) fallos++;
+                if (!conocido) fallos++;
+                sb.AppendLine("plan.txt: " + txt.Replace("\r", "").Replace("\n", " | ").Trim());
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  la orden con el paso estado_ollama reviento: " + e.Message); fallos++; }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA ESTADO OLLAMA OK" : ("PRUEBA ESTADO OLLAMA FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-estado-ollama.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
     }
 }

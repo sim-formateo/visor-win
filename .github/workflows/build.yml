@@ -240,6 +240,31 @@ jobs:
           }
           elseif ($p.ExitCode -ne 0) { throw "la prueba de Ollama fallo" }
 
+      - name: Probar el tope de cada orden (instalar no cabe en 180 s)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-tope.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-tope' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-tope.txt" }
+          "### Tope de cada orden" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el tope de las ordenes no es el que debe: instalar tiene que tener 900 s y el resto 180" }
+
+      - name: Probar el paso estado_ollama (mirar sin instalar, por el ejecutor)
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-estado-ollama.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-estado-ollama' -PassThru
+          if (-not $p.WaitForExit(240000)) { try { $p.Kill() } catch {} ; throw "la orden con el paso estado_ollama se colgo" }
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-estado-ollama.txt" }
+          "### Paso estado_ollama" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el paso estado_ollama no corre por el ejecutor de ordenes o no dice archivo, 11434 y version" }
+
       - name: Ensenar la lista de instaladores permitidos
         timeout-minutes: 2
         shell: pwsh

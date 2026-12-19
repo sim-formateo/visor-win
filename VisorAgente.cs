@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.22")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.22")]
+[assembly: System.Reflection.AssemblyVersion("2.3.23")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.23")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -91,6 +91,8 @@ namespace Visor
             bool pruebaOffice = false;
             bool verEquipo = false;
             bool pruebaOllama = false;
+            bool pruebaTope = false;
+            bool pruebaEstadoOllama = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -129,6 +131,8 @@ namespace Visor
                     if (args[i] == "--prueba-office") { pruebaOffice = true; }
                     if (args[i] == "--equipo") { verEquipo = true; }
                     if (args[i] == "--prueba-ollama") { pruebaOllama = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) accionOllama = args[i + 1]; }
+                    if (args[i] == "--prueba-tope") { pruebaTope = true; }
+                    if (args[i] == "--prueba-estado-ollama") { pruebaEstadoOllama = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -170,6 +174,8 @@ namespace Visor
                 if (pruebaOffice) { Environment.Exit(PruebaOffice()); return; }
                 if (verEquipo) { Environment.Exit(VerEquipo()); return; }
                 if (pruebaOllama) { Environment.Exit(PruebaOllama(accionOllama)); return; }
+                if (pruebaTope) { Environment.Exit(PruebaTope()); return; }
+                if (pruebaEstadoOllama) { Environment.Exit(PruebaEstadoOllama()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
