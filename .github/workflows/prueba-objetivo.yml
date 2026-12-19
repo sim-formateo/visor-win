@@ -1,0 +1,60 @@
+name: prueba-objetivo
+on:
+  push:
+    paths: ["VisorAgente.cs", ".github/workflows/prueba-objetivo.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  objetivo:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar el agente
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+            /r:System.Web.Extensions.dll /r:System.Management.dll `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\WindowsBase\v4.0_4.0.0.0__31bf3856ad364e35\WindowsBase.dll" `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\UIAutomationClient\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationClient.dll" `
+            /r:"$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\UIAutomationTypes\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationTypes.dll" `
+            /win32manifest:app.manifest VisorAgente.cs
+          if ($LASTEXITCODE -ne 0) { throw "no compilo el agente" }
+          Get-Item VisorAgente.exe | Select-Object Name,Length | Format-List
+      - name: Probar ordenes reales, sin pasos y sin portal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\objetivo.txt'
+          function Probar($texto) {
+            if (Test-Path $f) { Remove-Item $f -Force }
+            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--probar-objetivo', $texto) -PassThru
+            if (-not $p.WaitForExit(150000)) { try { $p.Kill() } catch {} ; Write-Host "se colgo: $texto" }
+            $salida = ''
+            if (Test-Path $f) { $salida = Get-Content $f -Raw }
+            Write-Host "--- orden: $texto (codigo $($p.ExitCode)) ---"
+            Write-Host $salida
+            "### Orden: $texto" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $salida | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          Probar 'Abre el bloc de notas'
+          Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 2
+          Probar 'Abre el bloc de notas y escribe Hola Mundo'
+          Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 2
+          Probar 'Abre paint'
+          Get-Process mspaint -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 2
+          Probar 'Abre word'
+          Probar 'Abre el programa que no existe'
+          Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
+          Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
+      - name: Guardar las capturas
+        uses: actions/upload-artifact@v4
+        with:
+          name: objetivo
+          path: objetivo-*.jpg
+          if-no-files-found: warn
