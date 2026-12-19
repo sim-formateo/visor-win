@@ -102,9 +102,12 @@ export async function rutasAgente(p, req, env) {
     const prev = (await kv.get(k, "json")) || [];
     const ahora = Date.now();
     const ultima = prev.length ? Number(prev[prev.length - 1].t || 0) : 0;
-    // Cuota: una escritura cada 20 segundos por maquina, con la ultima linea.
-    // Antes era una escritura por cada linea de consola.
-    if (ahora - ultima < 20000) return json({ ok: true, guardadas: Math.min(prev.length, 12), omitida: true });
+    // Cuota: una escritura cada 20 segundos por maquina para el ruido repetitivo.
+    // Pero lo que sirve de prueba NO se agrupa jamas: arranque, actualizacion,
+    // error y fallo de receta se escriben siempre y de inmediato. La cuota no se
+    // dispara por un arranque, y perder esa linea es perder la prueba.
+    const importante = /arranque|actualiz|error|fallo|no pude|no se pudo|receta|reinici/i.test(linea);
+    if (!importante && ahora - ultima < 20000) return json({ ok: true, guardadas: Math.min(prev.length, 12), omitida: true });
     prev.push({ t: ahora, l: linea });
     await kv.put(k, JSON.stringify(prev.slice(-12)), { expirationTtl: 604800 });
     return json({ ok: true, guardadas: Math.min(prev.length, 12) });

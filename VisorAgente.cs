@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.10")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.10")]
+[assembly: System.Reflection.AssemblyVersion("2.1.11")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.11")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2228,10 +2228,18 @@ namespace Visor
 
         static bool HayPantalla()
         {
-            IntPtr dc = GetDC(IntPtr.Zero);
-            if (dc == IntPtr.Zero) return false;
-            ReleaseDC(IntPtr.Zero, dc);
-            return true;
+            // Prueba real y barata, por el mismo camino que usa la captura: copiar un
+            // trozo minimo de 16x16. GetDC puede contestar que si y aun asi no haber
+            // pantalla de verdad (sesion bloqueada o monitor apagado). Eso se detecta
+            // aqui, para que el estado no mienta.
+            try
+            {
+                using (Bitmap b = FotoBitBlt(new Rectangle(0, 0, 16, 16)))
+                {
+                    return b != null;
+                }
+            }
+            catch { return false; }
         }
 
         static bool SesionBloqueada()
