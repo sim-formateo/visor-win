@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.11")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.11")]
+[assembly: System.Reflection.AssemblyVersion("2.1.12")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.12")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -137,7 +137,8 @@ namespace Visor
                     Aviso.Show();
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
-                Application.Run(W);
+                if (ArrancaEnBandeja()) Application.Run();
+                else Application.Run(W);
             }
             catch (Exception e)
             {
@@ -2226,6 +2227,24 @@ namespace Visor
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr h);
 
+        // Interruptor de arranque: "bandeja" (por defecto) o "ventana".
+        // Vive en la carpeta del agente y lo va a controlar el engrane.
+        public static bool ArrancaEnBandeja()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "arranque.txt");
+                if (File.Exists(f))
+                {
+                    string t = File.ReadAllText(f).Trim().ToLower();
+                    if (t == "ventana") return false;
+                    if (t == "bandeja") return true;
+                }
+            }
+            catch { }
+            return true;
+        }
+
         static bool HayPantalla()
         {
             // Prueba real y barata, por el mismo camino que usa la captura: copiar un
@@ -3189,9 +3208,9 @@ namespace Visor
         {
             try
             {
-                MARGINS m = new MARGINS();
-                m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
-                DwmExtendFrameIntoClientArea(h, ref m);
+                // Sin extender el marco: al extenderlo Windows pinta negro donde el
+                // compositor no dibuja material, y eso son los bordes negros que se veian.
+                // En Windows 11 el acrilico se aplica a la ventana entera sin extender nada.
                 int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
                 int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
@@ -3206,6 +3225,8 @@ namespace Visor
     {
         Label titulo, linea, detalle, sesion;
         Button boton;
+        NotifyIcon bandeja = null;
+        ContextMenuStrip menuBandeja = null;
 
         public Ventana()
         {
@@ -3226,6 +3247,12 @@ namespace Visor
             using (GraphicsPath rp = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18)) Region = new Region(rp);
             MouseDown += new MouseEventHandler(ArrastrarVentana);
             Paint += new PaintEventHandler(PintarVentana);
+            PonerBandeja();
+            // Minimizar manda a la bandeja: la ventana se esconde y queda el icono.
+            Resize += new EventHandler(delegate(object o, EventArgs ev)
+            {
+                if (WindowState == FormWindowState.Minimized) { Hide(); ShowInTaskbar = false; }
+            });
 
             titulo = new Label();
             titulo.Text = "VISOR";
@@ -3454,9 +3481,73 @@ namespace Visor
             linea.Text = Programa.Pausado ? "en pausa" : "reanudando";
         }
 
+        static Icon IconoBandeja()
+        {
+            // Marca provisional mientras se elige el icono definitivo: cuadro oscuro
+            // redondeado con una V clara, legible a 16 pixeles.
+            using (Bitmap b = new Bitmap(32, 32))
+            {
+                using (Graphics g = Graphics.FromImage(b))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, 32, 32), 8))
+                    using (SolidBrush f = new SolidBrush(Color.FromArgb(18, 25, 38))) g.FillPath(f, p);
+                    using (Pen pl = new Pen(Color.FromArgb(235, 240, 250), 3.2f))
+                    {
+                        pl.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                        pl.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                        g.DrawLine(pl, 9, 10, 16, 23);
+                        g.DrawLine(pl, 16, 23, 23, 10);
+                    }
+                }
+                return Icon.FromHandle(b.GetHicon());
+            }
+        }
+
+        void PonerBandeja()
+        {
+            try
+            {
+                bandeja = new NotifyIcon();
+                bandeja.Icon = IconoBandeja();
+                bandeja.Text = "Visor: agente de vision y accion";
+                menuBandeja = new ContextMenuStrip();
+                menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
+                menuBandeja.Items.Add("Pausar o reanudar", null, new EventHandler(delegate(object o, EventArgs e) { Pulsar(null, null); }));
+                menuBandeja.Items.Add("Actualizar", null, new EventHandler(delegate(object o, EventArgs e) { Programa.ForzarActualizacion(); }));
+                menuBandeja.Items.Add(new ToolStripSeparator());
+                menuBandeja.Items.Add("Salir", null, new EventHandler(delegate(object o, EventArgs e) { Salir(null, null); }));
+                bandeja.ContextMenuStrip = menuBandeja;
+                bandeja.DoubleClick += new EventHandler(delegate(object o, EventArgs e) { Mostrar(); });
+                bandeja.Visible = true;
+            }
+            catch (Exception e) { Programa.Anotar("no se pudo poner el icono en la bandeja: " + e.Message); }
+        }
+
+        public void Mostrar()
+        {
+            try
+            {
+                Show();
+                ShowInTaskbar = true;
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                BringToFront();
+            }
+            catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            try { if (bandeja != null) { bandeja.Visible = false; bandeja.Dispose(); bandeja = null; } } catch { }
+            base.OnFormClosing(e);
+        }
+
         void Salir(object o, EventArgs e)
         {
-            Close();
+            try { if (bandeja != null) { bandeja.Visible = false; } } catch { }
+            Application.Exit();
         }
     }
 }
