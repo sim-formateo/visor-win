@@ -3,68 +3,87 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Automation;
 
-// Visor - escribir en Office por dentro, no a ciegas.
+// Visor - escribir en Office por dentro, sobre la ventana que el usuario ve.
 //
-// Lo que paso en su maquina: el documento de Word quedo al frente pero el foco no quedo en la
-// hoja, el texto pegado no entro y el documento se quedo en 0 palabras. Pegar a ciegas no
-// sirve para Office.
+// Lo que fallo en la 2.3.13 y por que: el guion creaba su propio objeto de Word. Con Word ya
+// abierto, eso puede terminar en una instancia aparte: se escribia y se leia de vuelta en esa
+// instancia, las dos decian que si, y la ventana que el usuario tenia delante seguia vacia.
+// Un verde falso de manual.
 //
-// Lo que se hace ahora: Word, Excel y PowerPoint se manejan por su interfaz de automatizacion
-// (COM), la misma que usa cualquier programa para crear un documento. Escribir el texto es una
-// sola llamada, no depende del foco ni de traer ventanas al frente, y despues se LEE DE VUELTA
-// del documento: si el texto esta ahi, la operacion se hizo. Esa lectura es la prueba; una
-// captura no lo es.
-//
-// Si la automatizacion no esta disponible (Office no instalado, o la version no se deja
-// manejar), se dice con el motivo y se cae al clic por accesibilidad de siempre.
+// Lo que se hace ahora:
+//   1. UNA sola instancia. Primero se engancha al Word que ya esta abierto (la tabla de
+//      objetos en ejecucion). Solo si no hay ninguno se crea, y se crea VISIBLE desde el
+//      principio: nunca una ventana oculta.
+//   2. La verificacion se hace contra lo que se ve, no contra el objeto con el que escribi:
+//        a. la ventana al frente es la del documento donde escribi y su titulo lo nombra,
+//        b. el contador de palabras de ESA ventana es mayor que cero, leido de la ventana,
+//        c. el texto leido de vuelta contiene lo que escribi, con sus mayusculas.
+//   3. Si cualquiera de las tres falla, la orden falla. No hay verde con el documento vacio.
 namespace Visor
 {
     static partial class Programa
     {
         // El guion que habla con Office. Va aqui dentro, como el de la camara y el del OCR.
+        // Devuelve por la salida el nombre del documento y el texto leido de vuelta.
         internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '')
 $ErrorActionPreference = 'Stop'
 function Fallo($m) { Write-Output ('ERROR ' + $m); exit 1 }
-function Cerrar($app) { try { $app.Quit() } catch { } }
+function Enganchar($id) {
+  try { return [Runtime.InteropServices.Marshal]::GetActiveObject($id) } catch { return $null }
+}
 try {
   if (-not $programa) { Fallo 'no me dijeron el programa' }
   $p = $programa.ToLower()
   $leido = ''
+  $nombre = ''
+  $creada = 'no'
   if ($p -eq 'word') {
-    $app = New-Object -ComObject Word.Application
-    try {
-      $app.Visible = $true
-      $doc = $app.Documents.Add()
-      if ($texto) { $doc.Content.Text = $texto }
-      $leido = $doc.Content.Text
-      $doc.Close(0)
-    } finally { Cerrar $app }
+    $app = Enganchar 'Word.Application'
+    if (-not $app) { $app = New-Object -ComObject Word.Application; $creada = 'si'; $app.Visible = $true }
+    if (-not $app.Visible) { $app.Visible = $true }
+    $doc = $null
+    try { if ($app.Documents.Count -gt 0) { $doc = $app.Documents.Item($app.Documents.Count) } } catch { }
+    if (-not $doc) { $doc = $app.Documents.Add() }
+    if ($texto) { $doc.Content.InsertAfter($texto) }
+    $doc.Activate()
+    $leido = [string]$doc.Content.Text
+    $nombre = [string]$doc.Name
   }
   elseif ($p -eq 'excel') {
-    $app = New-Object -ComObject Excel.Application
-    try {
-      $app.Visible = $true
-      $libro = $app.Workbooks.Add()
-      $hoja = $libro.ActiveSheet
-      if ($texto) { $hoja.Cells.Item(1,1).Value2 = $texto }
-      $leido = [string]$hoja.Cells.Item(1,1).Text
-      $libro.Close($false)
-    } finally { Cerrar $app }
+    $app = Enganchar 'Excel.Application'
+    if (-not $app) { $app = New-Object -ComObject Excel.Application; $creada = 'si'; $app.Visible = $true }
+    if (-not $app.Visible) { $app.Visible = $true }
+    $libro = $null
+    try { if ($app.Workbooks.Count -gt 0) { $libro = $app.Workbooks.Item($app.Workbooks.Count) } } catch { }
+    if (-not $libro) { $libro = $app.Workbooks.Add() }
+    $hoja = $libro.ActiveSheet
+    $fila = 1
+    try { $fila = $hoja.Cells($hoja.Rows.Count, 1).End(-4162).Row + 1 } catch { $fila = 1 }
+    if ($fila -lt 1) { $fila = 1 }
+    $hoja.Cells.Item($fila, 1).Value2 = $texto
+    $libro.Activate()
+    $leido = [string]$hoja.Cells.Item($fila, 1).Text
+    $nombre = [string]$libro.Name
   }
   elseif ($p -eq 'powerpoint') {
-    $app = New-Object -ComObject PowerPoint.Application
-    try {
-      $pres = $app.Presentations.Add()
-      $dia = $pres.Slides.Add(1, 2)
-      if ($texto) { $dia.Shapes.Item(2).TextFrame.TextRange.Text = $texto }
-      $leido = [string]$dia.Shapes.Item(2).TextFrame.TextRange.Text
-      $pres.Close()
-    } finally { Cerrar $app }
+    $app = Enganchar 'PowerPoint.Application'
+    if (-not $app) { $app = New-Object -ComObject PowerPoint.Application; $creada = 'si'; $app.Visible = $true }
+    $pres = $null
+    try { if ($app.Presentations.Count -gt 0) { $pres = $app.Presentations.Item($app.Presentations.Count) } } catch { }
+    if (-not $pres) { $pres = $app.Presentations.Add() }
+    if ($pres.Slides.Count -eq 0) { $dia = $pres.Slides.Add(1, 2) } else { $dia = $pres.Slides.Item($pres.Slides.Count) }
+    if ($texto) { $dia.Shapes.Item(2).TextFrame.TextRange.Text = $texto }
+    $pres.Activate()
+    $leido = [string]$dia.Shapes.Item(2).TextFrame.TextRange.Text
+    $nombre = [string]$pres.Name
   }
   else { Fallo ('no se manejar ' + $programa) }
   if ($salida) { [System.IO.File]::WriteAllText($salida, $leido, (New-Object System.Text.UTF8Encoding $false)) }
+  Write-Output ('DOC ' + $nombre + '|' + $creada)
   Write-Output ('OK ' + $leido.Length)
   exit 0
 } catch {
@@ -92,11 +111,11 @@ try {
             return "";
         }
 
-        // Escribe por automatizacion y devuelve lo que se leyo de vuelta del documento.
-        // error dice el motivo exacto si no se pudo.
-        internal static string OfficeEscribir(string programa, string texto, out string error, out long ms)
+        // Escribe por automatizacion sobre la instancia que ya esta abierta.
+        // Devuelve el texto leido de vuelta; deja en documento el nombre del documento.
+        internal static string OfficeEscribir(string programa, string texto, out string error, out long ms, out string documento, out bool creada)
         {
-            error = ""; ms = 0;
+            error = ""; ms = 0; documento = ""; creada = false;
             DateTime t0 = DateTime.Now;
             try
             {
@@ -126,12 +145,23 @@ try {
                         return null;
                     }
                     ms = (long)(DateTime.Now - t0).TotalMilliseconds;
-                    string dicho = consola.ToString().Trim();
+                    string dicho = consola.ToString();
+                    foreach (string linea in dicho.Split('\n'))
+                    {
+                        string l = linea.Trim();
+                        if (l.StartsWith("DOC "))
+                        {
+                            string[] partes = l.Substring(4).Split('|');
+                            documento = partes[0];
+                            creada = partes.Length > 1 && partes[1] == "si";
+                        }
+                    }
                     if (p.ExitCode != 0)
                     {
-                        if (dicho.StartsWith("ERROR ")) dicho = dicho.Substring(6);
-                        if (dicho.Length == 0) dicho = "el guion de " + programa + " no dijo nada (código " + p.ExitCode + ")";
-                        error = dicho;
+                        string t = dicho.Trim();
+                        if (t.StartsWith("ERROR ")) t = t.Substring(6);
+                        if (t.Length == 0) t = "el guion de " + programa + " no dijo nada (código " + p.ExitCode + ")";
+                        error = t;
                         return null;
                     }
                     string leido = "";
@@ -147,35 +177,96 @@ try {
             }
         }
 
-        // Escribe en el programa por automatizacion y comprueba leyendo de vuelta.
-        // Devuelve la linea que va al registro. Lanza si no se pudo.
+        // El contador de palabras LEIDO DE LA VENTANA: se busca en la barra de estado el texto
+        // "N palabras" / "N words". Si no se puede leer, se dice; no se inventa.
+        internal static string ContarPalabrasDeLaVentana(IntPtr h, out int palabras)
+        {
+            palabras = -1;
+            AutomationElement w = null;
+            try { w = AutomationElement.FromHandle(h); } catch { return "no pude leer la ventana"; }
+            if (w == null) return "no pude leer la ventana";
+            try
+            {
+                Condition cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
+                AutomationElementCollection textos = w.FindAll(TreeScope.Descendants, cond);
+                for (int i = 0; i < textos.Count; i++)
+                {
+                    string t = "";
+                    try { t = textos[i].Current.Name; } catch { continue; }
+                    Match m = Regex.Match(t, @"(\d[\d\.,]*)\s*(palabras|words)", RegexOptions.IgnoreCase);
+                    if (m.Success)
+                    {
+                        string n = m.Groups[1].Value.Replace(".", "").Replace(",", "");
+                        int v = 0;
+                        if (int.TryParse(n, out v)) { palabras = v; return "leí \"" + t.Trim() + "\" de la barra de estado"; }
+                    }
+                }
+            }
+            catch (Exception e) { return "no pude leer la barra de estado: " + Corto(e.Message); }
+            return "la ventana no muestra el contador de palabras";
+        }
+
+        // Escribe en el programa por automatizacion y comprueba contra lo que se ve.
+        // Lanza si cualquiera de las tres comprobaciones falla.
         internal static string EscribirPorOffice(string programa, string texto)
         {
-            string error; long ms;
-            string leido = OfficeEscribir(programa, texto, out error, out ms);
+            string error; long ms; string documento; bool creada;
+            string leido = OfficeEscribir(programa, texto, out error, out ms, out documento, out creada);
             if (leido == null)
                 throw new Exception("no pude escribir en " + programa + " por automatización: " + error);
+
+            // a. La ventana al frente es la del documento donde escribí, y su título lo nombra.
+            string exe = ExeDeApp(programa);
+            string titulo, proceso, visto; long esperado;
+            IntPtr h = EsperarVentanaDeApp(exe, documento, 15000, out titulo, out proceso, out visto, out esperado);
+            if (h == IntPtr.Zero)
+                throw new Exception("escribí en " + programa + " por automatización pero no encuentro su ventana (\"" + documento + "\"). Las ventanas que vi: " + (visto.Length == 0 ? "ninguna" : visto));
+            if (!string.IsNullOrEmpty(documento) && titulo.IndexOf(documento.Replace(".docx", "").Replace(".pptx", "").Replace(".xlsx", "").Trim(), StringComparison.OrdinalIgnoreCase) < 0)
+                throw new Exception("la ventana de " + programa + " dice \"" + titulo + "\" y no nombra el documento \"" + documento + "\": no escribí donde creo");
+            if (GetForegroundWindow() != h)
+            {
+                TraerAlFrente(h);
+                Thread.Sleep(300);
+            }
+            if (GetForegroundWindow() != h)
+                throw new Exception("el documento \"" + titulo + "\" no quedó al frente: no puedo comprobar contra lo que se ve");
+
+            // b. El contador de palabras de esa ventana, leído de la ventana.
+            if (programa == "word")
+            {
+                int palabras;
+                string como = ContarPalabrasDeLaVentana(h, out palabras);
+                if (palabras < 0)
+                    throw new Exception("no pude comprobar el contador de palabras de \"" + titulo + "\": " + como);
+                if (palabras == 0)
+                    throw new Exception("el documento \"" + titulo + "\" está en 0 palabras según su ventana: el texto no entró donde se ve");
+            }
+
+            // c. El texto leído de vuelta contiene lo escrito, con sus mayúsculas.
             string a = Sin((leido == null ? "" : leido).Trim());
             string b = Sin((texto == null ? "" : texto).Trim());
             if (a.IndexOf(b) < 0)
-                throw new Exception("escribí en " + programa + " por automatización pero al leer de vuelta no aparece el texto (leí " +
+                throw new Exception("escribí en " + programa + " pero al leer de vuelta no aparece el texto (leí " +
                     (leido.Trim().Length == 0 ? "nada" : "\"" + Corto(leido.Trim()) + "\"") + ")");
-            ultimoPasoFondo = 1;   // no se trajo ninguna ventana al frente
-            // La bitacora dice QUE se leyo, con sus mayusculas y tildes: eso es la prueba de
-            // que el texto entro tal cual y no se normalizo por el camino.
-            string visto = leido.Trim();
-            if (visto.Length > 160) visto = visto.Substring(0, 160) + "...";
-            return "escribí " + texto.Length + " caracteres en " + programa + " por automatización; leí de vuelta \"" + visto + "\" (" + ms + " ms)";
+
+            ultimoPasoFondo = 1;
+            string vistoTexto = leido.Trim();
+            if (vistoTexto.Length > 160) vistoTexto = vistoTexto.Substring(0, 160) + "...";
+            int palabrasOk = -1;
+            ContarPalabrasDeLaVentana(h, out palabrasOk);
+            return "escribí " + texto.Length + " caracteres en " + programa + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
+                "); leí de vuelta \"" + vistoTexto + "\"; la ventana \"" + titulo + "\"" +
+                (palabrasOk >= 0 ? " marca " + palabrasOk + " palabras" : "") + " (" + ms + " ms)";
         }
 
         // Que interfaces de Office hay en esta maquina. Se prueba de verdad: se crea el objeto
         // COM y se suelta; si no esta, dice el motivo.
         internal static string OfficeDisponible(string programa)
         {
-            string error; long ms;
-            string leido = OfficeEscribir(programa, "", out error, out ms);
+            string error; long ms; string documento; bool creada;
+            string leido = OfficeEscribir(programa, "", out error, out ms, out documento, out creada);
             if (leido == null) return "no: " + error;
-            return "sí (" + ms + " ms en crear un documento en blanco y leerlo)";
+            return "sí (" + ms + " ms)";
         }
 
         // Prueba completa de la automatizacion, con lo que haya en la maquina.
@@ -190,8 +281,8 @@ try {
             for (int i = 0; i < programas.Length; i++)
             {
                 string prog = programas[i];
-                string error; long ms;
-                string leido = OfficeEscribir(prog, texto, out error, out ms);
+                string error; long ms; string documento; bool creada;
+                string leido = OfficeEscribir(prog, texto, out error, out ms, out documento, out creada);
                 if (leido == null)
                 {
                     sb.AppendLine(prog + ": NO (" + error + ")");
@@ -200,6 +291,7 @@ try {
                 }
                 bool exacto = leido.Trim() == texto;
                 sb.AppendLine(prog + ": " + (exacto ? "ok" : "FALLO") + " escribió y leyó de vuelta en " + ms + " ms");
+                sb.AppendLine("  documento: \"" + documento + "\" (instancia " + (creada ? "nueva" : "la que ya estaba") + ")");
                 sb.AppendLine("  leído: \"" + leido.Trim() + "\"");
                 if (!exacto) fallos++;
             }
