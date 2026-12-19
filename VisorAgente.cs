@@ -88,6 +88,7 @@ namespace Visor
             bool pruebaOcr = false;
             bool pruebaFondo = false;
             bool pruebaAbrir = false;
+            bool pruebaOffice = false;
             bool pruebaAct = false;
             string tagPrueba = null;
             if (args != null)
@@ -120,6 +121,7 @@ namespace Visor
                     if (args[i] == "--prueba-ocr") { pruebaOcr = true; }
                     if (args[i] == "--prueba-fondo") { pruebaFondo = true; }
                     if (args[i] == "--prueba-abrir") { pruebaAbrir = true; }
+                    if (args[i] == "--prueba-office") { pruebaOffice = true; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
@@ -156,6 +158,7 @@ namespace Visor
                 if (pruebaOcr) { Environment.Exit(PruebaOcr()); return; }
                 if (pruebaFondo) { Environment.Exit(PruebaFondo()); return; }
                 if (pruebaAbrir) { Environment.Exit(PruebaAbrir()); return; }
+                if (pruebaOffice) { Environment.Exit(PruebaOffice()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
@@ -1871,6 +1874,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
+                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), Str(p, "texto"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                     string verOcr = Str(p, "verificar_con_ocr");
@@ -3716,7 +3720,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         throw new RequierePermiso("me detuve en el paso " + pa.n + " (" + pa.que + "): eso es trabajo abierto del usuario y no lo toco sin que me lo diga");
                     string hecho = "";
                     System.Diagnostics.Stopwatch cronReceta = System.Diagnostics.Stopwatch.StartNew();
-                    try { hecho = Ejecutar(pa, texto); }
+                    try { hecho = Ejecutar(pa, texto, r.app); }
                     catch (Exception e)
                     {
                         cronReceta.Stop();
@@ -3752,7 +3756,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     r.pasos.Count + " pasos, cada uno con el estado esperado";
             }
 
-            static string Ejecutar(PasoReceta pa, string texto)
+            static string Ejecutar(PasoReceta pa, string texto, string appReceta)
             {
                 string t = pa.texto == null ? "" : pa.texto;
                 if (t.IndexOf("{texto}") >= 0) t = t.Replace("{texto}", texto == null ? "" : texto);
@@ -3761,6 +3765,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (pa.tipo == "teclas") return Programa.Teclas(pa.teclas);
                 if (pa.tipo == "teclear")
                 {
+                    // Office se escribe por dentro. Pegar a ciegas ya fallo una vez: el
+                    // documento quedo al frente pero el foco no estaba en la hoja.
+                    string progOffice = Programa.ProgramaOffice((pa.app ?? "") + " " + (appReceta ?? "") + " " + (pa.ventana ?? "") + " " + (pa.titulo ?? ""));
+                    if (progOffice.Length > 0)
+                    {
+                        try { return Programa.EscribirPorOffice(progOffice, t); }
+                        catch (Exception eo)
+                        {
+                            Programa.AnotarConsola("office: " + eo.Message + "; caigo al clic por accesibilidad");
+                        }
+                    }
                     // Escribe sin hacer clic: manda el texto a la ventana que ya tiene el foco,
                     // y despues comprueba leyendo la propia ventana que el texto llego.
                     string nombre = string.IsNullOrEmpty(pa.ventana) ? pa.titulo : pa.ventana;

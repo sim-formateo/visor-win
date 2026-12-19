@@ -12,6 +12,7 @@ on:
       - "VisorOcr.cs"
       - "VisorFondo.cs"
       - "VisorAbrir.cs"
+      - "VisorOffice.cs"
       - "visor.iss"
       - ".github/workflows/build.yml"
   workflow_dispatch:
@@ -68,7 +69,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -192,6 +193,21 @@ jobs:
           "### Abrir" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de abrir fallo: no encontro la ventana, no quedo al frente o perdio mayusculas" }
+
+      - name: Probar la automatizacion de Office (o decir que aqui no hay Office)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-office.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-office' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-office.txt" }
+          "### Office" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -eq 2) {
+            Write-Host "::warning::en este runner no hay Office: la automatizacion NO se probo aqui, solo se probo que cuando falta lo dice con el motivo"
+          }
+          elseif ($p.ExitCode -ne 0) { throw "la automatizacion de Office fallo o no leyo de vuelta el texto" }
 
       - name: Probar las tareas programadas
         timeout-minutes: 3

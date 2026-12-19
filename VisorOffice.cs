@@ -180,6 +180,7 @@ try {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("PRUEBA OFFICE " + DateTime.Now.ToString("s"));
             int fallos = 0;
+            int ausentes = 0;
             string texto = "LUIS mayúsculas y Paco en minúsculas";
             string[] programas = new string[] { "word", "excel", "powerpoint" };
             for (int i = 0; i < programas.Length; i++)
@@ -190,6 +191,7 @@ try {
                 if (leido == null)
                 {
                     sb.AppendLine(prog + ": NO (" + error + ")");
+                    ausentes++;
                     continue;
                 }
                 bool exacto = leido.Trim() == texto;
@@ -197,11 +199,14 @@ try {
                 sb.AppendLine("  leído: \"" + leido.Trim() + "\"");
                 if (!exacto) fallos++;
             }
-            if (fallos == 0) sb.AppendLine("PRUEBA OFFICE OK");
-            else sb.AppendLine("PRUEBA OFFICE FALLOS " + fallos);
+            if (fallos > 0) sb.AppendLine("PRUEBA OFFICE FALLOS " + fallos);
+            else if (ausentes == programas.Length) sb.AppendLine("PRUEBA OFFICE OMITIDA: en esta máquina no hay Word, Excel ni PowerPoint; aquí no se puede probar la automatización");
+            else sb.AppendLine("PRUEBA OFFICE OK");
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-office.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
-            return fallos == 0 ? 0 : 1;
+            if (fallos > 0) return 1;
+            if (ausentes == programas.Length) return 2;
+            return 0;
         }
     }
 }
