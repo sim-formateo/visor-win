@@ -1,6 +1,7 @@
 import { LOGIN, PORTAL } from "./ui2.js";
 import { rutasAgente } from "./api2.js";
 import { json, estado } from "./lib2.js";
+import { manejarBuzon } from "./buzon.js";
 
 const COOKIE = "vses";
 // El hash de la clave del panel vive en el secreto PASS_SHA del worker, no en el codigo.
@@ -45,6 +46,8 @@ b{color:#fff}</style></head><body><div class="caja">
 
 export default {
   async fetch(req, env) {
+    // El buzón va primero: devuelve null fuera de /buzon/* y nunca tumba al portal.
+    try { const b = await manejarBuzon(req, env); if (b) return b; } catch (e) { }
     try { return await this.manejar(req, env); }
     catch (e) {
       const msg = String((e && e.message) || e);
