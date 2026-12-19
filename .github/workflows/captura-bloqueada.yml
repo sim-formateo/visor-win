@@ -64,7 +64,7 @@ jobs:
           $estado2 = Pedir 'estado'
           if ($estado2 -notmatch 'SALA VIVA') { Write-Host "::error::con latido el estado deberia ser SALA VIVA"; $fallos++ }
           $captura2 = Pedir 'captura'
-          if ($captura2 -notmatch '^(NO|OK) ') { Write-Host "::error::la captura no contesto ni OK ni el motivo"; $fallos++ }
+          if ($captura2 -notmatch 'RESPUESTA (NO|OK) ') { Write-Host "::error::la captura no contesto ni OK ni el motivo"; $fallos++ }
           if ($captura2 -match 'OK ' -and $captura2 -notmatch 'CUADRO') { Write-Host "::warning::capturo algo en la sesion de CI; se anota" }
           $cierra = Pedir 'cierra'
           if ($cierra -notmatch 'OK') { Write-Host "::error::no cerro cuando se le pidio"; $fallos++ }
