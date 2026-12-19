@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.27")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.27")]
+[assembly: System.Reflection.AssemblyVersion("2.3.28")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.28")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -97,6 +97,7 @@ namespace Visor
             bool pruebaReglaOro = false;
             bool pruebaMedirModelo = false;
             bool pruebaDiagnosticoGpu = false;
+            bool pruebaRapidez = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -141,6 +142,7 @@ namespace Visor
                     if (args[i] == "--prueba-regla-oro") { pruebaReglaOro = true; }
                     if (args[i] == "--prueba-medir-modelo") { pruebaMedirModelo = true; }
                     if (args[i] == "--prueba-diagnostico-gpu") { pruebaDiagnosticoGpu = true; }
+                    if (args[i] == "--prueba-rapidez") { pruebaRapidez = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -188,6 +190,7 @@ namespace Visor
                 if (pruebaReglaOro) { Environment.Exit(PruebaReglaOro()); return; }
                 if (pruebaMedirModelo) { Environment.Exit(PruebaMedirModelo()); return; }
                 if (pruebaDiagnosticoGpu) { Environment.Exit(PruebaDiagnosticoGpu()); return; }
+                if (pruebaRapidez) { Environment.Exit(PruebaRapidez()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -609,6 +612,19 @@ namespace Visor
 
         static int fallos = 0;
         public static bool Actualizando = false;
+        // Lo que tardo el portal en contestar la ultima vez, y cuando llego la ultima orden.
+        internal static int ultimoPollMs = 0;
+        internal static int llegadaOrdenMs = 0;
+        // Una orden que el vigilante solto por tiempo: el plan para en el siguiente paso
+        // en vez de seguir trabajando a espaldas de todos.
+        internal static volatile bool OrdenSoltada = false;
+
+        // Si el portal retuvo la peticion, se reconecta de inmediato. Si contesto al instante,
+        // 1 s de pausa: sin eso serian decenas de peticiones por segundo al worker.
+        internal static int PausaTrasPoll(int msPoll)
+        {
+            return msPoll < 2000 ? 1000 : 0;
+        }
 
         static void Bucle()
         {
@@ -622,8 +638,12 @@ namespace Visor
                     if (W != null) W.CambiarPantalla(hayPantalla);
                     if (W != null) W.CambiarSesion(sesionActual);
                     string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + BloqueEquipoJson() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    System.Diagnostics.Stopwatch relojPoll = System.Diagnostics.Stopwatch.StartNew();
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
+                    relojPoll.Stop();
+                    ultimoPollMs = (int)relojPoll.ElapsedMilliseconds;
                     if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
+                    if (ultimoPollMs >= 2000) Anotar("poll retenido " + ultimoPollMs + " ms (long-polling)");
                     Dictionary<string, object> d = Json(resp);
                     // El portal puede pedir que esta orden no mueva ventanas: "fondo": true.
                     fondoOrden = false;
@@ -663,6 +683,7 @@ namespace Visor
                         {
                             // En su hilo y con tope: el sondeo (y con el la vista en vivo) no
                             // puede quedarse esperando a una orden atorada.
+                            llegadaOrdenMs = Environment.TickCount;
                             LanzarOrden(orden, TopeDeOrden(orden));
                         }
                     }
@@ -678,7 +699,12 @@ namespace Visor
                 }
                 if (fallos > 0 && W != null) W.CambiarEstado("");
                 fallos = 0;
-                Thread.Sleep(5000);
+                // Antes se dormia 5 s fijos en cada vuelta, aunque el portal hubiera contestado
+                // al instante: eso era espera muerta entre orden y orden. Ahora, si el portal
+                // retuvo la peticion (long-polling), se vuelve a preguntar de inmediato; si
+                // contesto al instante, se deja 1 s para no martillarlo.
+                int pausa = PausaTrasPoll(ultimoPollMs);
+                if (pausa > 0) Thread.Sleep(pausa);
             }
         }
 
@@ -1912,11 +1938,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             int total = pasos.Length;
             bool lecturaConDato = false;
+            if (llegadaOrdenMs != 0)
+            {
+                int hasta = Environment.TickCount - llegadaOrdenMs;
+                AnotarConsola("tiempos: la orden llegó, el plan arranca a los " + hasta + " ms");
+            }
             vivoSalaPlan = Str(orden, "sala");
             vivoSeqPlan = 0;
             CuadroPlan();
             for (int i = 0; i < pasos.Length; i++)
             {
+                if (i == 0 && llegadaOrdenMs != 0)
+                    AnotarConsola("tiempos: primer paso a los " + (Environment.TickCount - llegadaOrdenMs) + " ms de que llegara la orden");
+                if (PararSiMeSoltaron(i, total, id)) return;
                 Dictionary<string, object> p = pasos[i] as Dictionary<string, object>;
                 string tipo = p == null ? "" : Str(p, "tipo");
                 string r = "";
@@ -2042,6 +2076,116 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (ultimoSeComprueba) verifica = true;
             }
             if ((objetivoOrden == null ? "" : objetivoOrden).Length > 0 && !verifica) return false;
+            return true;
+        }
+
+
+        // Prueba de la rapidez: el ritmo de las preguntas al portal, que una orden soltada
+        // pare en el siguiente paso, y que los tiempos queden escritos para poder leerlos
+        // en la bitacora. Ademas mide de verdad cuanto tarda el portal en contestar.
+        internal static int PruebaRapidez()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA RAPIDEZ " + DateTime.Now.ToString("s"));
+
+            // 1) El ritmo: si el portal contesta al instante, 1 s; si retuvo, de inmediato.
+            int[,] casos = new int[,] { { 100, 1000 }, { 1999, 1000 }, { 2000, 0 }, { 25000, 0 } };
+            for (int i = 0; i < casos.GetLength(0); i++)
+            {
+                int ms = casos[i, 0], esperado = casos[i, 1];
+                int r = PausaTrasPoll(ms);
+                bool ok = (r == esperado);
+                sb.AppendLine((ok ? "ok   " : "FALLO") + "  poll de " + ms + " ms -> pausa " + r + " ms (esperaba " + esperado + ")");
+                if (!ok) fallos++;
+            }
+
+            // 2) Una orden soltada para antes del paso siguiente.
+            string plan = Path.Combine(Carpeta, "plan.txt");
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            Dictionary<string, object> orden = new Dictionary<string, object>();
+            orden["id"] = "local";
+            object[] pasos = new object[2];
+            for (int i = 0; i < 2; i++)
+            {
+                Dictionary<string, object> p = new Dictionary<string, object>();
+                p["tipo"] = "esperar";
+                p["ms"] = 100;
+                pasos[i] = p;
+            }
+            orden["pasos"] = pasos;
+
+            OrdenSoltada = true;
+            try { Plan(orden); } catch (Exception e) { sb.AppendLine("FALLO  el plan reviento con la orden soltada: " + e.Message); fallos++; }
+            OrdenSoltada = false;
+            string txt = File.Exists(plan) ? File.ReadAllText(plan) : "";
+            bool paro = txt.Contains("(no ejecutado)") && !txt.Contains("2 esperar -> ok:");
+            sb.AppendLine((paro ? "ok   " : "FALLO") + "  la orden soltada para antes del paso siguiente");
+            if (!paro) fallos++;
+            sb.AppendLine("       plan con orden soltada: " + txt.Replace("\r", "").Replace("\n", " | ").Trim());
+
+            // 3) La misma orden sin soltar corre sus dos pasos: la guarda no estorba.
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            try { Plan(orden); } catch (Exception e) { sb.AppendLine("FALLO  el plan reviento sin soltar: " + e.Message); fallos++; }
+            string txt2 = File.Exists(plan) ? File.ReadAllText(plan) : "";
+            bool corrio = txt2.Contains("1 esperar -> ok:") && txt2.Contains("2 esperar -> ok:");
+            sb.AppendLine((corrio ? "ok   " : "FALLO") + "  sin soltar, la misma orden hace sus dos pasos");
+            if (!corrio) fallos++;
+
+            // 4) Los tiempos quedan escritos: llegada, plan y primer paso.
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            llegadaOrdenMs = Environment.TickCount - 700;
+            try { Plan(orden); } catch { }
+            llegadaOrdenMs = 0;
+            string consola = "";
+            try
+            {
+                string f = Path.Combine(Carpeta, "consola.log");
+                if (File.Exists(f))
+                {
+                    string[] todo = File.ReadAllLines(f);
+                    int desde = Math.Max(0, todo.Length - 60);
+                    for (int i = desde; i < todo.Length; i++) consola += todo[i] + "\n";
+                }
+            }
+            catch { }
+            bool t1 = consola.Contains("tiempos: la orden llegó, el plan arranca a los");
+            bool t2 = consola.Contains("tiempos: primer paso a los");
+            sb.AppendLine((t1 && t2 ? "ok   " : "FALLO") + "  los tiempos quedan escritos en la bitácora");
+            if (!(t1 || t2)) fallos++;
+
+            // 5) Cuanto tarda el portal en contestar de verdad. Esto es informativo: el mismo
+            // sondeo que hace el agente, con la identidad de esta máquina de CI.
+            try
+            {
+                for (int i = 1; i <= 3; i++)
+                {
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(Environment.OSVersion.VersionString) + "\",\"ver\":\"" + Version + "\",\"prueba_rapidez\":true,\"paused\":false}";
+                    System.Diagnostics.Stopwatch reloj = System.Diagnostics.Stopwatch.StartNew();
+                    string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
+                    reloj.Stop();
+                    sb.AppendLine("poll " + i + ": " + reloj.ElapsedMilliseconds + " ms, respuesta " + Corto(resp));
+                }
+                sb.AppendLine("nota: si estos tiempos son de miles de milisegundos, el portal retiene la petición (long-polling); si son de decenas, contesta al instante y el agente va a 1 s");
+            }
+            catch (Exception e) { sb.AppendLine("aviso no pude medir el portal: " + Corto(e.Message)); }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA RAPIDEZ OK" : ("PRUEBA RAPIDEZ FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-rapidez.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Si el vigilante solto la orden por tiempo, se para antes del paso siguiente y se
+        // reporta. Seguir trabajando despues de soltarla es lo que hacia que una orden
+        // cancelada siguiera moviendo ventanas sin que nadie lo supiera.
+        internal static bool PararSiMeSoltaron(int paso, int total, string id)
+        {
+            if (!OrdenSoltada) return false;
+            string aviso = "me soltaron por tiempo antes del paso " + (paso + 1) + " de " + total + "; paro aquí y no sigo tocando nada";
+            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), (paso + 1) + " (no ejecutado) -> " + aviso + Environment.NewLine); } catch { }
+            AnotarConsola(aviso);
+            if (id != "local") { try { Paso(id, paso + 1, total + 1, aviso, "error", true, null); } catch { } }
             return true;
         }
 

@@ -316,6 +316,19 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el diagnostico de la tarjeta no cumple: filtro del registro, biblioteca CUDA, tope 300 o detenerse sin datos" }
 
+      - name: Probar la rapidez (ritmo del sondeo, orden soltada y tiempos)
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-rapidez.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-rapidez' -PassThru
+          if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch {} ; throw "la prueba de rapidez se colgo" }
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-rapidez.txt" }
+          "### Rapidez" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la rapidez no cumple: ritmo del sondeo, orden soltada o tiempos" }
+
       - name: Ensenar la lista de instaladores permitidos
         timeout-minutes: 2
         shell: pwsh

@@ -207,6 +207,8 @@ namespace Visor
         {
             string idOrden = Str(orden, "id");
             Ocupado = true;
+            OrdenSoltada = false;
+            if (llegadaOrdenMs != 0) AnotarConsola("tiempos: la orden " + idOrden + " arranca su hilo a los " + (Environment.TickCount - llegadaOrdenMs) + " ms");
             Thread hilo = new Thread(delegate()
             {
                 try { EjecutarOrden(orden); }
@@ -220,6 +222,7 @@ namespace Visor
             {
                 if (hilo.Join(topeSegundos * 1000)) return;
                 Anotar("orden " + idOrden + ": se pasó de " + topeSegundos + " s, la suelto");
+                OrdenSoltada = true;
                 // Si el proceso que estaba trabajando sigue vivo, se dice con su nombre. "Se atoró"
                 // no sirve: puede ser una descarga larga que iba bien.
                 string vivos = "";
