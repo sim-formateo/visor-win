@@ -2693,9 +2693,6 @@ namespace Visor
                  + "No toque nada mas. Dime como se hace y lo aprendo.";
         }
 
-    }
-
-
         // ---------- recetario (puntos 26 y 29) ----------
         // Cada receta sale de la documentacion oficial del fabricante y lleva la URL citada.
         // Cada paso declara el estado en que debe quedar la aplicacion al terminarlo, no solo
@@ -3227,6 +3224,7 @@ namespace Visor
                 return ultimo;
             }
         }
+    }
 
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
