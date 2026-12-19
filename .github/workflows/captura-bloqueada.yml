@@ -43,7 +43,9 @@ jobs:
         shell: pwsh
         run: |
           $antes = @(Get-ChildItem -Path $env:TEMP, (Join-Path $env:LOCALAPPDATA 'Visor') -Filter *.jpg -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
-          $p = Start-Process -FilePath .\VisorCaptura.exe -ArgumentList '--consola' -PassThru -RedirectStandardOutput pipe-salida.txt -RedirectStandardError pipe-error.txt
+          $miSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Write-Host "sid de esta sesion: $miSid"
+          $p = Start-Process -FilePath .\VisorCaptura.exe -ArgumentList "--consola --sid-permitido $miSid" -PassThru -RedirectStandardOutput pipe-salida.txt -RedirectStandardError pipe-error.txt
           Start-Sleep -Seconds 3
           $fallos = 0
           function Pedir($que) {

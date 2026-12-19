@@ -38,6 +38,10 @@ namespace Visor
 
         static readonly object candado = new object();
         static DateTime ultimoLatido = DateTime.MinValue;
+        // Solo para la prueba de CI: en el servicio real siempre es null y manda el SID de la
+        // consola. En un runner no hay sesion de consola, asi que sin esto no se podria probar
+        // el protocolo del pipe. El servicio nunca lo usa.
+        static string sidPermitidoPrueba = null;
         static bool pedidoCierre = false;
 
         // ===== arranque =====
@@ -48,7 +52,12 @@ namespace Visor
             {
                 if (a == "--instalar") return Instalar();
                 if (a == "--quitar") return Quitar();
-                if (a == "--consola") return Consola();
+                if (a == "--consola")
+                {
+                    for (int i = 1; i + 1 < args.Length; i++)
+                        if (args[i] == "--sid-permitido") sidPermitidoPrueba = args[i + 1];
+                    return Consola();
+                }
                 if (a == "--prueba-sid") return PruebaSid();
                 if (a == "--cliente") return Cliente(args.Length > 1 ? args[1] : "estado");
                 ServiceBase.Run(new ServicioCaptura());
@@ -86,6 +95,7 @@ namespace Visor
         {
             Console.WriteLine("CONSOLA " + DateTime.Now.ToString("s"));
             Console.WriteLine("sid consola: " + SidConsola());
+            if (sidPermitidoPrueba != null) Console.WriteLine("MODO PRUEBA: acepto el sid " + sidPermitidoPrueba + "; en el servicio real solo vale el de la consola");
             pedidoCierre = false;
             Bucle();
             return 0;
@@ -142,7 +152,7 @@ namespace Visor
             string sidCliente = "";
             try { pipe.RunAsClient(delegate() { sidCliente = WindowsIdentity.GetCurrent().User.Value; }); }
             catch (Exception e) { Escribir(pipe, "NO no pude ver quien se conecta: " + e.Message); return; }
-            string sidConsola = SidConsola();
+            string sidConsola = sidPermitidoPrueba != null ? sidPermitidoPrueba : SidConsola();
             if (!SidPermitido(sidCliente, sidConsola))
             {
                 Escribir(pipe, "NO el que se conecta no es el usuario de la consola (" + sidCliente + ")");
