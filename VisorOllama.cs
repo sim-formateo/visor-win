@@ -212,6 +212,41 @@ namespace Visor
             return 0;
         }
 
+        // El estado, para una orden que solo quiere saber si Ollama quedó. Sin instalar nada.
+        internal static string EstadoOllama()
+        {
+            string exe = "";
+            try { exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+            bool hay = exe.Length > 0 && File.Exists(exe);
+            string version = "";
+            if (hay)
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(exe, "--version");
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    using (Process pv = Process.Start(psi))
+                    {
+                        version = (pv.StandardOutput.ReadToEnd() + pv.StandardError.ReadToEnd()).Trim();
+                        pv.WaitForExit(8000);
+                    }
+                }
+                catch { }
+            }
+            string modelos;
+            bool contesta = OllamaVivo(out modelos);
+            int procesos = 0;
+            try { procesos = Process.GetProcessesByName("ollama").Length + Process.GetProcessesByName("ollama app").Length; } catch { }
+            string linea = "Ollama: archivo " + (hay ? "sí" : "no") + "; localhost:11434 " + (contesta ? "contesta" : "no contesta") +
+                "; versión " + (version.Length > 0 ? version : "sin decir") + "; modelos " + (modelos.Length == 0 ? "ninguno" : modelos) +
+                "; procesos corriendo " + procesos;
+            AnotarConsola("ollama estado: " + linea);
+            return linea;
+        }
+
         // Prueba completa: ¿está Ollama? ¿está el modelo? ¿cuánto tarda y dónde corre?
         internal static int PruebaOllama(string accion)
         {

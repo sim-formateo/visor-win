@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.21")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.21")]
+[assembly: System.Reflection.AssemblyVersion("2.3.22")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.22")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -645,7 +645,7 @@ namespace Visor
                         {
                             // En su hilo y con tope: el sondeo (y con el la vista en vivo) no
                             // puede quedarse esperando a una orden atorada.
-                            LanzarOrden(orden, 180);
+                            LanzarOrden(orden, TopeDeOrden(orden));
                         }
                     }
                 }
@@ -1926,6 +1926,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
                     else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), Str(p, "texto"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
+                    else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                     string verOcr = Str(p, "verificar_con_ocr");

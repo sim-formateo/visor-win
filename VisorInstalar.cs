@@ -124,8 +124,13 @@ namespace Visor
                     if (!p.WaitForExit(10 * 60 * 1000))
                     {
                         try { p.Kill(); } catch { }
-                        throw new Exception("el instalador de " + ins.nombre + " no terminó en 10 minutos: lo solté. " +
-                            "Puede haberse quedado esperando algo en pantalla");
+                        string cual = "";
+                        try { cual = p.ProcessName; } catch { }
+                        bool sigue = false;
+                        try { sigue = !p.HasExited; } catch { }
+                        throw new Exception("el instalador de " + ins.nombre + " no terminó en 10 minutos y lo solté. " +
+                            (sigue ? "El proceso " + cual + " sigue corriendo" : "El proceso ya no estaba corriendo") +
+                            "; puede haberse quedado esperando algo en pantalla");
                     }
                     long ms = (long)(DateTime.Now - t0).TotalMilliseconds;
                     // Que el instalador salga con 0 NO es que quedo instalado. Se comprueba.

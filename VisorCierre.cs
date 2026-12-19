@@ -107,6 +107,26 @@ namespace Visor
 
         // Lanza la orden en su hilo, con vigilante. El sondeo sigue su camino: una orden
         // atorada no puede dejar la maquina sin vista en vivo.
+        // El presupuesto de una orden depende de lo que pide. Instalar no cabe en 180 s: el
+        // instalador de Ollama son casi 2 GB y puede tardar. Cada verbo trae el suyo.
+        internal static int TopeDeOrden(Dictionary<string, object> orden)
+        {
+            int tope = 180;
+            object o;
+            if (orden != null && orden.TryGetValue("pasos", out o) && o is System.Collections.IEnumerable)
+            {
+                foreach (object p in (System.Collections.IEnumerable)o)
+                {
+                    Dictionary<string, object> pd = p as Dictionary<string, object>;
+                    if (pd == null) continue;
+                    string t = Str(pd, "tipo");
+                    if (t == "instalar") return 900;   // 15 minutos: descarga, huella, instalación y comprobación
+                    if (t == "office_escribir") { if (tope < 300) tope = 300; }
+                }
+            }
+            return tope;
+        }
+
         internal static void LanzarOrden(Dictionary<string, object> orden, int topeSegundos)
         {
             string idOrden = Str(orden, "id");
