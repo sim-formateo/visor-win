@@ -205,9 +205,9 @@ jobs:
             Write-Host "TERNA log=$log"
             "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             "ver=$($yo.ver) os=$($yo.os) log=$log" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            if ($yo.ver -ne '2.1.6') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.6" }
+            if ($yo.ver -ne '2.1.7') { throw "el renglon dice $($yo.ver) y deberia decir 2.1.7" }
             if ($yo.os -notmatch 'Windows') { throw "el sistema no se lee como nombre de Windows: $($yo.os)" }
-            if ($log -notmatch 'arranque v2\.1\.6') { throw "la linea de arranque no dice v2.1.6: $log" }
+            if ($log -notmatch 'arranque v2\.1\.7') { throw "la linea de arranque no dice v2.1.7: $log" }
             $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
             Write-Host "instancias vivas: $vivos"
             if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
