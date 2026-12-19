@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.16")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.16")]
+[assembly: System.Reflection.AssemblyVersion("2.3.17")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.17")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -593,7 +593,7 @@ namespace Visor
                     bool hayPantalla = HayPantalla();
                     if (W != null) W.CambiarPantalla(hayPantalla);
                     if (W != null) W.CambiarSesion(sesionActual);
-                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + Equipo() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + BloqueEquipoJson() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
@@ -828,6 +828,10 @@ namespace Visor
                         if (n.Length == 0) continue;
                         bool es = false;
                         if (exe.Length > 0 && p.ProcessName.Equals(exe, StringComparison.OrdinalIgnoreCase)) es = true;
+                        // El nombre del proceso de Office no se parece al nombre del programa:
+                        // POWERPNT, EXCEL, WINWORD. Sin esto, "powerpoint" no encontraba nada.
+                        string exeApp = ExeDeApp(consulta);
+                        if (!es && exeApp.Length > 0 && p.ProcessName.Equals(exeApp, StringComparison.OrdinalIgnoreCase)) es = true;
                         if (!es && n == consulta) es = true;
                         if (!es && consulta.Length >= 3 && n.IndexOf(consulta) >= 0) es = true;
                         if (!es && n.Length >= 3 && consulta.IndexOf(n) >= 0) es = true;
@@ -857,7 +861,28 @@ namespace Visor
         {
             if (string.IsNullOrEmpty(app)) throw new Exception("me falta el programa que hay que cerrar");
             List<IntPtr> ventanas = VentanasDe(app);
-            if (ventanas.Count == 0) return "no había ninguna ventana de " + app + " abierta";
+            if (ventanas.Count == 0)
+            {
+                // Puede estar corriendo con una ventana sin titulo (pantallas de inicio de
+                // Office). Decirlo, en vez de "no habia ninguna ventana": eso era mentira.
+                string exeApp = ExeDeApp(app);
+                bool corre = false;
+                try
+                {
+                    foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses())
+                    {
+                        try
+                        {
+                            if (exeApp.Length > 0 && p.ProcessName.Equals(exeApp, StringComparison.OrdinalIgnoreCase)) { corre = true; break; }
+                            if (Plano(p.ProcessName) == Sin(app)) { corre = true; break; }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                if (corre) return "el proceso de " + app + " sigue corriendo pero no encuentro una ventana con título que cerrar. No lo mato sin que me lo digas";
+                return "no había ninguna ventana de " + app + " abierta";
+            }
             int n = ventanas.Count;
             for (int i = 0; i < ventanas.Count; i++)
             {
@@ -1927,7 +1952,31 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 string b64;
                 byte[] jpg = Foto(out b64);
                 if (jpg != null) Subir(id, total + 1, jpg);
-                Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
+                // Regla de oro: si la orden pedia algo mas que los pasos que traia el plan, y
+                // ningun paso comprueba el resultado, esto NO es un "listo". Es un "hice lo que
+                // me dijeron y no se si la orden quedo hecha", y eso se reporta como error.
+                bool verifica = false;
+                for (int k = 0; k < pasos.Length; k++)
+                {
+                    Dictionary<string, object> pk = pasos[k] as Dictionary<string, object>;
+                    if (pk == null) continue;
+                    string tk = Str(pk, "tipo");
+                    if (tk == "leer_ocr" || tk == "office_escribir" || tk == "leer_uia") verifica = true;
+                    string vk = Str(pk, "verificar_con_ocr");
+                    if (vk == "si" || vk == "true" || vk == "1" || vk == "sí") verifica = true;
+                }
+                string objetivoOrden = Str(orden, "objetivo");
+                bool quedaTrabajo = false;
+                string[] marcas = new string[] { "sin_receta", "pendiente", "resto", "sin_resolver" };
+                for (int k = 0; k < marcas.Length; k++)
+                {
+                    string mv = Str(orden, marcas[k]);
+                    if (mv.Length > 0 && mv != "false" && mv != "no" && mv != "0") quedaTrabajo = true;
+                }
+                if ((objetivoOrden.Length > 0 && !verifica) || quedaTrabajo)
+                    Paso(id, total + 1, total + 1, "Hice los " + total + " pasos del plan, pero no comprobé que la orden completa quedara hecha: el plan no trae cómo verificarlo. No la doy por buena.", "error", true, jpg != null ? id + ":" + (total + 1) : null);
+                else
+                    Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
             }
             vivoSalaPlan = null;
         }

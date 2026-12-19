@@ -110,7 +110,7 @@ namespace Visor
         }
 
         // El bloque de hardware, armado una vez y guardado.
-        internal static string Equipo()
+        internal static string BloqueEquipoJson()
         {
             if (bloqueEquipo != null) return bloqueEquipo;
             StringBuilder sb = new StringBuilder();
@@ -160,8 +160,8 @@ namespace Visor
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("EQUIPO " + DateTime.Now.ToString("s"));
-            sb.AppendLine(Equipo());
-            sb.AppendLine("hw " + Equipo());
+            sb.AppendLine(BloqueEquipoJson());
+            sb.AppendLine("hw " + BloqueEquipoJson());
             try { File.WriteAllText(Path.Combine(Carpeta, "equipo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
             return 0;
