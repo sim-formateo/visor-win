@@ -11,6 +11,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
+using System.Globalization;
 
 [assembly: System.Reflection.AssemblyVersion("2.1.17")]
 [assembly: System.Reflection.AssemblyFileVersion("2.1.17")]
@@ -445,6 +446,7 @@ namespace Visor
         internal static void AnotarConsola(string linea)
         {
             linea = Instancia + " " + linea;
+            AnotarBitacora(linea);
             try { Console.WriteLine(linea); } catch { }
             try
             {
@@ -536,6 +538,70 @@ namespace Visor
         {
             try { File.AppendAllText(Path.Combine(Carpeta, "agente.log"), DateTime.Now.ToString("s") + "  " + t + Environment.NewLine); }
             catch { }
+        }
+
+        // Bitacora corta para la ventana: lo mismo que se escribe en consola.log,
+        // pero en memoria y sin crecer sin freno.
+        static readonly List<string> bitacora = new List<string>();
+
+        public static void AnotarBitacora(string t)
+        {
+            try
+            {
+                lock (bitacora)
+                {
+                    bitacora.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + (t ?? ""));
+                    while (bitacora.Count > 200) bitacora.RemoveAt(0);
+                }
+                if (W != null) W.ActualizarRegistro();
+            }
+            catch { }
+        }
+
+        public static string[] UltimasBitacora(int n)
+        {
+            lock (bitacora)
+            {
+                int desde = Math.Max(0, bitacora.Count - n);
+                return bitacora.GetRange(desde, bitacora.Count - desde).ToArray();
+            }
+        }
+
+        // Manda una orden escrita o dictada desde la ventana del escritorio.
+        // Primero intenta el portal; si el portal no la acepta, la ejecuta aqui mismo,
+        // para que la ventana sirva tambien sin nube.
+        public static bool EnviarOrden(string texto, out string detalle)
+        {
+            detalle = "";
+            texto = (texto ?? "").Trim();
+            if (texto.Length == 0) { detalle = "orden vacia"; return false; }
+            AnotarBitacora("orden: " + texto);
+            try
+            {
+                string cuerpo = "{\"agent\":\"" + Esc(Id) + "\",\"action\":\"objetivo\",\"prompt\":\"" + Esc(texto) + "\"}";
+                string resp = Post(Servidor + "/api/order", cuerpo, 15000);
+                if (resp != null && resp.IndexOf("\"ok\":true") >= 0)
+                {
+                    detalle = "entregada al portal";
+                    return true;
+                }
+                detalle = "el portal no la acepto";
+            }
+            catch (Exception e) { detalle = "sin portal (" + Corto(e.Message) + ")"; }
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["id"] = "local";
+            o["action"] = "objetivo";
+            o["prompt"] = texto;
+            Thread t = new Thread(delegate()
+            {
+                try { Ocupado = true; Plan(o); }
+                catch (Exception e) { AnotarBitacora("la orden local fallo: " + Corto(e.Message)); }
+                finally { Ocupado = false; }
+            });
+            t.IsBackground = true;
+            t.Start();
+            detalle = detalle + "; ejecutando en este equipo";
+            return false;
         }
 
         public static void Estado(string t)
@@ -1606,37 +1672,6 @@ namespace Visor
             return r;
         }
 
-        // Arma un release a partir del objeto de GitHub. Devuelve url vacia si no trae
-        // el instalador del visor (por ejemplo el release del servidor local).
-        static Release ArmarRelease(Dictionary<string, object> d)
-        {
-            Release r = new Release();
-            r.version = Str(d, "tag_name");
-            if (r.version.Length > 0 && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.Substring(1);
-            foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
-            {
-                string nombre = Str(a, "name");
-                if (nombre == "VisorAgente.exe")
-                {
-                    r.urlExe = Str(a, "browser_download_url");
-                    string digE = Str(a, "digest").ToLower();
-                    if (digE.StartsWith("sha256:")) r.shaExe = digE.Substring(7);
-                    long nE = 0; long.TryParse(Str(a, "size"), out nE); r.bytesExe = nE;
-                    continue;
-                }
-                if (!nombre.StartsWith("VisorSetup-") || !nombre.EndsWith(".exe")) continue;
-                r.url = Str(a, "browser_download_url");
-                string dig = Str(a, "digest").ToLower();
-                if (dig.StartsWith("sha256:")) r.sha256 = dig.Substring(7);
-                long n = 0;
-                long.TryParse(Str(a, "size"), out n);
-                r.bytes = n;
-                r.version = nombre.Substring("VisorSetup-".Length);
-                r.version = r.version.Substring(0, r.version.Length - 4);
-            }
-            return r;
-        }
-
         static Release BuscarRelease(string tag)
         {
             string u = string.IsNullOrEmpty(tag)
@@ -1645,32 +1680,6 @@ namespace Visor
             string txt = GetTexto(u, 20000);
             Dictionary<string, object> d = Json(txt);
             if (d == null) throw new Exception("respuesta ilegible de GitHub");
-            if (string.IsNullOrEmpty(tag))
-            {
-                // El release mas reciente del repositorio puede no ser del visor (el del
-                // servidor local, por ejemplo). Se busca entre todos el mas nuevo que SI
-                // traiga instalador del visor, para que el boton Actualizar nunca se quede
-                // sin nada por culpa de un release de otro producto.
-                try
-                {
-                    string lista = GetTexto("https://api.github.com/repos/sim-formateo/visor-win/releases?per_page=30", 60000);
-                    object[] todos = new JavaScriptSerializer().DeserializeObject(lista) as object[];
-                    if (todos != null)
-                    {
-                        Release mejor = null;
-                        foreach (object o in todos)
-                        {
-                            Dictionary<string, object> dd = o as Dictionary<string, object>;
-                            if (dd == null) continue;
-                            Release cand = ArmarRelease(dd);
-                            if (cand.url == null || cand.url.Length == 0) continue;
-                            if (mejor == null || Comparar(cand.version, mejor.version) > 0) mejor = cand;
-                        }
-                        if (mejor != null) return mejor;
-                    }
-                }
-                catch { }
-            }
             Release r = new Release();
             r.version = Str(d, "tag_name");
             if (r.version.Length > 0 && (r.version[0] == 'v' || r.version[0] == 'V')) r.version = r.version.Substring(1);
@@ -2671,7 +2680,7 @@ namespace Visor
 
         static List<Camino> caminos = null;
 
-        static string Plano(string t)
+        internal static string Plano(string t)
         {
             if (t == null) return "";
             string r = t.ToLower();
@@ -2731,14 +2740,167 @@ namespace Visor
         // Botones con los que se cierra un aviso sin tocar nada del usuario: nivel 1.
         static readonly string[] CerrarAviso = new string[] { "cerrar", "aceptar", "ahora no", "mas tarde", "omitir", "no, gracias", "entendido" };
 
+        // ---------- objetivo sin pasos ----------
+        // La orden lleva un OBJETIVO en texto, no una lista de pasos. El agente mira la
+        // pantalla, decide UNA accion, la ejecuta, vuelve a mirar y compara. Tope duro de
+        // acciones y de tiempo; si no sabe como seguir, se detiene y dice que vio.
+        //
+        // Regla que manda sobre todas: se hace lo que se pidio, o no se hace nada.
+        // Nunca se sustituye una aplicacion por otra ni se cae en el bloc de notas
+        // como ejemplo: si no se encuentra lo pedido, se dice y se para.
+        static readonly string[] VerbosAbrir = new string[] {
+            "abre el programa", "abre la aplicacion", "abre la aplicación", "abre la app",
+            "abrir el programa", "abrir la aplicacion", "abrir la aplicación", "abrir la app",
+            "abreme", "abrirme", "abre", "abrir", "lanza", "lanzar", "inicia", "iniciar",
+            "ejecuta", "ejecutar", "entra a", "entrar a" };
+
+        static readonly string[] VerbosEscribir = new string[] {
+            "escribeme", "escribir", "escribe", "teclea", "teclear", "redacta", "redactar", "pon", "poner" };
+
+        static readonly string[] Cortesia = new string[] {
+            "por favor", "oye visor", "visor", "oye", "hola", "ok", "va" };
+
+        // Devuelve el texto que sigue al verbo, conservando MAYUSCULAS Y ACENTOS del
+        // original (el texto que se va a escribir no se puede destrozar). Compara en
+        // minusculas y solo por palabra completa: "abreme" no es "abre" + "me".
+        static string TrasVerbo(string original, string[] verbos)
+        {
+            if (original == null) return null;
+            string bajo = original.ToLowerInvariant();
+            for (int i = 0; i < verbos.Length; i++)
+            {
+                string v = verbos[i];
+                if (bajo == v) return "";
+                if (bajo.StartsWith(v + " ")) return original.Substring(v.Length + 1).Trim();
+                if (bajo.StartsWith(v + ":")) return original.Substring(v.Length + 1).Trim();
+            }
+            return null;
+        }
+
+        // Quita formulas de cortesia del principio, conservando el resto tal cual.
+        static string SinCortesiaTexto(string original)
+        {
+            string t = (original ?? "").Trim();
+            bool quitar = true;
+            while (quitar && t.Length > 0)
+            {
+                quitar = false;
+                string bajo = t.ToLowerInvariant();
+                for (int i = 0; i < Cortesia.Length; i++)
+                {
+                    string c = Cortesia[i];
+                    if (bajo == c) return "";
+                    if (bajo.StartsWith(c + " ") || bajo.StartsWith(c + ","))
+                    {
+                        t = t.Substring(c.Length).TrimStart(',', ' ');
+                        quitar = true;
+                        break;
+                    }
+                }
+            }
+            return t.Trim();
+        }
+
+        // Quita articulos y adornos del nombre de una aplicacion.
+        static string LimpiarApp(string s)
+        {
+            s = (s ?? "").Trim().Trim('.', ',', ';', ':', '!', '?', '"');
+            string[] basura = new string[] {
+                "el programa ", "la aplicacion ", "la aplicación ", "la app ",
+                "el ", "la ", "los ", "las ", "un ", "una " };
+            bool cambia = true;
+            while (cambia && s.Length > 0)
+            {
+                cambia = false;
+                string bajo = s.ToLowerInvariant();
+                for (int i = 0; i < basura.Length; i++)
+                {
+                    if (bajo.StartsWith(basura[i]))
+                    {
+                        s = s.Substring(basura[i].Length).Trim();
+                        cambia = true;
+                        break;
+                    }
+                }
+            }
+            return s.Trim();
+        }
+
+        // Lee el texto visible de una ventana por su patron de documento.
+        // Devuelve null cuando la ventana no expone el contenido (no se puede comprobar).
+        internal static string LeerDocumento(AutomationElement w)
+        {
+            if (w == null) return null;
+            try
+            {
+                AutomationElement doc = null;
+                try { doc = BuscarPorTipo(w, ControlType.Document); } catch { }
+                if (doc == null) doc = w;
+                object tp;
+                if (doc.TryGetCurrentPattern(TextPattern.Pattern, out tp))
+                    return ((TextPattern)tp).DocumentRange.GetText(4000);
+            }
+            catch { }
+            return null;
+        }
+
+        // Ejecuta una instruccion de escribir, conservando el texto exacto que se pidio.
+        // Devuelve el resultado y deja hecho=true cuando la instruccion era de escribir.
+        static string IntentarEscribir(string frase, out bool hecho)
+        {
+            hecho = false;
+            string original = SinCortesiaTexto(frase);
+            string t = TrasVerbo(original, VerbosEscribir);
+            if (t == null) return null;
+            string[] adornos = new string[] { "el texto", "un texto", "que diga", "lo siguiente", "esto:" };
+            bool cambia = true;
+            while (cambia && t.Length > 0)
+            {
+                cambia = false;
+                string bajo = t.ToLowerInvariant();
+                for (int i = 0; i < adornos.Length; i++)
+                {
+                    if (bajo == adornos[i]) { t = ""; cambia = true; break; }
+                    if (bajo.StartsWith(adornos[i] + " "))
+                    {
+                        t = t.Substring(adornos[i].Length).Trim();
+                        cambia = true;
+                        break;
+                    }
+                }
+            }
+            t = t.Trim().Trim('"');
+            if (t.Length == 0) return "Me pediste escribir, pero no dijiste que texto.";
+            AutomationElement w = null;
+            try { w = AutomationElement.FromHandle(GetForegroundWindow()); } catch { }
+            if (w == null) return "No hay una ventana al frente donde escribir. Abre el documento primero.";
+            string titulo = "";
+            IntPtr h = IntPtr.Zero;
+            try { titulo = w.Current.Name; h = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+            if (string.IsNullOrEmpty(titulo))
+                return "La ventana al frente no dice su nombre; no escribo a ciegas para no mandar el texto a otra parte.";
+            if (h != IntPtr.Zero) { try { TraerAlFrente(h); Thread.Sleep(350); } catch { } }
+            TeclearTexto(t);
+            Thread.Sleep(800);
+            hecho = true;
+            string visto = LeerDocumento(w);
+            if (!string.IsNullOrEmpty(visto) && visto.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0)
+                return "escribi " + t.Length + " caracteres en \"" + titulo + "\" y comprobe que llegaron";
+            if (string.IsNullOrEmpty(visto))
+                return "escribi " + t.Length + " caracteres en \"" + titulo + "\", pero esa ventana no deja leer su contenido y no puedo comprobar que llegaran";
+            return "escribi en \"" + titulo + "\" pero el texto no aparece en el documento; revisa la ventana";
+        }
+
         static string Objetivo(string texto, string ordenId)
         {
-            string plano = Plano(texto);
+            string original = SinCortesiaTexto(texto);
+            string plano = Plano(original);
             int tope = 12;
-            int inicio = Environment.TickCount;
             int acciones = 0;
             List<string> diario = new List<string>();
 
+            // 1) Caminos documentados de Windows. Van primero porque son los que ya
+            //    estan probados y porque "entra a cuentas de usuario" no es un programa.
             Camino c = CaminoPara(plano);
             if (c != null)
             {
@@ -2760,7 +2922,60 @@ namespace Visor
                 return "objetivo cumplido en " + acciones + " acciones: quedo al frente \"" + cual + "\"";
             }
 
-            // Segundo camino: mirar lo que hay al frente y pulsar el boton que pide el objetivo.
+            // 2) Abrir una aplicacion por su nombre: "abre paint", "abre word y escribe hola".
+            string tras = TrasVerbo(original, VerbosAbrir);
+            if (tras != null && tras.Length > 0)
+            {
+                string resto = "";
+                int corte = tras.IndexOf(" y ", StringComparison.OrdinalIgnoreCase);
+                if (corte > 0)
+                {
+                    resto = tras.Substring(corte + 3).Trim();
+                    tras = tras.Substring(0, corte).Trim();
+                }
+                string app = LimpiarApp(tras);
+                if (app.Length > 0 && acciones < tope)
+                {
+                    string abierto;
+                    try
+                    {
+                        abierto = AbrirApp(app);
+                        acciones++;
+                        diario.Add(abierto);
+                    }
+                    catch (Exception e)
+                    {
+                        // No se sustituye por otra cosa: se dice y se para.
+                        return "No abri nada: " + Corto(e.Message) + ". No hice otra cosa en su lugar. "
+                             + "Dime el nombre exacto del programa como aparece en el menu de inicio y lo intento otra vez.";
+                    }
+                    if (resto.Length > 0)
+                    {
+                        bool hecho;
+                        string r = IntentarEscribir(resto, out hecho);
+                        if (r != null)
+                        {
+                            if (hecho) acciones++;
+                            diario.Add(r);
+                            return "objetivo cumplido en " + acciones + " acciones: " + string.Join("; ", diario.ToArray());
+                        }
+                        return "objetivo cumplido en " + acciones + " acciones: " + string.Join("; ", diario.ToArray())
+                             + ". Lo que venia despues del \"y\" no lo entendi: \"" + Corto(resto) + "\".";
+                    }
+                    return "objetivo cumplido en " + acciones + " acciones: " + string.Join("; ", diario.ToArray());
+                }
+            }
+
+            // 3) Escribir en la ventana que esta al frente.
+            bool escribio;
+            string resEsc = IntentarEscribir(original, out escribio);
+            if (resEsc != null)
+            {
+                if (escribio) acciones++;
+                return "objetivo cumplido en " + acciones + " acciones: " + resEsc;
+            }
+
+            // 4) Cerrar el aviso que estorba.
             bool quiereCerrar = plano.IndexOf("cierra") >= 0 || plano.IndexOf("cerrar") >= 0 || plano.IndexOf("quita") >= 0 || plano.IndexOf("estorba") >= 0;
             if (quiereCerrar)
             {
@@ -2801,7 +3016,7 @@ namespace Visor
                      + (vi2.Length > 0 ? "Lo que veo: " + vi2 + ". " : "") + "Dime cual pulsar y lo hago.";
             }
 
-            // Sin camino documentado y sin boton claro: no se adivina.
+            // 5) Sin camino documentado y sin boton claro: no se adivina.
             string titulo = "";
             try
             {
@@ -2812,11 +3027,14 @@ namespace Visor
             catch { }
             string vi = "";
             try { vi = BotonesVisibles(AutomationElement.FromHandle(GetForegroundWindow())); } catch { }
-            return "Estaba en \"" + titulo + "\". Busque un camino documentado para \"" + texto + "\" y no lo encontre. "
-                 + "Los caminos que tengo: cuentas de usuario, opciones de energia, panel de control, administrador de tareas, configuracion y explorador. "
-                 + (vi.Length > 0 ? "Lo que veo al frente: " + vi + ". " : "")
-                 + "No toque nada mas. Dime como se hace y lo aprendo.";
+            return "Estaba en \"" + titulo + "\". No encontre como hacer \"" + texto + "\" sin adivinar, asi que no toque nada. "
+                 + "Lo que si se hacer: abrir un programa por su nombre (\"abre paint\"), escribir en la ventana al frente "
+                 + "(\"abre word y escribe ...\"), los caminos de cuentas de usuario, opciones de energia, panel de control, "
+                 + "administrador de tareas, configuracion y explorador, y cerrar avisos."
+                 + (vi.Length > 0 ? " Lo que veo al frente: " + vi + ". " : "")
+                 + "Dime como se hace y lo aprendo.";
         }
+
 
         // ---------- recetario (puntos 26 y 29) ----------
         // Cada receta sale de la documentacion oficial del fabricante y lleva la URL citada.
@@ -3696,13 +3914,362 @@ namespace Visor
         }
     }
 
+    // Microfono del escritorio: graba mientras se mantiene pulsado, mide el nivel para
+    // las barras y pasa lo grabado al reconocimiento de voz de Windows.
+    // Si el equipo no tiene microfono o no tiene reconocimiento en espanol, lo dice:
+    // no inventa texto ni manda una orden vacia.
+    class Microfono : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEFORMATEX
+        {
+            public ushort wFormatTag;
+            public ushort nChannels;
+            public uint nSamplesPerSec;
+            public uint nAvgBytesPerSec;
+            public ushort nBlockAlign;
+            public ushort wBitsPerSample;
+            public ushort cbSize;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEHDR
+        {
+            public IntPtr lpData;
+            public uint dwBufferLength;
+            public uint dwBytesRecorded;
+            public IntPtr dwUser;
+            public uint dwFlags;
+            public uint dwLoops;
+            public IntPtr lpNext;
+            public IntPtr reserved;
+        }
+
+        [DllImport("winmm.dll")] static extern int waveInGetNumDevs();
+        [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr hwi, int uDeviceID, ref WAVEFORMATEX pwfx, IntPtr dwCallback, IntPtr dwInstance, int fdwOpen);
+        [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInStart(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInStop(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInReset(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInClose(IntPtr hwi);
+
+        public const int FRECUENCIA = 16000;
+        const int SEGUNDOS_MAX = 20;
+        const int BYTES_MAX = FRECUENCIA * 2 * SEGUNDOS_MAX;
+
+        IntPtr hwi = IntPtr.Zero;
+        IntPtr datos = IntPtr.Zero;
+        IntPtr cabecera = IntPtr.Zero;
+        bool abierto = false;
+        bool grabando = false;
+        Thread medidor = null;
+        volatile bool medir = false;
+        volatile int nivel = 0;
+        MemoryStream wav = null;
+
+        public int Nivel { get { return nivel; } }
+        public bool Grabando { get { return grabando; } }
+        public bool HayDispositivo { get { try { return waveInGetNumDevs() > 0; } catch { return false; } } }
+
+        public bool Abrir()
+        {
+            if (abierto) return true;
+            try
+            {
+                if (!HayDispositivo) return false;
+                WAVEFORMATEX f = new WAVEFORMATEX();
+                f.wFormatTag = 1;              // PCM
+                f.nChannels = 1;
+                f.nSamplesPerSec = FRECUENCIA;
+                f.wBitsPerSample = 16;
+                f.nBlockAlign = (ushort)(f.nChannels * f.wBitsPerSample / 8);
+                f.nAvgBytesPerSec = f.nSamplesPerSec * f.nBlockAlign;
+                f.cbSize = 0;
+                int r = waveInOpen(out hwi, 0, ref f, IntPtr.Zero, IntPtr.Zero, 0);
+                if (r != 0) { hwi = IntPtr.Zero; return false; }
+                abierto = true;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public bool Empezar()
+        {
+            try
+            {
+                if (!abierto && !Abrir()) return false;
+                if (grabando) return true;
+                datos = Marshal.AllocHGlobal(BYTES_MAX);
+                cabecera = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                WAVEHDR h = new WAVEHDR();
+                h.lpData = datos;
+                h.dwBufferLength = (uint)BYTES_MAX;
+                h.dwBytesRecorded = 0;
+                h.dwFlags = 0;
+                Marshal.StructureToPtr(h, cabecera, false);
+                int tamH = Marshal.SizeOf(typeof(WAVEHDR));
+                if (waveInPrepareHeader(hwi, cabecera, tamH) != 0) { Liberar(); return false; }
+                if (waveInAddBuffer(hwi, cabecera, tamH) != 0) { Liberar(); return false; }
+                if (waveInStart(hwi) != 0) { Liberar(); return false; }
+                grabando = true;
+                nivel = 0;
+                medir = true;
+                medidor = new Thread(Medir);
+                medidor.IsBackground = true;
+                medidor.Start();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        void Medir()
+        {
+            while (medir)
+            {
+                try
+                {
+                    int grabados = Grabados();
+                    if (grabados > 320)
+                    {
+                        int desde = grabados - 320;
+                        int suma = 0;
+                        for (int i = 0; i < 320; i += 2)
+                        {
+                            short m = Marshal.ReadInt16(datos, desde + i);
+                            suma += (m * m) / 1000;
+                        }
+                        double rms = Math.Sqrt(suma / 160.0);
+                        int v = (int)(rms * 4);
+                        if (v > 100) v = 100;
+                        // Suavizado para que la barra no brinque.
+                        nivel = (nivel * 2 + v) / 3;
+                    }
+                }
+                catch { }
+                Thread.Sleep(45);
+            }
+        }
+
+        int Grabados()
+        {
+            try
+            {
+                WAVEHDR h = (WAVEHDR)Marshal.PtrToStructure(cabecera, typeof(WAVEHDR));
+                int n = (int)h.dwBytesRecorded;
+                if (n < 0) n = 0;
+                if (n > BYTES_MAX) n = BYTES_MAX;
+                return n;
+            }
+            catch { return 0; }
+        }
+
+        // Detiene la grabacion y deja el audio en memoria como WAV listo para reconocer.
+        public bool Parar()
+        {
+            try
+            {
+                if (!grabando) return false;
+                medir = false;
+                int grabados = Grabados();
+                try { waveInStop(hwi); } catch { }
+                try { waveInReset(hwi); } catch { }
+                grabando = false;
+                nivel = 0;
+                if (grabados < 3200) { Liberar(); return false; }   // menos de 0.1 s: fue un roce
+                byte[] pcm = new byte[grabados];
+                Marshal.Copy(datos, pcm, 0, grabados);
+                wav = new MemoryStream();
+                EscribirWav(wav, pcm);
+                Liberar();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        void Liberar()
+        {
+            try { if (hwi != IntPtr.Zero && cabecera != IntPtr.Zero) waveInUnprepareHeader(hwi, cabecera, Marshal.SizeOf(typeof(WAVEHDR))); } catch { }
+            try { if (cabecera != IntPtr.Zero) Marshal.FreeHGlobal(cabecera); } catch { }
+            try { if (datos != IntPtr.Zero) Marshal.FreeHGlobal(datos); } catch { }
+            cabecera = IntPtr.Zero;
+            datos = IntPtr.Zero;
+        }
+
+        static void EscribirWav(Stream s, byte[] pcm)
+        {
+            BinaryWriter w = new BinaryWriter(s);
+            w.Write(new char[] { 'R', 'I', 'F', 'F' });
+            w.Write(36 + pcm.Length);
+            w.Write(new char[] { 'W', 'A', 'V', 'E' });
+            w.Write(new char[] { 'f', 'm', 't', ' ' });
+            w.Write(16);
+            w.Write((short)1);
+            w.Write((short)1);
+            w.Write(FRECUENCIA);
+            w.Write(FRECUENCIA * 2);
+            w.Write((short)2);
+            w.Write((short)16);
+            w.Write(new char[] { 'd', 'a', 't', 'a' });
+            w.Write(pcm.Length);
+            w.Write(pcm);
+            w.Flush();
+            s.Position = 0;
+        }
+
+        // El reconocimiento de voz de Windows se usa por reflexion: asi el agente se
+        // compila sin arrastrar la referencia a System.Speech y, si el equipo no la
+        // tiene, sigue funcionando (graba y avisa) en vez de no arrancar.
+        static Type TipoVoz(string nombre)
+        {
+            try { return Type.GetType(nombre + ", System.Speech", false); } catch { return null; }
+        }
+
+        public static CultureInfo CulturaEspanol()
+        {
+            try
+            {
+                Type t = TipoVoz("System.Speech.Recognition.SpeechRecognitionEngine");
+                if (t == null) return null;
+                object lista = t.GetMethod("InstalledRecognizers", Type.EmptyTypes).Invoke(null, null);
+                System.Collections.IEnumerable it = lista as System.Collections.IEnumerable;
+                if (it == null) return null;
+                CultureInfo exacta = null;
+                List<CultureInfo> otros = new List<CultureInfo>();
+                foreach (object ri in it)
+                {
+                    object c = ri.GetType().GetProperty("Culture").GetValue(ri, null);
+                    CultureInfo ci = c as CultureInfo;
+                    if (ci == null) continue;
+                    string n = ci.Name.ToLower();
+                    if (n == "es-mx") exacta = ci;
+                    else if (n.StartsWith("es")) otros.Add(ci);
+                }
+                if (exacta != null) return exacta;
+                if (otros.Count > 0) return otros[0];
+            }
+            catch { }
+            return null;
+        }
+
+        public static string QueReconoce()
+        {
+            try
+            {
+                Type t = TipoVoz("System.Speech.Recognition.SpeechRecognitionEngine");
+                if (t == null) return "sin System.Speech";
+                object lista = t.GetMethod("InstalledRecognizers", Type.EmptyTypes).Invoke(null, null);
+                System.Collections.IEnumerable it = lista as System.Collections.IEnumerable;
+                if (it == null) return "";
+                StringBuilder sb = new StringBuilder();
+                foreach (object ri in it)
+                {
+                    object c = ri.GetType().GetProperty("Culture").GetValue(ri, null);
+                    CultureInfo ci = c as CultureInfo;
+                    if (ci != null) sb.Append(ci.Name).Append(" ");
+                }
+                return sb.ToString().Trim();
+            }
+            catch { return ""; }
+        }
+
+        static string TextoDeError(Exception e)
+        {
+            Exception x = e;
+            while (x.InnerException != null) x = x.InnerException;
+            return x.Message;
+        }
+
+        // Pasa lo grabado a texto. Devuelve null y explica el motivo en error si no puede.
+        public string Reconocer(out string error)
+        {
+            error = "";
+            if (wav == null || wav.Length < 4000) { error = "no se grabo voz"; return null; }
+            CultureInfo ci = CulturaEspanol();
+            if (ci == null)
+            {
+                error = "este equipo no tiene reconocimiento de voz en espanol instalado";
+                return null;
+            }
+            object motor = null;
+            try
+            {
+                Type tRec = TipoVoz("System.Speech.Recognition.SpeechRecognitionEngine");
+                Type tGra = TipoVoz("System.Speech.Recognition.DictationGrammar");
+                if (tRec == null || tGra == null) { error = "no esta el reconocimiento de voz de Windows"; return null; }
+                motor = Activator.CreateInstance(tRec, new object[] { ci });
+                object gram = Activator.CreateInstance(tGra);
+                tRec.GetMethod("LoadGrammar").Invoke(motor, new object[] { gram });
+                wav.Position = 0;
+                tRec.GetMethod("SetInputToWaveStream").Invoke(motor, new object[] { wav });
+                object res = tRec.GetMethod("Recognize", new Type[] { typeof(TimeSpan) }).Invoke(motor, new object[] { TimeSpan.FromSeconds(15) });
+                if (res == null) { error = "no te entendi, intentalo otra vez"; return null; }
+                object txt = res.GetType().GetProperty("Text").GetValue(res, null);
+                string s = ((txt as string) ?? "").Trim();
+                if (s.Length == 0) { error = "no te entendi, intentalo otra vez"; return null; }
+                return s;
+            }
+            catch (Exception e)
+            {
+                error = "el reconocimiento fallo: " + TextoDeError(e);
+                return null;
+            }
+            finally
+            {
+                try { if (motor != null) motor.GetType().GetMethod("Dispose").Invoke(motor, null); } catch { }
+            }
+        }
+
+        // Guarda el ultimo audio en la carpeta del agente, para poder revisarlo.
+        public string Guardar(string nombre)
+        {
+            try
+            {
+                if (wav == null) return "";
+                string p = Path.Combine(Programa.Carpeta, nombre + ".wav");
+                wav.Position = 0;
+                using (FileStream f = File.Create(p)) wav.CopyTo(f);
+                return p;
+            }
+            catch { return ""; }
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                medir = false;
+                if (grabando) { try { waveInStop(hwi); } catch { } try { waveInReset(hwi); } catch { } grabando = false; }
+                Liberar();
+                if (hwi != IntPtr.Zero) { try { waveInClose(hwi); } catch { } hwi = IntPtr.Zero; }
+                abierto = false;
+            }
+            catch { }
+        }
+    }
+
     class Ventana : Form
     {
-        Label titulo, linea, detalle, sesion;
-        Button boton;
+        Label titulo, sub, linea, sesion, aviso, equis;
+        TextBox orden;
+        Label marca;
+        Button mic, enviar, bitacora, pausar, actualizar, salir;
+        Panel nivel;
+        TextBox registro;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
         ToolStripMenuItem itemModo = null;
+
+        Microfono micro = new Microfono();
+        Thread escucha = null;
+        volatile bool continuo = false;
+        DateTime ultimoToque = DateTime.MinValue;
+        bool logAbierto = false;
+
+        const int ANCHO = 440;
+        const int ALTO_CERRADO = 286;
+        const int ALTO_ABIERTO = 452;
 
         public Ventana()
         {
@@ -3711,11 +4278,9 @@ namespace Visor
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
-            Size = new Size(420, 250);
+            Size = new Size(ANCHO, ALTO_CERRADO);
             TopMost = true;
             ShowInTaskbar = true;
-            // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
-            // El vidrio (desenfoque real) se pide aparte al sistema y se pinta encima.
             BackColor = Color.FromArgb(18, 25, 38);
             ForeColor = Color.FromArgb(234, 240, 250);
             Font = new Font("Segoe UI", 9f);
@@ -3725,123 +4290,145 @@ namespace Visor
             MouseDown += new MouseEventHandler(ArrastrarVentana);
             Paint += new PaintEventHandler(PintarVentana);
             PonerBandeja();
-            // Minimizar manda a la bandeja: la ventana se esconde y queda el icono.
             Resize += new EventHandler(delegate(object o, EventArgs ev)
             {
                 if (WindowState == FormWindowState.Minimized) { Hide(); ShowInTaskbar = false; }
             });
 
-            titulo = new Label();
-            titulo.Text = "VISOR";
+            titulo = Etiqueta("VISOR", 18, 12, 200, 26);
             titulo.Font = new Font("Segoe UI Semibold", 15f);
-            titulo.BackColor = Color.Transparent;
-            titulo.ForeColor = Color.FromArgb(234, 240, 250);
-            titulo.Location = new Point(18, 12);
-            titulo.Size = new Size(200, 28);
-            Controls.Add(titulo);
-
-            Label sub = new Label();
-            sub.Text = "agente de vision y accion";
-            sub.BackColor = Color.Transparent;
+            sub = Etiqueta("agente de vision y accion", 20, 38, 300, 18);
             sub.ForeColor = Color.FromArgb(126, 144, 172);
-            sub.Location = new Point(20, 40);
-            sub.Size = new Size(240, 18);
-            Controls.Add(sub);
-
-            linea = new Label();
-            linea.Text = "iniciando";
-            linea.BackColor = Color.Transparent;
-            linea.ForeColor = Color.FromArgb(220, 230, 245);
-            linea.Location = new Point(20, 72);
-            linea.Size = new Size(350, 20);
-            Controls.Add(linea);
-
-            sesion = new Label();
-            sesion.Text = "";
+            linea = Etiqueta("iniciando", 20, 60, 404, 18);
+            sesion = Etiqueta("", 20, 80, 404, 16);
             sesion.Font = new Font("Segoe UI", 8f);
-            sesion.BackColor = Color.Transparent;
             sesion.ForeColor = Color.FromArgb(255, 180, 120);
-            sesion.Location = new Point(20, 110);
-            sesion.Size = new Size(360, 28);
-            Controls.Add(sesion);
 
-            detalle = new Label();
-            detalle.Text = "";
-            detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = Color.FromArgb(126, 144, 172);
-            detalle.Location = new Point(20, 94);
-            detalle.Size = new Size(360, 34);
-            Controls.Add(detalle);
-
-            boton = new Button();
-            boton.Text = "Pausar";
-            boton.Location = new Point(20, 172);
-            boton.Size = new Size(120, 34);
-            boton.BackColor = Color.FromArgb(46, 96, 220);
-            boton.ForeColor = Color.White;
-            boton.FlatStyle = FlatStyle.Flat;
-            boton.FlatAppearance.BorderSize = 0;
-            boton.Font = new Font("Segoe UI Semibold", 9.5f);
-            boton.Cursor = Cursors.Hand;
-            using (GraphicsPath rb = Overlay.Redondo(new Rectangle(0, 0, boton.Width, boton.Height), 10)) boton.Region = new Region(rb);
-            boton.FlatAppearance.MouseOverBackColor = Color.FromArgb(64, 118, 240);
-            boton.FlatAppearance.MouseDownBackColor = Color.FromArgb(34, 76, 186);
-            boton.Click += new EventHandler(Pulsar);
-            Controls.Add(boton);
-
-            Button cerrar = new Button();
-            cerrar.Text = "Salir";
-            cerrar.Location = new Point(150, 172);
-            cerrar.Size = new Size(100, 34);
-            cerrar.FlatStyle = FlatStyle.Flat;
-            cerrar.FlatAppearance.BorderSize = 0;
-            cerrar.BackColor = Color.FromArgb(18, 25, 38);
-            cerrar.ForeColor = Color.FromArgb(150, 165, 190);
-            cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
-            cerrar.Cursor = Cursors.Hand;
-            using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
-            cerrar.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 40, 58);
-            cerrar.FlatAppearance.MouseDownBackColor = Color.FromArgb(24, 32, 48);
-            cerrar.Click += new EventHandler(Salir);
-            Controls.Add(cerrar);
-
-            Button actualizar = new Button();
-            actualizar.Text = "Actualizar";
-            actualizar.Location = new Point(260, 172);
-            actualizar.Size = new Size(140, 34);
-            actualizar.FlatStyle = FlatStyle.Flat;
-            actualizar.FlatAppearance.BorderSize = 0;
-            actualizar.BackColor = Color.FromArgb(44, 52, 70);
-            actualizar.ForeColor = Color.FromArgb(230, 238, 250);
-            actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
-            actualizar.Cursor = Cursors.Hand;
-            using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
-            actualizar.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 70, 94);
-            actualizar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 60);
-            actualizar.Click += new EventHandler(BuscarActualizacion);
-            Controls.Add(actualizar);
-
-            Label equis = new Label();
-            equis.Text = "\u2715";
+            equis = Etiqueta("\u2715", 400, 10, 26, 26);
             equis.Font = new Font("Segoe UI", 11f);
-            equis.ForeColor = Color.FromArgb(190, 205, 225);
             equis.TextAlign = ContentAlignment.MiddleCenter;
-            equis.Location = new Point(384, 10);
-            equis.Size = new Size(26, 26);
             equis.Cursor = Cursors.Hand;
             equis.Click += new EventHandler(Salir);
-            Controls.Add(equis);
+
+            // Campo de la orden: se escribe o se dicta. El marcador desaparece al escribir.
+            orden = new TextBox();
+            orden.Location = new Point(18, 104);
+            orden.Size = new Size(404, 46);
+            orden.Multiline = true;
+            orden.BorderStyle = BorderStyle.None;
+            orden.BackColor = Color.FromArgb(30, 40, 58);
+            orden.ForeColor = Color.FromArgb(236, 242, 252);
+            orden.Font = new Font("Segoe UI", 10.5f);
+            orden.ScrollBars = ScrollBars.None;
+            orden.TextChanged += new EventHandler(delegate(object o, EventArgs e) { Marca(); });
+            orden.KeyDown += new KeyEventHandler(delegate(object o, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter && !e.Shift) { e.SuppressKeyPress = true; Mandar(); }
+            });
+            Controls.Add(orden);
+
+            marca = new Label();
+            marca.Text = "escribe o dicta lo que quieres que haga";
+            marca.Location = new Point(24, 114);
+            marca.Size = new Size(380, 20);
+            marca.BackColor = Color.FromArgb(30, 40, 58);
+            marca.ForeColor = Color.FromArgb(120, 136, 160);
+            marca.Font = new Font("Segoe UI", 9.5f);
+            marca.Click += new EventHandler(delegate(object o, EventArgs e) { orden.Focus(); });
+            Controls.Add(marca);
+            marca.BringToFront();
+
+            mic = Boton("\u25CF", 18, 160, 60, 46, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            mic.Font = new Font("Segoe UI", 13f);
+            mic.MouseDown += new MouseEventHandler(MicAbajo);
+            mic.MouseUp += new MouseEventHandler(MicArriba);
+
+            enviar = Boton("Enviar", 86, 160, 170, 46, Color.FromArgb(46, 96, 220), Color.White);
+            enviar.Click += new EventHandler(delegate(object o, EventArgs e) { Mandar(); });
+
+            bitacora = Boton("Bitacora", 264, 160, 100, 46, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            bitacora.Click += new EventHandler(delegate(object o, EventArgs e) { VerBitacora(); });
+
+            nivel = new Panel();
+            nivel.Location = new Point(18, 214);
+            nivel.Size = new Size(300, 14);
+            nivel.BackColor = Color.Transparent;
+            nivel.Paint += new PaintEventHandler(PintarNivel);
+            Controls.Add(nivel);
+
+            aviso = Etiqueta("listo", 324, 210, 98, 20);
+            aviso.Font = new Font("Segoe UI", 8f);
+            aviso.ForeColor = Color.FromArgb(126, 144, 172);
+            aviso.TextAlign = ContentAlignment.MiddleRight;
+
+            pausar = Boton("Pausar", 18, 236, 110, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            pausar.Click += new EventHandler(Pulsar);
+            actualizar = Boton("Actualizar", 136, 236, 130, 34, Color.FromArgb(44, 52, 70), Color.FromArgb(230, 238, 250));
+            actualizar.Click += new EventHandler(BuscarActualizacion);
+            salir = Boton("Salir", 274, 236, 90, 34, Color.FromArgb(18, 25, 38), Color.FromArgb(150, 165, 190));
+            salir.Click += new EventHandler(Salir);
+
+            registro = new TextBox();
+            registro.Location = new Point(18, 296);
+            registro.Size = new Size(404, 140);
+            registro.Multiline = true;
+            registro.ReadOnly = true;
+            registro.ScrollBars = ScrollBars.Vertical;
+            registro.BorderStyle = BorderStyle.None;
+            registro.BackColor = Color.FromArgb(24, 32, 46);
+            registro.ForeColor = Color.FromArgb(178, 194, 216);
+            registro.Font = new Font("Consolas", 8.25f);
+            registro.Visible = false;
+            Controls.Add(registro);
 
             Label mover = new Label();
             mover.Text = "";
             mover.BackColor = Color.Transparent;
             mover.Location = new Point(0, 0);
-            mover.Size = new Size(380, 44);
+            mover.Size = new Size(392, 40);
             mover.MouseDown += new MouseEventHandler(ArrastrarVentana);
             Controls.Add(mover);
             mover.BringToFront();
 
-            detalle.Text = Programa.Equipo + " - " + Programa.Id;
+            sub.Text = Programa.Equipo + " - " + Programa.Id;
+            Programa.Anotar("ventana lista: " + ANCHO + "x" + ALTO_CERRADO);
+        }
+
+        Label Etiqueta(string texto, int x, int y, int ancho, int alto)
+        {
+            Label l = new Label();
+            l.Text = texto;
+            l.BackColor = Color.Transparent;
+            l.ForeColor = Color.FromArgb(234, 240, 250);
+            l.Location = new Point(x, y);
+            l.Size = new Size(ancho, alto);
+            Controls.Add(l);
+            return l;
+        }
+
+        Button Boton(string texto, int x, int y, int ancho, int alto, Color fondo, Color letra)
+        {
+            Button b = new Button();
+            b.Text = texto;
+            b.Location = new Point(x, y);
+            b.Size = new Size(ancho, alto);
+            b.BackColor = fondo;
+            b.ForeColor = letra;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI Semibold", 9.5f);
+            b.Cursor = Cursors.Hand;
+            using (GraphicsPath rb = Overlay.Redondo(new Rectangle(0, 0, ancho, alto), 10)) b.Region = new Region(rb);
+            b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(fondo, 0.25f);
+            b.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(fondo, 0.1f);
+            Controls.Add(b);
+            return b;
+        }
+
+        void Marca()
+        {
+            bool vacio = string.IsNullOrEmpty(orden.Text);
+            marca.Visible = vacio;
         }
 
         [DllImport("user32.dll")]
@@ -3878,6 +4465,209 @@ namespace Visor
                 using (Pen borde = new Pen(Color.FromArgb(70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
         }
+
+        void PintarNivel(object o, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int barras = 20;
+            int ancho = nivel.Width / barras;
+            int valor = continuo ? 55 : micro.Nivel;
+            for (int i = 0; i < barras; i++)
+            {
+                int alto = 3 + (i * valor * 11) / (100 * barras) + (valor > (i * 100 / barras) ? 2 : 0);
+                if (alto > nivel.Height) alto = nivel.Height;
+                Color c = Color.FromArgb(60, 78, 104);
+                if (micro.Grabando || continuo)
+                    c = valor > (i * 100 / barras) ? Color.FromArgb(95, 227, 161) : Color.FromArgb(52, 70, 96);
+                using (SolidBrush b = new SolidBrush(c))
+                    g.FillRectangle(b, i * ancho + 1, nivel.Height - alto, Math.Max(2, ancho - 3), alto);
+            }
+        }
+
+        // --- microfono ---
+
+        void MicAbajo(object o, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (continuo) return;
+            if (!micro.HayDispositivo)
+            {
+                aviso.Text = "sin microfono";
+                Programa.Anotar("no hay microfono en este equipo");
+                return;
+            }
+            if (!micro.Empezar())
+            {
+                aviso.Text = "no pude abrir el microfono";
+                return;
+            }
+            mic.BackColor = Color.FromArgb(192, 57, 43);
+            aviso.Text = "habla...";
+            if (reloj != null) reloj.Enabled = true;
+        }
+
+        void MicArriba(object o, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            DateTime ahora = DateTime.Now;
+            bool doble = (ahora - ultimoToque).TotalMilliseconds < 420;
+            ultimoToque = ahora;
+            if (continuo) { if (doble) DejarContinuo(false); return; }
+            if (!micro.Grabando) return;
+            bool hay = micro.Parar();
+            mic.BackColor = Color.FromArgb(44, 52, 70);
+            if (!hay) { aviso.Text = "muy corto"; return; }
+            aviso.Text = "oyendo...";
+            Thread t = new Thread(delegate()
+            {
+                string error;
+                string texto = micro.Reconocer(out error);
+                if (texto == null)
+                {
+                    PonerAviso(error);
+                    Programa.AnotarBitacora("micro: " + error);
+                    return;
+                }
+                PonerTexto(texto);
+            });
+            t.IsBackground = true;
+            t.Start();
+            if (doble) DejarContinuo(true);
+        }
+
+        void DejarContinuo(bool activar)
+        {
+            continuo = activar;
+            if (activar)
+            {
+                if (!micro.HayDispositivo) { continuo = false; PonerAviso("sin microfono"); return; }
+                if (Microfono.CulturaEspanol() == null) { continuo = false; PonerAviso("sin reconocimiento en espanol"); return; }
+                mic.BackColor = Color.FromArgb(46, 160, 96);
+                PonerAviso("escuchando (di \"visor\" y la orden)");
+                Programa.Anotar("micro: escucha continua encendida");
+                escucha = new Thread(BucleEscucha);
+                escucha.IsBackground = true;
+                escucha.Start();
+            }
+            else
+            {
+                mic.BackColor = Color.FromArgb(44, 52, 70);
+                PonerAviso("escucha continua apagada");
+                Programa.Anotar("micro: escucha continua apagada");
+            }
+        }
+
+        // Escucha continua: graba tramos de cuatro segundos y solo hace caso a lo que
+        // empieza por la palabra "visor". Lo demas se anota y se descarta.
+        void BucleEscucha()
+        {
+            while (continuo)
+            {
+                try
+                {
+                    if (!micro.Empezar()) { Thread.Sleep(500); continue; }
+                    int esperado = 0;
+                    while (continuo && esperado < 40) { Thread.Sleep(100); esperado++; }
+                    bool hay = micro.Parar();
+                    if (!continuo) break;
+                    if (!hay) continue;
+                    string error;
+                    string texto = micro.Reconocer(out error);
+                    if (texto == null) continue;
+                    string plano = Programa.Plano(texto);
+                    int i = plano.IndexOf("visor");
+                    if (i < 0)
+                    {
+                        Programa.AnotarBitacora("oido, no dirigido: " + texto);
+                        continue;
+                    }
+                    string ordenTexto = texto.Substring(Math.Min(texto.Length, i + 5)).Trim();
+                    ordenTexto = ordenTexto.TrimStart(',', '.', ':', ' ');
+                    if (ordenTexto.Length < 3) { Programa.AnotarBitacora("oido solo el nombre: " + texto); continue; }
+                    Programa.AnotarBitacora("orden dictada: " + ordenTexto);
+                    PonerTexto(ordenTexto);
+                }
+                catch (Exception e) { Programa.Anotar("escucha continua fallo: " + e.Message); Thread.Sleep(800); }
+            }
+        }
+
+        void PonerTexto(string texto)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<string>(PonerTexto), new object[] { texto }); return; }
+                orden.Text = texto;
+                aviso.Text = "dicho";
+                orden.Focus();
+                orden.SelectionStart = orden.Text.Length;
+            }
+            catch { }
+        }
+
+        void PonerAviso(string texto)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<string>(PonerAviso), new object[] { texto }); return; }
+                aviso.Text = texto;
+            }
+            catch { }
+        }
+
+        System.Windows.Forms.Timer reloj;
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            reloj = new System.Windows.Forms.Timer();
+            reloj.Interval = 60;
+            reloj.Tick += new EventHandler(delegate(object o, EventArgs ev) { nivel.Invalidate(); });
+            reloj.Start();
+        }
+
+        // --- ordenes ---
+
+        void Mandar()
+        {
+            string texto = (orden.Text ?? "").Trim();
+            if (texto.Length == 0) { aviso.Text = "escribe la orden"; return; }
+            aviso.Text = "enviando...";
+            string detalle;
+            bool alPortal = Programa.EnviarOrden(texto, out detalle);
+            aviso.Text = alPortal ? "enviada" : "aqui mismo";
+            Programa.AnotarBitacora((alPortal ? "orden al portal: " : "orden local: ") + texto + " (" + detalle + ")");
+            if (alPortal) orden.Text = "";
+            ActualizarRegistro();
+        }
+
+        void VerBitacora()
+        {
+            logAbierto = !logAbierto;
+            registro.Visible = logAbierto;
+            Height = logAbierto ? ALTO_ABIERTO : ALTO_CERRADO;
+            using (GraphicsPath rp = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18)) Region = new Region(rp);
+            bitacora.BackColor = logAbierto ? Color.FromArgb(46, 96, 220) : Color.FromArgb(44, 52, 70);
+            ActualizarRegistro();
+        }
+
+        public void ActualizarRegistro()
+        {
+            try
+            {
+                if (!logAbierto || registro == null) return;
+                string[] lineas = Programa.UltimasBitacora(60);
+                string t = string.Join(Environment.NewLine, lineas);
+                if (registro.Text != t)
+                {
+                    registro.Text = t;
+                    registro.SelectionStart = registro.Text.Length;
+                    registro.ScrollToCaret();
+                }
+            }
+            catch { }
+        }
+
+        // --- estado ---
 
         bool pantallaOk = true;
         string textoEstado = "";
@@ -3941,6 +4731,7 @@ namespace Visor
                 if (t.StartsWith("conectado")) linea.ForeColor = Color.FromArgb(95, 227, 161);
                 else if (t.StartsWith("sin conexión") || t.StartsWith("no pude")) linea.ForeColor = Color.FromArgb(255, 180, 180);
                 else linea.ForeColor = Color.FromArgb(255, 214, 150);
+                ActualizarRegistro();
             }
             catch { }
         }
@@ -3954,7 +4745,7 @@ namespace Visor
         void Pulsar(object o, EventArgs e)
         {
             Programa.Pausado = !Programa.Pausado;
-            boton.Text = Programa.Pausado ? "Reanudar" : "Pausar";
+            pausar.Text = Programa.Pausado ? "Reanudar" : "Pausar";
             linea.Text = Programa.Pausado ? "en pausa" : "reanudando";
         }
 
@@ -4038,12 +4829,14 @@ namespace Visor
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            try { continuo = false; micro.Dispose(); } catch { }
             try { if (bandeja != null) { bandeja.Visible = false; bandeja.Dispose(); bandeja = null; } } catch { }
             base.OnFormClosing(e);
         }
 
         void Salir(object o, EventArgs e)
         {
+            try { continuo = false; } catch { }
             try { if (bandeja != null) { bandeja.Visible = false; } } catch { }
             Application.Exit();
         }
