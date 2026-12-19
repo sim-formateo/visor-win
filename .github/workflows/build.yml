@@ -217,8 +217,9 @@ jobs:
         run: |
           $f = Join-Path $env:LOCALAPPDATA 'Visor\equipo.txt'
           if (Test-Path $f) { Remove-Item $f -Force }
-          .\VisorAgente.exe --equipo
-          if (!(Test-Path $f)) { throw "no se escribio equipo.txt" }
+          # El agente es una aplicacion de ventana: hay que esperarla o el archivo aun no existe.
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--equipo' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio equipo.txt" }
           "### Equipo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
