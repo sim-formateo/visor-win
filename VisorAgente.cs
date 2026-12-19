@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.4")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.4")]
+[assembly: System.Reflection.AssemblyVersion("2.3.6")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.6")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -716,6 +716,19 @@ namespace Visor
             if (k == "esc") return 0x1B;
             if (k == "supr" || k == "del") return 0x2E;
             if (k == "espacio" || k == "space") return 0x20;
+            if (k == "win" || k == "windows" || k == "tecla windows") return 0x5B;
+            if (k == "f1") return 0x70; if (k == "f2") return 0x71; if (k == "f3") return 0x72;
+            if (k == "f4") return 0x73; if (k == "f5") return 0x74; if (k == "f6") return 0x75;
+            if (k == "f7") return 0x76; if (k == "f8") return 0x77; if (k == "f9") return 0x78;
+            if (k == "f10") return 0x79; if (k == "f11") return 0x7A; if (k == "f12") return 0x7B;
+            if (k == "inicio" || k == "home") return 0x24;
+            if (k == "fin" || k == "end") return 0x23;
+            if (k == "avpag" || k == "pgdn") return 0x22;
+            if (k == "repag" || k == "pgup") return 0x21;
+            if (k == "arriba" || k == "flecha arriba") return 0x26;
+            if (k == "abajo" || k == "flecha abajo") return 0x28;
+            if (k == "izquierda" || k == "flecha izquierda") return 0x25;
+            if (k == "derecha" || k == "flecha derecha") return 0x27;
             if (k.Length == 1)
             {
                 char c = k[0];
@@ -732,12 +745,150 @@ namespace Visor
             List<ushort> vks = new List<ushort>();
             for (int i = 0; i < partes.Length; i++)
             {
-                ushort v = Vk(partes[i]);
-                if (v != 0) vks.Add(v);
+                string parte = partes[i].Trim();
+                if (parte.Length == 0) continue;
+                ushort v = Vk(parte);
+                // Antes se saltaba en silencio: "alt+f4" mandaba solo Alt y el paso salia
+                // en verde sin cerrar nada, y "win+d" escribia una d. Ahora falla y lo dice.
+                if (v == 0) throw new Exception("no conozco la tecla \"" + parte + "\"");
+                vks.Add(v);
             }
             for (int i = 0; i < vks.Count; i++) TeclaVirtual(vks[i], false);
             for (int i = vks.Count - 1; i >= 0; i--) TeclaVirtual(vks[i], true);
             return "teclas " + combo;
+        }
+
+        // ---------- cerrar, minimizar, maximizar ----------
+        // El portal ya manda estos pasos. Se hacen por API, no por teclado: "alt+f4" a
+        // ciegas puede caer en otra ventana.
+
+        delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        internal static List<IntPtr> VentanasDe(string app)
+        {
+            List<IntPtr> res = new List<IntPtr>();
+            if (string.IsNullOrEmpty(app)) return res;
+            string exe = "";
+            try { App a = Resolver(app); if (a != null && !string.IsNullOrEmpty(a.ruta)) exe = Path.GetFileNameWithoutExtension(a.ruta); } catch { }
+            string consulta = Plano(app);
+            List<uint> pids = new List<uint>();
+            try
+            {
+                foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses())
+                {
+                    try
+                    {
+                        string n = Plano(p.ProcessName);
+                        if (n.Length == 0) continue;
+                        bool es = false;
+                        if (exe.Length > 0 && p.ProcessName.Equals(exe, StringComparison.OrdinalIgnoreCase)) es = true;
+                        if (!es && n == consulta) es = true;
+                        if (!es && consulta.Length >= 3 && n.IndexOf(consulta) >= 0) es = true;
+                        if (!es && n.Length >= 3 && consulta.IndexOf(n) >= 0) es = true;
+                        if (es) pids.Add((uint)p.Id);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            if (pids.Count == 0) return res;
+            EnumWindowsProc proc = delegate(IntPtr h, IntPtr l)
+            {
+                try
+                {
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if (pids.Contains(pid) && IsWindowVisible(h) && GetWindowTextLength(h) > 0) res.Add(h);
+                }
+                catch { }
+                return true;
+            };
+            try { EnumWindows(proc, IntPtr.Zero); } catch { }
+            return res;
+        }
+
+        internal static string CerrarApp(string app)
+        {
+            if (string.IsNullOrEmpty(app)) throw new Exception("me falta el programa que hay que cerrar");
+            List<IntPtr> ventanas = VentanasDe(app);
+            if (ventanas.Count == 0) return "no había ninguna ventana de " + app + " abierta";
+            int n = ventanas.Count;
+            for (int i = 0; i < ventanas.Count; i++)
+            {
+                try { SendMessage(ventanas[i], 0x0010, IntPtr.Zero, IntPtr.Zero); } catch { }
+            }
+            DateTime tope = DateTime.Now.AddSeconds(5);
+            while (DateTime.Now < tope)
+            {
+                if (VentanasDe(app).Count == 0) break;
+                Thread.Sleep(200);
+            }
+            int quedan = VentanasDe(app).Count;
+            if (quedan == 0) return "cerré " + n + (n == 1 ? " ventana de " : " ventanas de ") + app;
+            return "cerré " + (n - quedan) + " de " + n + " ventanas de " + app + "; " + quedan +
+                " no se cerraron en 5 s (puede haber cambios sin guardar). No las fuerzo: dime si las cierro igual";
+        }
+
+        internal static string CerrarVentanaFrente()
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) throw new Exception("no hay ninguna ventana al frente");
+            string titulo = "";
+            try { titulo = AutomationElement.FromHandle(h).Current.Name; } catch { }
+            SendMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            Thread.Sleep(600);
+            return "cerré la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "");
+        }
+
+        internal static string MinimizarTodo()
+        {
+            int n = 0;
+            EnumWindowsProc proc = delegate(IntPtr h, IntPtr l)
+            {
+                try
+                {
+                    if (IsWindowVisible(h) && GetWindowTextLength(h) > 0) { ShowWindow(h, 6); n++; }
+                }
+                catch { }
+                return true;
+            };
+            try { EnumWindows(proc, IntPtr.Zero); } catch { }
+            Thread.Sleep(400);
+            return "mostré el escritorio: minimicé " + n + (n == 1 ? " ventana" : " ventanas");
+        }
+
+        internal static string MinimizarApp(string app)
+        {
+            if (string.IsNullOrEmpty(app)) throw new Exception("me falta el programa que hay que minimizar");
+            List<IntPtr> ventanas = VentanasDe(app);
+            if (ventanas.Count == 0) return "no había ninguna ventana de " + app + " abierta";
+            for (int i = 0; i < ventanas.Count; i++)
+            {
+                try { ShowWindow(ventanas[i], 6); } catch { }
+            }
+            Thread.Sleep(300);
+            return "minimicé " + ventanas.Count + (ventanas.Count == 1 ? " ventana de " : " ventanas de ") + app;
+        }
+
+        internal static string MaximizarFrente()
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) throw new Exception("no hay ninguna ventana al frente");
+            ShowWindow(h, 3);
+            Thread.Sleep(300);
+            string titulo = "";
+            try { titulo = AutomationElement.FromHandle(h).Current.Name; } catch { }
+            return "maximicé la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "");
         }
 
         static void Clic(int x, int y)
@@ -1627,6 +1778,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
                     else if (tipo == "arrastrar_en") r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo"));
+                    else if (tipo == "cerrar_app") r = CerrarApp(Str(p, "app"));
+                    else if (tipo == "cerrar_ventana") r = CerrarVentanaFrente();
+                    else if (tipo == "minimizar_todo") r = MinimizarTodo();
+                    else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
+                    else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
                 }
