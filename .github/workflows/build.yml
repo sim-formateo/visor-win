@@ -349,9 +349,10 @@ jobs:
           if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
 
       - name: Instalar el instalador en silencio y comprobar las tareas
-        # Apagado: este paso entra al portal para comprobar que la maquina aparece, y
-        # el portal esta en modo limitado. El instalador se compila y se publica igual.
-        if: false
+        # Encendido otra vez, y ya sin credenciales: la comprobacion sale del registro del
+        # propio agente (version, sistema, una sola instancia y la linea "conectado" de esta
+        # corrida). Antes estaba apagado porque entraba al portal con la clave de una persona.
+        if: true
         timeout-minutes: 8
         shell: pwsh
         run: |
