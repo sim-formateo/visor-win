@@ -44,7 +44,7 @@ b{color:#fff}</style></head><body><div class="caja">
 
 export default {
   async fetch(req, env) {
-    try { return await manejar(req, env); }
+    try { return await this.manejar(req, env); }
     catch (e) {
       const msg = String((e && e.message) || e);
       try { console.log("portal error: " + msg); } catch (x) { }
