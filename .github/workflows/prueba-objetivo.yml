@@ -28,9 +28,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $f = Join-Path $env:LOCALAPPDATA 'Visor\objetivo.txt'
-          function Probar($texto) {
+          function Probar($texto, $extra) {
             if (Test-Path $f) { Remove-Item $f -Force }
-            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--probar-objetivo', $texto) -PassThru
+            $argumentos = @()
+            if ($extra) { $argumentos += $extra }
+            $argumentos += @('--probar-objetivo', $texto)
+            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList $argumentos -PassThru
             if (-not $p.WaitForExit(150000)) { try { $p.Kill() } catch {} ; Write-Host "se colgo: $texto" }
             $salida = ''
             if (Test-Path $f) { $salida = Get-Content $f -Raw }
@@ -50,6 +53,11 @@ jobs:
           Start-Sleep -Seconds 2
           Probar 'Abre word'
           Probar 'Abre el programa que no existe'
+          Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 2
+          # El caso real del usuario: sesion sin pantalla. Se simula con --sin-pantalla,
+          # que apaga la captura y deja la escritura por mensajes a la ventana.
+          Probar 'Abre el bloc de notas y escribe Prueba chingona' '--sin-pantalla'
           Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
           Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
       - name: Guardar las capturas
