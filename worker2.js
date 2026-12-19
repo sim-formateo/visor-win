@@ -77,6 +77,10 @@ export default {
         const o = await juntar(kv, id);
         if (!o) continue;
         if (o.status === "queued" && now - Number(o.created || 0) > 600000) continue;
+        if (o.status === "queued" && now - Number(o.created || 0) > 60000) {
+          o.status = "vencida";
+          o.steps = (o.steps || []).concat([{ n: 0, text: "venció sin entregarse: la máquina no la recogió en un minuto", status: "error", at: now }]);
+        }
         orders.push(o);
       }
       return json({ agents, orders, now });
@@ -165,6 +169,16 @@ function planificar(texto) {
         ord.pasos = pasos;
         ord.action = "plan";
       }
+      // Si la maquina no da senal, la orden nace sabiendo que no hay a quien entregarla.
+      try {
+        const est = await estado(env);
+        const maq = (est.agents || {})[ag] || null;
+        const viva = maq && Date.now() - Number(maq.last || 0) < 180000;
+        if (!viva) {
+          ord.status = "vencida";
+          ord.steps = [{ n: 0, text: "no se entregó: la máquina está sin conexión", status: "error", at: Date.now() }];
+        }
+      } catch (e) { }
       await kv.put("ord:" + id, JSON.stringify(ord), { expirationTtl: 21600 });
       const prev = (await kv.get("ultimas", "json")) || [];
       await kv.put("ultimas", JSON.stringify([id, ...prev].slice(0, 6)));
