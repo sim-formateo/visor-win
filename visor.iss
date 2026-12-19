@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.1.6"
+#define MyAppVersion "2.1.7"
 
 [Setup]
 AppName={#MyAppName}
@@ -118,7 +118,7 @@ begin
   Lanzo := Lanzar(Sch, '/Delete /TN "Visor consola 2min" /F', C1);
   Anotar('borrar tarea consola 2min: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
 
-  Args := '/Create /TN "Visor consola 2min" /TR "\"' + Exe + '\" --consola" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /F';
+  Args := '/Create /TN "Visor consola 2min" /TR "\"' + Exe + '\" --consola" /SC MINUTE /MO 10 /RU SYSTEM /RL HIGHEST /F';
   Lanzo := Lanzar(Sch, Args, C2);
   Anotar('crear tarea consola 2min: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C2));
 

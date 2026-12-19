@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.6")]
+[assembly: System.Reflection.AssemblyVersion("2.1.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -310,11 +310,11 @@ namespace Visor
                 }
                 else
                 {
-                    AnotarConsola(sello + " sesion " + si.SessionId + " estado " + NombreEstado(si.State) + " usuario " + usuario + " sin accion");
                 }
             }
             WTSFreeMemory(info);
-            if (desconectadas == 0) AnotarConsola(sello + " ninguna sesion desconectada");
+            // Si no hubo nada que hacer, no se escribe: cada linea cuesta una
+            // escritura en KV y el cupo diario es de 1,000.
         }
 
         static string NombreEstado(int e)
@@ -489,6 +489,9 @@ namespace Visor
             if (W != null) W.CambiarEstado(t);
         }
 
+        static int fallos = 0;
+        public static bool Actualizando = false;
+
         static void Bucle()
         {
             string os = NombreWindows();
@@ -502,7 +505,7 @@ namespace Visor
                     if (W != null) W.CambiarSesion(sesionActual);
                     string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
-                    Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
+                    if (!Actualizando) Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
                     Dictionary<string, object> d = Json(resp);
                     object o;
                     if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
@@ -525,9 +528,15 @@ namespace Visor
                 }
                 catch (Exception e)
                 {
-                    Estado("sin conexion: " + Corto(e.Message));
-                    Anotar("poll fallo: " + e.Message);
+                    fallos++;
+                    if (!Actualizando) Estado("sin conexión con el portal; reintentando");
+                    if (fallos == 3 && W != null) W.CambiarEstado("sin conexión temporal: reintentando");
+                    if (fallos % 12 == 0) Anotar("poll fallo " + fallos + " veces: " + e.Message);
+                    Thread.Sleep(Math.Min(60000, 5000 * fallos));
+                    continue;
                 }
+                if (fallos > 0 && W != null) W.CambiarEstado("");
+                fallos = 0;
                 Thread.Sleep(5000);
             }
         }
@@ -1434,6 +1443,7 @@ namespace Visor
                             {
                                 tramo = t;
                                 AnotarConsola("actualizacion: descarga " + (t * 25) + "% (" + hecho + " de " + total + " bytes)");
+                                Estado("descargando actualización: " + (t * 25) + "%");
                             }
                         }
                     }
@@ -1498,6 +1508,7 @@ namespace Visor
                     AnotarConsola("actualizacion: " + detalle + " - no se toca nada");
                     return "error";
                 }
+                Estado("validando la descarga (hash)");
                 string h = HashArchivo(destino);
                 if (r.sha256.Length > 0 && h != r.sha256)
                 {
@@ -1544,6 +1555,7 @@ namespace Visor
                     System.Diagnostics.Process.Start(psi);
                 }
                 catch (Exception e) { Anotar("no pude armar el volver.cmd: " + e.Message); }
+                Estado("instalando v" + r.version + ", el visor se cierra y vuelve solo");
                 detalle = "v" + r.version + " verificada y respaldada (respaldo " + Path.GetFileName(respaldo) + ")";
                 instalador = destino;
                 return "listo";
@@ -1557,13 +1569,26 @@ namespace Visor
 
         static void LanzarInstalador(string instalador, string detalle)
         {
+            // El instalador pide permisos de administrador (los necesita para las tareas
+            // del sistema). Se lanza pidiendo ese permiso a proposito: si Windows no lo
+            // concede, el agente se queda vivo en su version y lo dice, en vez de cerrarse
+            // y volver a abrir la misma version como si nada.
             try
             {
-                AnotarConsola("actualizacion: " + detalle + ". Cierro e instalo en silencio.");
-                System.Diagnostics.Process.Start(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
+                AnotarConsola("actualizacion: " + detalle + ". Pido permiso de administrador para instalar.");
+                Estado("pidiendo permiso de administrador para instalar");
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                System.Diagnostics.Process.Start(psi);
                 Thread.Sleep(1500);
             }
-            catch (Exception e) { Anotar("no pude lanzar el instalador: " + e.Message); }
+            catch (Exception e)
+            {
+                Anotar("no se pudo lanzar el instalador: " + e.Message);
+                Estado("no pude actualizar: no se dio el permiso de administrador");
+                return;
+            }
             Environment.Exit(0);
         }
 
@@ -1586,6 +1611,34 @@ namespace Visor
             }
         }
 
+        static int forzando = 0;
+
+        // Buscar actualizacion cuando lo pide la persona, no cuando toca.
+        // Forzar es saltarse la espera, nunca la verificacion del hash.
+        public static void ForzarActualizacion()
+        {
+            if (Interlocked.CompareExchange(ref forzando, 1, 0) != 0) { Estado("ya estoy buscando actualización"); return; }
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Actualizando = true;
+                    Estado("buscando actualización");
+                    AnotarConsola("actualizacion: pedida desde la ventana");
+                    string detalle, instalador;
+                    string res = ActualizarAhora(true, null, out detalle, out instalador);
+                    if (res != "listo") Actualizando = false;
+                    if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
+                    else if (res == "al_dia") Estado("ya estás al día");
+                    else Estado("no pude actualizar: " + detalle);
+                }
+                catch (Exception e) { Estado("no pude actualizar: " + e.Message); }
+                finally { Interlocked.Exchange(ref forzando, 0); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         static void Vigilante()
         {
             Thread.Sleep(45000);
@@ -1596,13 +1649,21 @@ namespace Visor
                     if (!Ocupado && !Pausado)
                     {
                         string detalle, instalador;
+                        Actualizando = true;
                         string res = ActualizarAhora(true, null, out detalle, out instalador);
+                        if (res != "listo") Actualizando = false;
                         if (res == "listo") LanzarInstalador(instalador, detalle);
                         else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
                     }
+                    else
+                    {
+                        // Ocupado o en pausa: no se pierde la ventana, se reintenta en 5 minutos.
+                        Thread.Sleep(5 * 60 * 1000);
+                        continue;
+                    }
                 }
                 catch (Exception e) { Anotar("revision de version fallo: " + e.Message); }
-                Thread.Sleep(6 * 60 * 60 * 1000);
+                Thread.Sleep(60 * 60 * 1000);
             }
         }
 
@@ -2548,6 +2609,20 @@ namespace Visor
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 
+            Button actualizar = new Button();
+            actualizar.Text = "Actualizar";
+            actualizar.Location = new Point(260, 172);
+            actualizar.Size = new Size(140, 34);
+            actualizar.FlatStyle = FlatStyle.Flat;
+            actualizar.FlatAppearance.BorderSize = 0;
+            actualizar.BackColor = Color.FromArgb(44, 52, 70);
+            actualizar.ForeColor = Color.FromArgb(230, 238, 250);
+            actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
+            actualizar.Cursor = Cursors.Hand;
+            using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
+            actualizar.Click += new EventHandler(BuscarActualizacion);
+            Controls.Add(actualizar);
+
             Label equis = new Label();
             equis.Text = "\u2715";
             equis.Font = new Font("Segoe UI", 11f);
@@ -2664,9 +2739,16 @@ namespace Visor
                 }
                 linea.Text = t;
                 if (t.StartsWith("conectado")) linea.ForeColor = Color.FromArgb(95, 227, 161);
-                else linea.ForeColor = Color.FromArgb(255, 180, 180);
+                else if (t.StartsWith("sin conexión") || t.StartsWith("no pude")) linea.ForeColor = Color.FromArgb(255, 180, 180);
+                else linea.ForeColor = Color.FromArgb(255, 214, 150);
             }
             catch { }
+        }
+
+        void BuscarActualizacion(object o, EventArgs e)
+        {
+            linea.Text = "buscando actualización";
+            Programa.ForzarActualizacion();
         }
 
         void Pulsar(object o, EventArgs e)
