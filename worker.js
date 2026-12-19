@@ -2,7 +2,9 @@ import { json, getCookie, token, authed, listPrefix, getJSON, COOKIE } from "./l
 import { LOGIN, PORTAL, ICON } from "./ui.js";
 import { rutasAgente } from "./api.js";
 
-const PASS_SHA = "ac3585befd8e9f212b7666902e460162861d1eda32c6e0092ed6d0d5e8de95d1";
+// Version vieja del worker, sin desplegar. El hash de la clave ya no vive en el codigo:
+// el worker del portal lo lee del secreto PASS_SHA.
+const PASS_SHA = "";
 
 export default {
   async fetch(req, env) {
