@@ -164,8 +164,10 @@ jobs:
           Get-Process ApplicationFrameHost -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
           Start-Sleep -Seconds 3
           # Un aviso de verdad: una ventana con su boton Aceptar.
-          Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show("aviso de prueba","Visor")'
-          Start-Sleep -Seconds 6
+          # Un aviso de verdad, con su ventana propia y su boton Aceptar, forzado al
+          # frente. El script vive en el repositorio para no romper el YAML con comillas.
+          Start-Process -FilePath powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','.github\aviso.ps1'
+          Start-Sleep -Seconds 7
           # La tercera depende de que el aviso esté de verdad en pantalla: se intenta
           # hasta dos veces antes de darla por fallada, para no confundir una carrera
           # de la prueba con un fallo del agente.
@@ -182,6 +184,15 @@ jobs:
           Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Visor' } | ForEach-Object { try { $_.Kill() } catch {} }
           Copy-Item (Join-Path $env:TEMP 'objetivo-*.jpg') . -ErrorAction SilentlyContinue
           Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Format-List Name,Length
+          # Las capturas tambien al portal, para poder verlas desde fuera del runner.
+          $k = 0
+          Get-ChildItem objetivo-*.jpg -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+            $k++
+            try {
+              Invoke-RestMethod -Uri "https://portal.14saa1.workers.dev/a/cap/ci:$k" -Method Post -InFile $_.FullName -ContentType 'image/jpeg' | Out-Null
+              Write-Host "captura subida al portal: ci:$k ($($_.Name), $($_.Length) bytes)"
+            } catch { Write-Host "no pude subir $($_.Name): $($_.Exception.Message)" }
+          }
           if (-not $todo) { throw "alguna de las tres ordenes no paso: no se publica" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
