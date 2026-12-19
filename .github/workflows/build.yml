@@ -265,6 +265,31 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el paso estado_ollama no corre por el ejecutor de ordenes o no dice archivo, 11434 y version" }
 
+      - name: Probar el verbo traer modelo (lista cerrada, sin repetir, y rojo sin Ollama)
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-traer-modelo.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-traer-modelo' -PassThru
+          if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch {} ; throw "la prueba de traer modelo se colgo" }
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-traer-modelo.txt" }
+          "### Traer modelo" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el verbo traer modelo no cumple: lista cerrada, no repetir, tope propio o rojo sin Ollama" }
+
+      - name: Probar la regla de oro con pasos de lectura
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-regla-oro.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-regla-oro' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-regla-oro.txt" }
+          "### Regla de oro" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la regla de oro no decide bien: una orden que solo mira tiene que poder salir en verde" }
+
       - name: Ensenar la lista de instaladores permitidos
         timeout-minutes: 2
         shell: pwsh

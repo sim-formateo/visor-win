@@ -71,11 +71,18 @@ namespace Visor
         // Baja el modelo. Es un comando fijo: no se le pasa nada que venga del portal.
         internal static bool OllamaBajarModelo(out string error, out long ms)
         {
+            return OllamaBajarModelo(ModeloOllama, 55 * 60 * 1000, out error, out ms);
+        }
+
+        // El mismo pull, con nombre ya validado y tope propio. El de 3.2 GB no cabe en 45 min
+        // en una conexion lenta, y cuando se cumple el tope la linea dice que proceso sigue vivo.
+        internal static bool OllamaBajarModelo(string nombre, int topeMs, out string error, out long ms)
+        {
             error = ""; ms = 0;
             DateTime t0 = DateTime.Now;
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(RutaOllamaExe(), "pull " + ModeloOllama);
+                ProcessStartInfo psi = new ProcessStartInfo(RutaOllamaExe(), "pull " + nombre);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -90,11 +97,16 @@ namespace Visor
                     p.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) salida.AppendLine(e.Data); };
                     p.BeginOutputReadLine();
                     p.BeginErrorReadLine();
-                    if (!p.WaitForExit(45 * 60 * 1000))
+                    if (!p.WaitForExit(topeMs))
                     {
+                        string cual = "";
+                        try { cual = p.ProcessName; } catch { }
+                        bool sigue = false;
+                        try { sigue = !p.HasExited; } catch { }
                         try { p.Kill(); } catch { }
                         ms = (long)(DateTime.Now - t0).TotalMilliseconds;
-                        error = "la descarga del modelo no terminó en 45 minutos";
+                        error = "la descarga de " + nombre + " no terminó en " + (topeMs / 60000) + " minutos y la solté" +
+                            (sigue ? "; el proceso " + cual + " seguía corriendo" : "; el proceso ya no estaba corriendo");
                         return false;
                     }
                     ms = (long)(DateTime.Now - t0).TotalMilliseconds;
@@ -213,6 +225,178 @@ namespace Visor
         }
 
         // El estado, para una orden que solo quiere saber si Ollama quedó. Sin instalar nada.
+
+        // ---------- traer el modelo ----------
+        // Lista cerrada y compilada. El nombre no viene del portal a la linea de comandos:
+        // se compara con esta constante y si no es exactamente, no se toca nada.
+
+        internal static bool ModeloPermitido(string nombre)
+        {
+            if (nombre == null) return false;
+            return nombre.Trim() == ModeloOllama;
+        }
+
+        // ¿Ya esta en la lista de ollama? Se compara el nombre tal cual, sin adivinar etiquetas.
+        internal static bool YaEstaEnLista(string nombre, string listado)
+        {
+            return NombreEnLista(nombre, listado);
+        }
+
+        static string[] CamposDeLinea(string linea)
+        {
+            return (linea ?? "").Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        internal static bool NombreEnLista(string nombre, string listado)
+        {
+            if (nombre == null || listado == null) return false;
+            string[] lineas = listado.Split(new char[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lineas.Length; i++)
+            {
+                string[] campos = CamposDeLinea(lineas[i]);
+                if (campos.Length > 0 && campos[0] == nombre.Trim()) return true;
+            }
+            return false;
+        }
+
+        // El tamano que reporta "ollama list" para ese modelo (por ejemplo "3.2 GB").
+        internal static string TamanoEnLista(string nombre, string listado)
+        {
+            if (nombre == null || listado == null) return "";
+            string[] lineas = listado.Split(new char[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lineas.Length; i++)
+            {
+                string[] campos = CamposDeLinea(lineas[i]);
+                if (campos.Length < 2 || campos[0] != nombre.Trim()) continue;
+                for (int k = 1; k + 1 < campos.Length; k++)
+                {
+                    string u = campos[k + 1].ToUpperInvariant();
+                    if (u == "GB" || u == "MB" || u == "KB" || u == "B") return campos[k] + " " + campos[k + 1];
+                }
+            }
+            return "";
+        }
+
+        // Corre ollama con argumentos fijos. Nada de lo que venga del portal llega aqui.
+        internal static bool CorrerOllama(string argumentos, int topeMs, out string salida, out string error)
+        {
+            salida = ""; error = "";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(RutaOllamaExe(), argumentos);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    StringBuilder sb = new StringBuilder();
+                    p.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) sb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) sb.AppendLine(e.Data); };
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(topeMs))
+                    {
+                        string cual = "";
+                        try { cual = p.ProcessName; } catch { }
+                        bool sigue = false;
+                        try { sigue = !p.HasExited; } catch { }
+                        try { p.Kill(); } catch { }
+                        salida = sb.ToString().Trim();
+                        error = "ollama " + argumentos + " no terminó en " + (topeMs / 1000) + " s; lo solté" +
+                            (sigue ? "; el proceso " + cual + " seguía corriendo" : "; el proceso ya no estaba corriendo");
+                        return false;
+                    }
+                    salida = sb.ToString().Trim();
+                    if (p.ExitCode != 0)
+                    {
+                        error = "ollama " + argumentos + " falló (código " + p.ExitCode + "): " + (salida.Length == 0 ? "no dijo nada" : Corto(salida));
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                error = "no pude correr ollama: " + Corto(e.Message) + ". ¿Está instalado Ollama en esta máquina?";
+                return false;
+            }
+        }
+
+        // La prueba de que el modelo no solo esta en la lista: que conteste. Prompt fijo.
+        internal static bool ModeloResponde(string nombre, out string detalle)
+        {
+            detalle = "";
+            DateTime t0 = DateTime.Now;
+            try
+            {
+                string cuerpo = "{\"model\":\"" + nombre + "\",\"prompt\":\"Responde solo con la palabra OK.\",\"stream\":false,\"options\":{\"num_predict\":8}}";
+                byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+                System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/generate");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = 300000;
+                req.ReadWriteTimeout = 300000;
+                req.ContentLength = datos.Length;
+                using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+                using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    string resp = sr.ReadToEnd();
+                    Dictionary<string, object> d = Json(resp);
+                    string texto = d == null ? "" : Str(d, "response").Trim();
+                    double seg = (DateTime.Now - t0).TotalSeconds;
+                    if (texto.Length == 0) { detalle = "contestó vacío"; return false; }
+                    if (texto.Length > 60) texto = texto.Substring(0, 60);
+                    detalle = "contestó \"" + texto.Replace("\n", " ").Replace("\r", " ") + "\" en " + seg.ToString("0.0") + " s";
+                    return true;
+                }
+            }
+            catch (Exception e) { detalle = "no contestó: " + Corto(e.Message); return false; }
+        }
+
+        // El verbo "traer modelo": comprobar, no repetir, bajar, verificar que responde.
+        // Si cualquiera de esas cosas no se cumple, se lanza y la orden sale en rojo.
+        internal static string TraerModelo(string nombre)
+        {
+            if (!ModeloPermitido(nombre))
+                throw new Exception("ese modelo no está en la lista cerrada: solo " + ModeloOllama + ". No bajé nada");
+
+            string listado, err;
+            if (!CorrerOllama("list", 30000, out listado, out err))
+                throw new Exception("no pude preguntar qué modelos hay: " + err);
+
+            if (YaEstaEnLista(nombre, listado))
+            {
+                string tam0 = TamanoEnLista(nombre, listado);
+                string prueba0;
+                if (!ModeloResponde(nombre, out prueba0))
+                    throw new Exception("el modelo ya estaba (" + (tam0.Length == 0 ? "sin tamaño en la lista" : tam0) + ") pero no responde: " + prueba0);
+                return "ya estaba: " + nombre.Trim() + " (" + (tam0.Length == 0 ? "sin tamaño en la lista" : tam0) + "); no lo bajo otra vez; " + prueba0;
+            }
+
+            DateTime t0 = DateTime.Now;
+            long ms;
+            if (!OllamaBajarModelo(nombre.Trim(), 1500 * 1000, out err, out ms))
+                throw new Exception("no quedó el modelo: " + err);
+            long seg = (long)(DateTime.Now - t0).TotalSeconds;
+
+            // Verificacion obligatoria: la lista lo muestra con tamano Y responde.
+            string listado2;
+            if (!CorrerOllama("list", 30000, out listado2, out err))
+                throw new Exception("el modelo bajó pero no pude comprobar la lista: " + err);
+            string tam = TamanoEnLista(nombre, listado2);
+            if (tam.Length == 0)
+                throw new Exception("el modelo bajó pero \"ollama list\" no lo muestra con tamaño: no lo doy por bueno");
+
+            string prueba;
+            if (!ModeloResponde(nombre, out prueba))
+                throw new Exception("el modelo está en la lista (" + tam + ") pero no responde: " + prueba);
+
+            AnotarConsola("modelo " + nombre.Trim() + " listo en " + seg + " s, tamaño " + tam);
+            return "modelo " + nombre.Trim() + " listo en " + seg + " s; tamaño " + tam + "; " + prueba;
+        }
+
         internal static string EstadoOllama()
         {
             string exe = "";
@@ -353,6 +537,135 @@ namespace Visor
 
             sb.AppendLine(fallos == 0 ? "PRUEBA ESTADO OLLAMA OK" : ("PRUEBA ESTADO OLLAMA FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-estado-ollama.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Prueba del verbo "traer modelo". En el runner no hay Ollama, asi que lo que se
+        // prueba aqui es: la lista cerrada, que no repita lo que ya esta, el presupuesto,
+        // que sin Ollama falle con motivo (rojo de verdad) y que el paso exista en el ejecutor.
+        internal static int PruebaTraerModelo()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA TRAER MODELO " + DateTime.Now.ToString("s"));
+
+            // 1) Lista cerrada.
+            string[] siPermitidos = new string[] { "qwen2.5vl:3b", "  qwen2.5vl:3b  " };
+            for (int i = 0; i < siPermitidos.Length; i++)
+            {
+                bool ok = ModeloPermitido(siPermitidos[i]);
+                sb.AppendLine((ok ? "ok   " : "FALLO") + "  permitido \"" + siPermitidos[i] + "\"");
+                if (!ok) fallos++;
+            }
+            string[] noPermitidos = new string[] { "", "llama3", "qwen2.5vl", "qwen2.5vl:7b", "Qwen2.5VL:3B", "qwen2.5vl:3b extra", "qwen2.5vl:3b\r\nrm -rf /" };
+            for (int i = 0; i < noPermitidos.Length; i++)
+            {
+                bool ok = !ModeloPermitido(noPermitidos[i]);
+                sb.AppendLine((ok ? "ok   " : "FALLO") + "  rechazado \"" + noPermitidos[i].Replace("\r", "").Replace("\n", " ") + "\"");
+                if (!ok) fallos++;
+            }
+
+            // 2) Ya esta en la lista: no se vuelve a bajar.
+            string listado = "NAME\tID\tSIZE\tMODIFIED\nqwen2.5vl:3b\ta1b2c3\t3.2 GB\t2 hours ago\n";
+            bool ya = YaEstaEnLista("qwen2.5vl:3b", listado);
+            sb.AppendLine((ya ? "ok   " : "FALLO") + "  ya esta en la lista -> no se baja otra vez");
+            if (!ya) fallos++;
+            bool otro = YaEstaEnLista("qwen2.5vl:7b", listado);
+            sb.AppendLine((!otro ? "ok   " : "FALLO") + "  otro modelo no cuenta como que ya esta");
+            if (otro) fallos++;
+            bool vacio = YaEstaEnLista("qwen2.5vl:3b", "");
+            sb.AppendLine((!vacio ? "ok   " : "FALLO") + "  lista vacia no cuenta como que ya esta");
+            if (vacio) fallos++;
+
+            // 3) El tamano se lee de la lista, que es parte de la verificacion.
+            string tam = TamanoEnLista("qwen2.5vl:3b", listado);
+            bool okTam = (tam == "3.2 GB");
+            sb.AppendLine((okTam ? "ok   " : "FALLO") + "  tamaño en la lista: \"" + tam + "\" (esperaba \"3.2 GB\")");
+            if (!okTam) fallos++;
+
+            // 4) Presupuesto propio del verbo.
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["id"] = "tope-traer";
+            object[] pasos = new object[1];
+            Dictionary<string, object> p1 = new Dictionary<string, object>();
+            p1["tipo"] = "traer_modelo";
+            p1["modelo"] = ModeloOllama;
+            pasos[0] = p1;
+            o["pasos"] = pasos;
+            int tope = TopeDeOrden(o);
+            bool okTope = (tope == 1800);
+            sb.AppendLine((okTope ? "ok   " : "FALLO") + "  tope de traer modelo: " + tope + " s (esperaba 1800)");
+            if (!okTope) fallos++;
+
+            // 5) Un nombre que no esta en la lista se rechaza antes de tocar nada.
+            try
+            {
+                TraerModelo("llama3");
+                sb.AppendLine("FALLO  acepto un modelo que no esta en la lista");
+                fallos++;
+            }
+            catch (Exception e)
+            {
+                bool dice = e.Message.Contains("lista cerrada");
+                sb.AppendLine((dice ? "ok   " : "FALLO") + "  rechaza llama3: " + e.Message);
+                if (!dice) fallos++;
+            }
+
+            // 6) Sin Ollama, el verbo tiene que fallar con motivo (rojo, no verde).
+            string exeP = "";
+            try { exeP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+            bool hayOllama = exeP.Length > 0 && File.Exists(exeP);
+            try
+            {
+                string r = TraerModelo(ModeloOllama);
+                if (hayOllama) sb.AppendLine("ok   hay Ollama en esta maquina: " + r);
+                else { sb.AppendLine("FALLO  sin Ollama dijo que si: " + r); fallos++; }
+            }
+            catch (Exception e)
+            {
+                if (hayOllama) sb.AppendLine("AVISO hay Ollama y el verbo se detuvo: " + e.Message);
+                else
+                {
+                    bool dice = e.Message.ToLower().Contains("ollama");
+                    sb.AppendLine((dice ? "ok   " : "FALLO") + "  sin Ollama se detiene con motivo: " + e.Message);
+                    if (!dice) fallos++;
+                }
+            }
+
+            // 7) El paso existe en el ejecutor: la orden corre y su linea queda en plan.txt.
+            string plan = Path.Combine(Carpeta, "plan.txt");
+            try { if (File.Exists(plan)) File.Delete(plan); } catch { }
+            try
+            {
+                Dictionary<string, object> orden = new Dictionary<string, object>();
+                orden["id"] = "local";
+                object[] ps = new object[1];
+                Dictionary<string, object> q = new Dictionary<string, object>();
+                q["tipo"] = "traer_modelo";
+                q["modelo"] = ModeloOllama;
+                ps[0] = q;
+                orden["pasos"] = ps;
+                Plan(orden);
+                string txt = File.Exists(plan) ? File.ReadAllText(plan) : "";
+                bool corrio = txt.Contains("traer_modelo -> ");
+                bool conocido = !txt.Contains("paso desconocido");
+                sb.AppendLine((corrio ? "ok   " : "FALLO") + "  la orden con el paso traer_modelo corrio por el ejecutor");
+                sb.AppendLine((conocido ? "ok   " : "FALLO") + "  el ejecutor conoce el paso (no dice paso desconocido)");
+                if (!corrio) fallos++;
+                if (!conocido) fallos++;
+                if (!hayOllama)
+                {
+                    bool rojo = txt.Contains("FALLO:");
+                    sb.AppendLine((rojo ? "ok   " : "FALLO") + "  sin Ollama el paso sale en rojo, no en verde");
+                    if (!rojo) fallos++;
+                }
+                sb.AppendLine("plan.txt: " + txt.Replace("\r", "").Replace("\n", " | ").Trim());
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  la orden con traer_modelo reviento: " + e.Message); fallos++; }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA TRAER MODELO OK" : ("PRUEBA TRAER MODELO FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-traer-modelo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
             return fallos == 0 ? 0 : 1;
         }

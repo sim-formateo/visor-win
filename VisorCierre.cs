@@ -121,6 +121,11 @@ namespace Visor
                     if (pd == null) continue;
                     string t = Str(pd, "tipo");
                     if (t == "instalar") return 900;   // 15 minutos: descarga, huella, instalación y comprobación
+                    // El modelo de visión son 3.2 GB. En su máquina el instalador de Ollama
+                    // bajó 2 GB en 65 s (~32 MB/s), así que 3.2 GB son ~100 s. 1800 s cubre
+                    // hasta 2 MB/s sostenidos, dieciséis veces menos de lo medido, y deja
+                    // margen para la primera carga del modelo y la prueba de que responde.
+                    if (t == "traer_modelo") return 1800;
                     if (t == "office_escribir") { if (tope < 300) tope = 300; }
                 }
             }
@@ -209,10 +214,23 @@ namespace Visor
             {
                 if (hilo.Join(topeSegundos * 1000)) return;
                 Anotar("orden " + idOrden + ": se pasó de " + topeSegundos + " s, la suelto");
+                // Si el proceso que estaba trabajando sigue vivo, se dice con su nombre. "Se atoró"
+                // no sirve: puede ser una descarga larga que iba bien.
+                string vivos = "";
+                string[] nombres = new string[] { "ollama", "OllamaSetup", "msiexec", "setup" };
+                for (int i = 0; i < nombres.Length; i++)
+                {
+                    try
+                    {
+                        System.Diagnostics.Process[] ps = System.Diagnostics.Process.GetProcessesByName(nombres[i]);
+                        for (int k = 0; k < ps.Length; k++) vivos += (vivos.Length > 0 ? ", " : "") + ps[k].ProcessName;
+                    }
+                    catch { }
+                }
                 try
                 {
-                    Paso(idOrden, 0, 1, "Me pasé de " + topeSegundos + " s y la orden quedó atorada, así que la suelto para que la máquina siga viendo. " +
-                        "Casi siempre es un cuadro del programa esperando que alguien lo conteste.", "error", true, null);
+                    Paso(idOrden, 0, 1, "Me pasé de " + topeSegundos + " s y la suelto para que la máquina siga viendo. " +
+                        (vivos.Length > 0 ? "El proceso " + vivos + " seguía corriendo cuando la solté." : "No encontré ningún proceso de instalación o descarga corriendo."), "error", true, null);
                 }
                 catch { }
                 Ocupado = false;

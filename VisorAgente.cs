@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.23")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.23")]
+[assembly: System.Reflection.AssemblyVersion("2.3.24")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.24")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -93,6 +93,8 @@ namespace Visor
             bool pruebaOllama = false;
             bool pruebaTope = false;
             bool pruebaEstadoOllama = false;
+            bool pruebaTraerModelo = false;
+            bool pruebaReglaOro = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -133,6 +135,8 @@ namespace Visor
                     if (args[i] == "--prueba-ollama") { pruebaOllama = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) accionOllama = args[i + 1]; }
                     if (args[i] == "--prueba-tope") { pruebaTope = true; }
                     if (args[i] == "--prueba-estado-ollama") { pruebaEstadoOllama = true; }
+                    if (args[i] == "--prueba-traer-modelo") { pruebaTraerModelo = true; }
+                    if (args[i] == "--prueba-regla-oro") { pruebaReglaOro = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -176,6 +180,8 @@ namespace Visor
                 if (pruebaOllama) { Environment.Exit(PruebaOllama(accionOllama)); return; }
                 if (pruebaTope) { Environment.Exit(PruebaTope()); return; }
                 if (pruebaEstadoOllama) { Environment.Exit(PruebaEstadoOllama()); return; }
+                if (pruebaTraerModelo) { Environment.Exit(PruebaTraerModelo()); return; }
+                if (pruebaReglaOro) { Environment.Exit(PruebaReglaOro()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -1899,6 +1905,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 return;
             }
             int total = pasos.Length;
+            bool lecturaConDato = false;
             vivoSalaPlan = Str(orden, "sala");
             vivoSeqPlan = 0;
             CuadroPlan();
@@ -1933,8 +1940,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), Str(p, "texto"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
+                    else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
                     else if (tipo == "esperar") { int ms = Num(p, "ms", 800); Thread.Sleep(ms); r = "espere " + ms + " ms"; }
                     else { ok = false; r = "paso desconocido: " + tipo; }
+                    // Un paso de lectura que trae dato es su propia comprobacion: lo que trajo
+                    // ES la respuesta. Sin esto, toda orden que solo mira salia en rojo.
+                    if (ok && EsPasoDeLectura(tipo) && r.Trim().Length > 0) lecturaConDato = true;
                     string verOcr = Str(p, "verificar_con_ocr");
                     if (ok && (verOcr == "si" || verOcr == "true" || verOcr == "1" || verOcr == "sí"))
                     {
@@ -1973,16 +1984,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // Regla de oro: si la orden pedia algo mas que los pasos que traia el plan, y
                 // ningun paso comprueba el resultado, esto NO es un "listo". Es un "hice lo que
                 // me dijeron y no se si la orden quedo hecha", y eso se reporta como error.
-                bool verifica = false;
-                for (int k = 0; k < pasos.Length; k++)
-                {
-                    Dictionary<string, object> pk = pasos[k] as Dictionary<string, object>;
-                    if (pk == null) continue;
-                    string tk = Str(pk, "tipo");
-                    if (tk == "leer_ocr" || tk == "office_escribir" || tk == "leer_uia") verifica = true;
-                    string vk = Str(pk, "verificar_con_ocr");
-                    if (vk == "si" || vk == "true" || vk == "1" || vk == "sí") verifica = true;
-                }
                 // El objetivo puede venir con varios nombres. Si viene por cualquiera de ellos,
                 // la orden pide algo mas que los pasos y hay que exigir verificacion.
                 string objetivoOrden = Str(orden, "objetivo");
@@ -1996,22 +1997,87 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     string mv = Str(orden, marcas[k]);
                     if (mv.Length > 0 && mv != "false" && mv != "no" && mv != "0") quedaTrabajo = true;
                 }
-                // Un ultimo paso que se comprueba solo (cerrar, escribir por automatizacion,
-                // leer) vale como verificacion. Abrir no: abrir no dice que la orden quedo hecha.
-                bool ultimoSeComprueba = false;
-                if (pasos.Length > 0)
-                {
-                    Dictionary<string, object> pu = pasos[pasos.Length - 1] as Dictionary<string, object>;
-                    string tu = pu == null ? "" : Str(pu, "tipo");
-                    string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "leer_ocr", "leer_uia", "uia_escribir" };
-                    for (int k = 0; k < seComprueban.Length; k++) if (tu == seComprueban[k]) ultimoSeComprueba = true;
-                }
-                if ((objetivoOrden.Length > 0 && !verifica && !ultimoSeComprueba) || quedaTrabajo)
+                if (!OrdenVerificada(pasos, lecturaConDato, objetivoOrden, quedaTrabajo))
                     Paso(id, total + 1, total + 1, "Hice los " + total + " pasos del plan, pero no comprobé que la orden completa quedara hecha: el plan no trae cómo verificarlo. No la doy por buena.", "error", true, jpg != null ? id + ":" + (total + 1) : null);
                 else
                     Paso(id, total + 1, total + 1, "Listo: " + total + " pasos ejecutados", "ok", true, jpg != null ? id + ":" + (total + 1) : null);
             }
             vivoSalaPlan = null;
+        }
+
+        // La regla de oro, en una sola funcion para poder probarla sin portal: la orden solo
+        // se da por buena si algo comprobo el resultado. Un paso de lectura que trajo dato
+        // cuenta como comprobacion; abrir no, porque abrir no dice que la orden quedo hecha.
+        internal static bool OrdenVerificada(object[] pasos, bool lecturaConDato, string objetivoOrden, bool quedaTrabajo)
+        {
+            if (quedaTrabajo) return false;
+            bool verifica = lecturaConDato;
+            if (pasos != null)
+            {
+                for (int k = 0; k < pasos.Length; k++)
+                {
+                    Dictionary<string, object> pk = pasos[k] as Dictionary<string, object>;
+                    if (pk == null) continue;
+                    string tk = Str(pk, "tipo");
+                    if (tk == "leer_ocr" || tk == "office_escribir" || tk == "leer_uia") verifica = true;
+                    string vk = Str(pk, "verificar_con_ocr");
+                    if (vk == "si" || vk == "true" || vk == "1" || vk == "sí") verifica = true;
+                }
+                bool ultimoSeComprueba = false;
+                Dictionary<string, object> pu = pasos[pasos.Length - 1] as Dictionary<string, object>;
+                string tu = pu == null ? "" : Str(pu, "tipo");
+                string[] seComprueban = new string[] { "cerrar_app", "cerrar_ventana", "minimizar_todo", "minimizar_app", "maximizar", "office_escribir", "leer_ocr", "leer_uia", "uia_escribir", "estado_ollama", "traer_modelo" };
+                for (int k = 0; k < seComprueban.Length; k++) if (tu == seComprueban[k]) ultimoSeComprueba = true;
+                if (ultimoSeComprueba) verifica = true;
+            }
+            if ((objetivoOrden == null ? "" : objetivoOrden).Length > 0 && !verifica) return false;
+            return true;
+        }
+
+        // Pasos que solo miran y devuelven un dato. Si el dato vino, la lectura es la
+        // comprobacion de la orden: no hace falta otra.
+        internal static bool EsPasoDeLectura(string tipo)
+        {
+            return tipo == "leer_ocr" || tipo == "leer_uia" || tipo == "estado_ollama" || tipo == "equipo";
+        }
+
+
+        // Prueba de la regla de oro, sin portal y sin tocar la pantalla.
+        internal static int PruebaReglaOro()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA REGLA DE ORO " + DateTime.Now.ToString("s"));
+
+            fallos += CasoRegla(sb, "solo leer con dato: verde", true, "estado_ollama", true, "mira si Ollama quedo", false);
+            fallos += CasoRegla(sb, "solo leer sin dato: rojo", false, "estado_ollama", false, "mira si Ollama quedo", false);
+            fallos += CasoRegla(sb, "abrir sin comprobar: rojo", false, "abrir", false, "abre Word", false);
+            fallos += CasoRegla(sb, "cerrar al final: verde", true, "cerrar_app", false, "cierra Word", false);
+            fallos += CasoRegla(sb, "traer modelo: verde", true, "traer_modelo", false, "trae el modelo", false);
+            fallos += CasoRegla(sb, "queda trabajo: rojo aunque lea", false, "leer_ocr", true, "haz la receta", true);
+            fallos += CasoRegla(sb, "sin objetivo: verde", true, "abrir", false, "", false);
+            fallos += CasoRegla(sb, "pasos nulos: rojo", false, null, false, "abre Word", false);
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA REGLA DE ORO OK" : ("PRUEBA REGLA DE ORO FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-regla-oro.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        static int CasoRegla(StringBuilder sb, string nombre, bool esperado, string tipo, bool lecturaConDato, string objetivo, bool quedaTrabajo)
+        {
+            object[] pasos = null;
+            if (tipo != null)
+            {
+                pasos = new object[1];
+                Dictionary<string, object> p = new Dictionary<string, object>();
+                p["tipo"] = tipo;
+                pasos[0] = p;
+            }
+            bool r = OrdenVerificada(pasos, lecturaConDato, objetivo, quedaTrabajo);
+            bool ok = (r == esperado);
+            sb.AppendLine((ok ? "ok   " : "FALLO") + "  " + nombre + " -> " + (r ? "verde" : "rojo") + (ok ? "" : (" (esperaba " + (esperado ? "verde" : "rojo") + ")")));
+            return ok ? 0 : 1;
         }
 
         internal static int Num(Dictionary<string, object> d, string k, int porDefecto)
