@@ -325,6 +325,34 @@ namespace Visor
                 AvisoPoner("listo");
                 return;
             }
+            // Lo que se ejecute tiene que pasar por el mismo cerebro que el telefono: la
+            // orden va al portal y la decide la neurona. Solo si el portal NO contesta se
+            // cae al plan local, y el registro lo dice con todas sus letras.
+            string estado = "", pregunta = "", error = "";
+            bool detenida = false, sinPortal = false;
+            bool ok = OrdenPorPortal(orden, out estado, out detenida, out pregunta, out error, out sinPortal);
+            if (ok && detenida)
+            {
+                EscribirVoz("VOZ detenida por el portal: " + pregunta);
+                AnotarConsola("VOZ detenida por el portal: " + pregunta);
+                AvisoPoner("me detuve");
+                return;
+            }
+            if (ok)
+            {
+                EscribirVoz("VOZ va por el portal (" + (estado.Length > 0 ? estado : "en cola") + ")");
+                AvisoPoner("va por el portal");
+                return;
+            }
+            if (!sinPortal)
+            {
+                EscribirVoz("VOZ no se ejecuto: " + error);
+                AnotarConsola("VOZ no se ejecuto: " + error);
+                AvisoPoner("no se pudo");
+                return;
+            }
+            EscribirVoz("VOZ sin portal: lo decide el Visor solo");
+            AnotarConsola("VOZ sin portal: lo decide el Visor solo");
             Thread h = new Thread(delegate()
             {
                 try
