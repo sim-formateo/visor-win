@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.29")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.29")]
+[assembly: System.Reflection.AssemblyVersion("2.3.30")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.30")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -98,6 +98,7 @@ namespace Visor
             bool pruebaMedirModelo = false;
             bool pruebaDiagnosticoGpu = false;
             bool pruebaRapidez = false;
+            bool pruebaPlanModelo = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -143,6 +144,7 @@ namespace Visor
                     if (args[i] == "--prueba-medir-modelo") { pruebaMedirModelo = true; }
                     if (args[i] == "--prueba-diagnostico-gpu") { pruebaDiagnosticoGpu = true; }
                     if (args[i] == "--prueba-rapidez") { pruebaRapidez = true; }
+                    if (args[i] == "--prueba-plan-modelo") { pruebaPlanModelo = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -191,6 +193,7 @@ namespace Visor
                 if (pruebaMedirModelo) { Environment.Exit(PruebaMedirModelo()); return; }
                 if (pruebaDiagnosticoGpu) { Environment.Exit(PruebaDiagnosticoGpu()); return; }
                 if (pruebaRapidez) { Environment.Exit(PruebaRapidez()); return; }
+                if (pruebaPlanModelo) { Environment.Exit(PruebaPlanModelo()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -1913,6 +1916,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (Modo() == "pasos") objetivo = "";
                 if (!string.IsNullOrEmpty(objetivo))
                 {
+                    // Primero el modelo: elige entre los verbos que existen. Si no puede, o
+                    // devuelve algo que el codigo rechaza, se cae a las reglas y se dice.
+                    string comoPlan = "";
+                    object[] delModelo = null;
+                    try { delModelo = Planificar(objetivo, out comoPlan); }
+                    catch (Exception e) { comoPlan = "el planificador falló (" + Corto(e.Message) + "); se planea con reglas"; }
+                    AnotarConsola("planificador: " + comoPlan);
+                    if (delModelo != null && delModelo.Length > 0)
+                    {
+                        pasos = delModelo;
+                        if (id == "local") AnotarConsola("PLAN DEL MODELO " + comoPlan);
+                    }
+                    else
+                    {
                     string res = "";
                     bool cumplido = false;
                     try
@@ -1932,6 +1949,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     }
                     else AnotarConsola("OBJETIVO " + res);
                     return;
+                    }
                 }
                 Paso(id, 1, 1, "La orden no trae pasos ni objetivo", "error", true, null);
                 return;
@@ -1967,7 +1985,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
                     else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"), id);
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
-                    else if (tipo == "uia_escribir") r = UiaEscribir2(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
+                    else if (tipo == "uia_escribir") r = UiaEscribir2(AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") { ExigirFrente(Str(p, "ventana"), "usar el teclado"); ultimoPasoFondo = 0; r = Teclas(Str(p, "teclas")); }
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
                     else if (tipo == "arrastrar_en") { ExigirFrente(Str(p, "ventana"), "arrastrar con el ratón"); ultimoPasoFondo = 0; r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo")); }
@@ -1977,7 +1995,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
-                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), Str(p, "texto"));
+                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), AplicarFormato(Str(p, "texto"), Str(p, "formato")));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));

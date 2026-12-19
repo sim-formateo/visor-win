@@ -1,0 +1,367 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Windows.Automation;
+
+// Visor - el planificador.
+//
+// La idea, en palabras del usuario: "No estemos programando cada acción que será inviable".
+// El modelo local decide qué pasos hacen falta; el código impone lo que no se negocia.
+//
+// Reparto de responsabilidades, y no se mezcla:
+//   - El modelo elige entre los verbos que YA existen. No inventa verbos ni campos.
+//   - El código valida: verbo de la lista cerrada, campos obligatorios, y que el plan traiga
+//     al menos un paso que compruebe algo. Si no, no se ejecuta.
+//   - El texto que hay que escribir sale del modelo. Las órdenes de formato (mayúsculas,
+//     minúsculas) se aplican como acciones sobre ese texto, no se escriben literales: él lo
+//     corrigió así, "mayúsculas y minúsculas son acciones, no cosas que tiene que escribir".
+//   - Si el modelo no contesta, tarda o devuelve algo inválido, se cae al planificador de
+//     reglas de siempre y la línea lo dice. Nunca un plan a medias.
+namespace Visor
+{
+    static partial class Programa
+    {
+        // Para poder probar el planificador sin modelo: la prueba inyecta una respuesta falsa.
+        internal delegate string LlamarModelo(string prompt);
+
+        // La lista cerrada, con los campos que usa cada verbo. Es la misma que ejecuta el
+        // agente: si algo no esta aqui, el ejecutor tampoco lo sabe hacer.
+        internal static string ListaDeVerbos()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("- abrir: app (nombre del programa)");
+            sb.AppendLine("- receta: id, texto");
+            sb.AppendLine("- uia_pulsar: nombre, ventana");
+            sb.AppendLine("- uia_escribir: texto, campo, ventana, formato (mayusculas|minusculas|primera_mayuscula, opcional)");
+            sb.AppendLine("- teclas: teclas (por ejemplo ctrl+s)");
+            sb.AppendLine("- arrastrar_en: elemento, x1, y1, x2, y2, ventana, modo (opcional)");
+            sb.AppendLine("- leer_uia: ventana");
+            sb.AppendLine("- leer_ocr: ventana");
+            sb.AppendLine("- cerrar_app: app");
+            sb.AppendLine("- cerrar_ventana: (sin campos)");
+            sb.AppendLine("- minimizar_app: app");
+            sb.AppendLine("- minimizar_todo: (sin campos)");
+            sb.AppendLine("- maximizar: (sin campos)");
+            sb.AppendLine("- office_escribir: app, texto, formato (opcional)");
+            sb.AppendLine("- estado_ollama: (sin campos)");
+            sb.AppendLine("- traer_modelo: modelo");
+            sb.AppendLine("- medir_modelo: modelo");
+            sb.AppendLine("- diagnostico_gpu: (sin campos)");
+            sb.AppendLine("- instalar: app");
+            sb.AppendLine("- esperar: ms");
+            return sb.ToString();
+        }
+
+        internal static bool VerboPermitido(string tipo)
+        {
+            string[] verbos = new string[] { "abrir", "receta", "uia_pulsar", "uia_escribir", "teclas", "arrastrar_en",
+                "leer_uia", "leer_ocr", "cerrar_app", "cerrar_ventana", "minimizar_app", "minimizar_todo", "maximizar",
+                "office_escribir", "estado_ollama", "traer_modelo", "medir_modelo", "diagnostico_gpu", "instalar", "esperar" };
+            for (int i = 0; i < verbos.Length; i++) if (verbos[i] == tipo) return true;
+            return false;
+        }
+
+        // Un paso que comprueba el resultado por si mismo.
+        internal static bool PasoQueComprueba(string tipo)
+        {
+            string[] si = new string[] { "leer_uia", "leer_ocr", "cerrar_app", "cerrar_ventana", "minimizar_todo",
+                "minimizar_app", "maximizar", "office_escribir", "uia_escribir", "traer_modelo", "medir_modelo",
+                "diagnostico_gpu", "estado_ollama" };
+            for (int i = 0; i < si.Length; i++) if (si[i] == tipo) return true;
+            return false;
+        }
+
+        // Las ordenes de formato se aplican al texto; no se escriben.
+        internal static string AplicarFormato(string texto, string formato)
+        {
+            if (texto == null) return "";
+            string f = (formato ?? "").Trim().ToLowerInvariant();
+            if (f == "mayusculas" || f == "mayúsculas") return texto.ToUpperInvariant();
+            if (f == "minusculas" || f == "minúsculas") return texto.ToLowerInvariant();
+            if (f == "primera_mayuscula" || f == "primera mayúscula")
+                return texto.Length == 0 ? texto : (texto.Substring(0, 1).ToUpperInvariant() + texto.Substring(1));
+            return texto;
+        }
+
+        // Si el modelo escribio la orden de formato dentro del texto, el plan no sirve.
+        internal static string FormatoEscritoComoTexto(string texto)
+        {
+            if (texto == null) return "";
+            string t = texto.ToLowerInvariant();
+            string[] marcas = new string[] { "en mayúsculas", "en mayusculas", "en minúsculas", "en minusculas",
+                "todo mayúsculas", "todo mayusculas", "con negritas", "en negritas", "en negrita" };
+            for (int i = 0; i < marcas.Length; i++) if (t.Contains(marcas[i])) return marcas[i];
+            return "";
+        }
+
+        // Del texto del modelo se saca el JSON: lo que venga antes o despues se ignora.
+        internal static string ExtraerJson(string texto)
+        {
+            if (texto == null) return "";
+            int a = texto.IndexOf('{');
+            int b = texto.LastIndexOf('}');
+            if (a < 0 || b <= a) return "";
+            return texto.Substring(a, b - a + 1);
+        }
+
+        // La validacion que impone el codigo. Devuelve "" si el plan se puede ejecutar.
+        internal static string RevisarPlan(Dictionary<string, object> plan)
+        {
+            if (plan == null) return "el modelo no devolvió un plan";
+            object o;
+            if (!plan.TryGetValue("pasos", out o) || !(o is System.Collections.IEnumerable) || o is string)
+                return "el plan no trae la lista de pasos";
+            object[] pasos = o as object[];
+            if (pasos == null)
+            {
+                List<object> lista = new List<object>();
+                foreach (object x in (System.Collections.IEnumerable)o) lista.Add(x);
+                pasos = lista.ToArray();
+            }
+            if (pasos.Length == 0) return "el plan viene vacío";
+            if (pasos.Length > 12) return "el plan trae más de 12 pasos; eso no es una orden, es un programa";
+            bool comprueba = false;
+            for (int i = 0; i < pasos.Length; i++)
+            {
+                Dictionary<string, object> p = pasos[i] as Dictionary<string, object>;
+                if (p == null) return "el paso " + (i + 1) + " no es un objeto";
+                string tipo = Str(p, "tipo");
+                if (tipo.Length == 0) return "el paso " + (i + 1) + " no dice qué verbo es";
+                if (!VerboPermitido(tipo)) return "el paso " + (i + 1) + " usa un verbo que no existe en el agente: \"" + tipo + "\"";
+                if (PasoQueComprueba(tipo)) comprueba = true;
+                string falta = CampoQueFalta(tipo, p);
+                if (falta.Length > 0) return "al paso " + (i + 1) + " (" + tipo + ") le falta el campo " + falta;
+                string malo = FormatoEscritoComoTexto(Str(p, "texto"));
+                if (malo.Length > 0)
+                    return "el paso " + (i + 1) + " escribió \"" + malo + "\" dentro del texto: eso es una acción de formato, va en el campo formato";
+            }
+            if (!comprueba) return "ningún paso comprueba el resultado; así la orden no puede darse por buena";
+            return "";
+        }
+
+        internal static string CampoQueFalta(string tipo, Dictionary<string, object> p)
+        {
+            if (tipo == "abrir" || tipo == "cerrar_app" || tipo == "minimizar_app" || tipo == "instalar") return Str(p, "app").Length == 0 ? "app" : "";
+            if (tipo == "teclas") return Str(p, "teclas").Length == 0 ? "teclas" : "";
+            if (tipo == "uia_escribir" || tipo == "office_escribir") return Str(p, "texto").Length == 0 ? "texto" : "";
+            if (tipo == "uia_pulsar") return Str(p, "nombre").Length == 0 ? "nombre" : "";
+            if (tipo == "receta") return Str(p, "id").Length == 0 ? "id" : "";
+            if (tipo == "traer_modelo" || tipo == "medir_modelo") return Str(p, "modelo").Length == 0 ? "modelo" : "";
+            if (tipo == "esperar") return Num(p, "ms", 0) <= 0 ? "ms" : "";
+            return "";
+        }
+
+        internal static string PromptDePlan(string orden, string pantalla)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("Eres el planificador de Visor, un agente que opera Windows.");
+            sb.AppendLine("Recibes una orden en español y devuelves SOLO un JSON, sin explicaciones fuera del JSON.");
+            sb.AppendLine("Formato exacto: {\"pasos\":[{\"tipo\":\"...\",...}],\"porque\":\"una frase\"}");
+            sb.AppendLine("Usa únicamente estos verbos, con estos campos:");
+            sb.Append(ListaDeVerbos());
+            sb.AppendLine("Reglas que no puedes romper:");
+            sb.AppendLine("1. No inventes verbos ni campos.");
+            sb.AppendLine("2. Al menos un paso tiene que comprobar el resultado (leer, cerrar, escribir por automatización, medir).");
+            sb.AppendLine("3. El texto que hay que escribir va en el campo texto, tal cual debe quedar. Si la orden pide mayúsculas o minúsculas, usa el campo formato y no escribas esas palabras dentro del texto.");
+            sb.AppendLine("4. Si la orden no se puede cumplir con estos verbos, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
+            sb.AppendLine();
+            if (!string.IsNullOrEmpty(pantalla)) sb.AppendLine("Lo que hay en pantalla ahora: " + pantalla);
+            sb.AppendLine("Orden del usuario: " + orden);
+            return sb.ToString();
+        }
+
+        // El planificador de verdad: pide el plan al modelo y lo valida. Devuelve null si no
+        // se puede usar, y deja el motivo en como. Quien llama decide caer a reglas.
+        internal static object[] PlanificarConModelo(string orden, string pantalla, LlamarModelo llamar, out string como)
+        {
+            como = "";
+            if (string.IsNullOrEmpty(orden)) { como = "no hay orden que planear"; return null; }
+            string prompt = PromptDePlan(orden, pantalla);
+            string respuesta = "";
+            try { respuesta = llamar(prompt); }
+            catch (Exception e) { como = "el modelo no contestó (" + Corto(e.Message) + "); se planea con reglas"; return null; }
+            if (respuesta == null || respuesta.Trim().Length == 0) { como = "el modelo contestó vacío; se planea con reglas"; return null; }
+
+            string json = ExtraerJson(respuesta);
+            if (json.Length == 0) { como = "el modelo no devolvió JSON; se planea con reglas"; return null; }
+            Dictionary<string, object> plan = null;
+            try { plan = Json(json); } catch { }
+            if (plan == null) { como = "el JSON del modelo no se pudo leer; se planea con reglas"; return null; }
+
+            string motivo = RevisarPlan(plan);
+            if (motivo.Length > 0) { como = motivo + "; se planea con reglas"; return null; }
+
+            object o;
+            plan.TryGetValue("pasos", out o);
+            object[] pasos = o as object[];
+            if (pasos == null)
+            {
+                List<object> lista = new List<object>();
+                foreach (object x in (System.Collections.IEnumerable)o) lista.Add(x);
+                pasos = lista.ToArray();
+            }
+            como = "plan del modelo con " + pasos.Length + " pasos" + (Str(plan, "porque").Length > 0 ? ": " + Str(plan, "porque") : "");
+            return pasos;
+        }
+
+        // La llamada de verdad al modelo local. keep_alive largo para que quede caliente.
+        internal static string LlamarModeloLocal(string prompt)
+        {
+            string cuerpo = "{\"model\":\"" + ModeloOllama + "\",\"prompt\":" + JsonTexto(prompt) + ",\"stream\":false,\"keep_alive\":\"30m\",\"options\":{\"temperature\":0,\"num_predict\":700,\"num_ctx\":4096}}";
+            byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/generate");
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Timeout = 60000;
+            req.ReadWriteTimeout = 60000;
+            req.ContentLength = datos.Length;
+            using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+            using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+            {
+                Dictionary<string, object> d = Json(sr.ReadToEnd());
+                return d == null ? "" : Str(d, "response");
+            }
+        }
+
+        static string JsonTexto(string s)
+        {
+            if (s == null) return "\"\"";
+            StringBuilder sb = new StringBuilder("\"");
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"') sb.Append("\\\"");
+                else if (c == '\\') sb.Append("\\\\");
+                else if (c == '\n') sb.Append("\\n");
+                else if (c == '\r') sb.Append("\\r");
+                else if (c == '\t') sb.Append("\\t");
+                else if (c < ' ') sb.Append(' ');
+                else sb.Append(c);
+            }
+            sb.Append("\"");
+            return sb.ToString();
+        }
+
+        // Lo que hay al frente, para que el modelo sepa dónde está parado.
+        internal static string EstadoParaPlan()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return "";
+                AutomationElement w = AutomationElement.FromHandle(fg);
+                string t = w == null ? "" : w.Current.Name;
+                string b = "";
+                try { b = BotonesVisibles(w); } catch { }
+                string r = "ventana al frente: \"" + t + "\"";
+                if (b.Length > 0) r += "; controles: " + b;
+                return r;
+            }
+            catch { return ""; }
+        }
+
+        // Planificar: modelo primero, reglas despues. Devuelve null si toca usar reglas.
+        internal static object[] Planificar(string orden, out string como)
+        {
+            return PlanificarConModelo(orden, EstadoParaPlan(), LlamarModeloLocal, out como);
+        }
+
+        // Prueba del planificador con el modelo simulado: aqui se prueba lo que el codigo
+        // impone, que es justo lo que no puede quedar a criterio del modelo.
+        internal static int PruebaPlanModelo()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA PLAN MODELO " + DateTime.Now.ToString("s"));
+
+            string orden = "abre Word y escribe hola mundo";
+
+            // 1) Verbo inventado: se rechaza y no se ejecuta nada.
+            LlamarModelo inventado = delegate(string p) { return "{\"pasos\":[{\"tipo\":\"teletransportar\",\"app\":\"Word\"}],\"porque\":\"x\"}"; };
+            string como;
+            object[] r1 = PlanificarConModelo(orden, "", inventado, out como);
+            bool ok1 = r1 == null && como.Contains("no existe");
+            sb.AppendLine((ok1 ? "ok   " : "FALLO") + "  verbo inventado: " + como);
+            if (!ok1) fallos++;
+
+            // 2) Paso sin verificacion: se rechaza.
+            LlamarModelo sinVerif = delegate(string p) { return "{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"}],\"porque\":\"x\"}"; };
+            object[] r2 = PlanificarConModelo(orden, "", sinVerif, out como);
+            bool ok2 = r2 == null && como.Contains("ningún paso comprueba");
+            sb.AppendLine((ok2 ? "ok   " : "FALLO") + "  paso sin verificación: " + como);
+            if (!ok2) fallos++;
+
+            // 3) La orden de formato escrita como texto: se rechaza, y como accion se aplica.
+            LlamarModelo formatoLiteral = delegate(string p) { return "{\"pasos\":[{\"tipo\":\"office_escribir\",\"app\":\"Word\",\"texto\":\"hola mundo en mayúsculas\"}],\"porque\":\"x\"}"; };
+            object[] r3 = PlanificarConModelo(orden, "", formatoLiteral, out como);
+            bool ok3 = r3 == null && como.Contains("acción de formato");
+            sb.AppendLine((ok3 ? "ok   " : "FALLO") + "  formato escrito como texto: " + como);
+            if (!ok3) fallos++;
+            bool okFmt = AplicarFormato("hola mundo", "mayusculas") == "HOLA MUNDO" && AplicarFormato("HOLA", "minusculas") == "hola" && AplicarFormato("hola", "primera_mayuscula") == "Hola";
+            sb.AppendLine((okFmt ? "ok   " : "FALLO") + "  el formato se aplica como acción sobre el texto");
+            if (!okFmt) fallos++;
+
+            // 4) Modelo caido: se cae a reglas, sin plan a medias.
+            LlamarModelo caido = delegate(string p) { throw new Exception("connection refused"); };
+            object[] r4 = PlanificarConModelo(orden, "", caido, out como);
+            bool ok4 = r4 == null && como.Contains("no contestó") && como.Contains("reglas");
+            sb.AppendLine((ok4 ? "ok   " : "FALLO") + "  modelo caído: " + como);
+            if (!ok4) fallos++;
+
+            // 4b) Modelo que contesta basura.
+            LlamarModelo basura = delegate(string p) { return "no sé qué hacer con eso"; };
+            object[] r4b = PlanificarConModelo(orden, "", basura, out como);
+            bool ok4b = r4b == null && como.Contains("no devolvió JSON");
+            sb.AppendLine((ok4b ? "ok   " : "FALLO") + "  modelo que no devuelve JSON: " + como);
+            if (!ok4b) fallos++;
+
+            // 4c) Plan vacio del modelo (no se puede cumplir con estos verbos).
+            LlamarModelo vacio = delegate(string p) { return "{\"pasos\":[],\"porque\":\"no hay verbo para eso\"}"; };
+            object[] r4c = PlanificarConModelo(orden, "", vacio, out como);
+            bool ok4c = r4c == null && como.Contains("vacío");
+            sb.AppendLine((ok4c ? "ok   " : "FALLO") + "  plan vacío: " + como);
+            if (!ok4c) fallos++;
+
+            // 5) Un plan bueno pasa y conserva sus pasos.
+            LlamarModelo bueno = delegate(string p) { return "{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"},{\"tipo\":\"office_escribir\",\"app\":\"Word\",\"texto\":\"hola mundo\",\"formato\":\"mayusculas\"}],\"porque\":\"abrir y escribir\"}"; };
+            object[] r5 = PlanificarConModelo(orden, "", bueno, out como);
+            bool ok5 = r5 != null && r5.Length == 2 && como.Contains("plan del modelo con 2 pasos");
+            sb.AppendLine((ok5 ? "ok   " : "FALLO") + "  plan bueno: " + como);
+            if (!ok5) fallos++;
+
+            // 6) El prompt lleva la lista cerrada y la orden, y no deja inventar.
+            string prompt = PromptDePlan(orden, "ventana al frente: \"Documento1\"");
+            bool okPrompt = prompt.Contains("office_escribir") && prompt.Contains(orden) && prompt.Contains("No inventes verbos") && prompt.Contains("Documento1");
+            sb.AppendLine((okPrompt ? "ok   " : "FALLO") + "  el prompt lleva la lista cerrada, la orden y la pantalla");
+            if (!okPrompt) fallos++;
+
+            // 7) La latencia de un plan de verdad, si hay modelo en esta maquina.
+            string exeP = "";
+            try { exeP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe"); } catch { }
+            if (exeP.Length > 0 && File.Exists(exeP))
+            {
+                try
+                {
+                    System.Diagnostics.Stopwatch reloj = System.Diagnostics.Stopwatch.StartNew();
+                    string comoReal;
+                    object[] real = Planificar("abre Word y escribe hola mundo en mayúsculas", out comoReal);
+                    reloj.Stop();
+                    sb.AppendLine("medición: un plan tardó " + reloj.ElapsedMilliseconds + " ms; " + comoReal);
+                    if (reloj.ElapsedMilliseconds > 10000)
+                        sb.AppendLine("AVISO el plan pasó de 10 s: " + reloj.ElapsedMilliseconds + " ms");
+                    if (real == null) sb.AppendLine("aviso el plan real cayó a reglas: " + comoReal);
+                }
+                catch (Exception e) { sb.AppendLine("aviso no pude medir el plan real: " + Corto(e.Message)); }
+            }
+            else sb.AppendLine("medición: en este runner no hay modelo; la latencia se mide en su máquina");
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA PLAN MODELO OK" : ("PRUEBA PLAN MODELO FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-plan-modelo.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+    }
+}
