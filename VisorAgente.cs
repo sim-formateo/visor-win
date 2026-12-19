@@ -13,8 +13,8 @@ using System.Windows.Forms;
 using System.Windows.Automation;
 using System.Globalization;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.18")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.18")]
+[assembly: System.Reflection.AssemblyVersion("2.1.19")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.19")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -86,7 +86,9 @@ namespace Visor
             bool ventana = false;
             bool overlayPrueba = false;
             bool pruebaAct = false;
+            bool pruebaAplicar = false;
             string tagPrueba = null;
+            string tagAplicar = null;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -114,6 +116,7 @@ namespace Visor
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
+                    if (args[i] == "--prueba-aplicar") { pruebaAplicar = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagAplicar = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
             }
@@ -142,6 +145,7 @@ namespace Visor
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
+                if (pruebaAplicar) { Environment.Exit(PruebaAplicar(tagAplicar)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
 
                 MatarAnteriores();
@@ -1876,7 +1880,10 @@ namespace Visor
             foreach (Dictionary<string, object> a in ListaDe(d, "assets"))
             {
                 string nombre = Str(a, "name");
-                if (nombre == "VisorAgente.exe")
+                string nombreLow = (nombre ?? "").ToLower();
+                // GitHub renombra un archivo si se sube dos veces con el mismo nombre
+                // (VisorAgente.3.exe). El asset se reconoce por forma, no por nombre exacto.
+                if (nombreLow.StartsWith("visoragente") && nombreLow.EndsWith(".exe") && nombreLow.IndexOf("setup") < 0)
                 {
                     r.urlExe = Str(a, "browser_download_url");
                     string digE = Str(a, "digest").ToLower();
@@ -1894,7 +1901,10 @@ namespace Visor
                 r.version = nombre.Substring("VisorSetup-".Length);
                 r.version = r.version.Substring(0, r.version.Length - 4);
             }
-            if (r.url.Length == 0) throw new Exception("el release no trae instalador");
+            // Un release puede traer solo el exe suelto: el instalador es el camino de
+            // respaldo, no un requisito. Antes se exigia y un release sin instalador
+            // se veia como si no hubiera actualizacion.
+            if (r.url.Length == 0 && r.urlExe.Length == 0) throw new Exception("el release no trae instalador ni exe");
             return r;
         }
 
@@ -1978,7 +1988,7 @@ namespace Visor
                 Release r = BuscarRelease(tag);
                 if (string.IsNullOrEmpty(tag) && Comparar(r.version, Version) <= 0)
                 {
-                    detalle = "ya estoy al dia (v" + Version + ", la ultima publicada es v" + r.version + ")";
+                    detalle = "ya estas en la ultima (" + Version + "); la ultima publicada es " + r.version;
                     return "al_dia";
                 }
                 // Camino bueno: el release trae el exe suelto y el agente vive en la carpeta
@@ -2169,12 +2179,18 @@ namespace Visor
                     Estado("buscando actualización");
                     AnotarConsola("actualizacion: pedida desde la ventana");
                     string detalle, instalador;
+                    AnotarBitacora("actualizar: buscando la ultima version publicada");
                     string res = ActualizarAhora(true, null, out detalle, out instalador);
                     if (res != "listo" && res != "listo_exe") Actualizando = false;
-                    if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
-                    else if (res == "listo") { Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
-                    else if (res == "al_dia") Estado("ya estás al día");
-                    else Estado("no pude actualizar: " + detalle);
+                    if (res == "listo_exe")
+                    {
+                        AnotarBitacora("actualizar: " + detalle + ". Reemplazando y reiniciando.");
+                        AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio.");
+                        Environment.Exit(0);
+                    }
+                    else if (res == "listo") { AnotarBitacora("actualizar: " + detalle + ". Instalando."); Estado("instalando " + detalle); LanzarInstalador(instalador, detalle); }
+                    else if (res == "al_dia") { AnotarBitacora("actualizar: " + detalle); Estado("ya estás al día"); }
+                    else { AnotarBitacora("actualizar: no pude. " + detalle); Estado("no pude actualizar: " + detalle); }
                 }
                 catch (Exception e) { Estado("no pude actualizar: " + e.Message); }
                 finally { Interlocked.Exchange(ref forzando, 0); }
@@ -2196,12 +2212,23 @@ namespace Visor
                         Actualizando = true;
                         string res = ActualizarAhora(true, null, out detalle, out instalador);
                         if (res != "listo" && res != "listo_exe") Actualizando = false;
-                        if (res == "listo") LanzarInstalador(instalador, detalle);
-                        else if (res == "listo_exe") { AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
-                        else if (res != "al_dia") AnotarConsola("actualizacion: " + res + " - " + detalle);
+                        if (res == "listo") { AnotarBitacora("actualizar (automatico): " + detalle); LanzarInstalador(instalador, detalle); }
+                        else if (res == "listo_exe") { AnotarBitacora("actualizar (automatico): " + detalle + ". Reemplazando y reiniciando."); AnotarConsola("actualizacion: " + detalle + ". Reemplazo el exe y reinicio."); Environment.Exit(0); }
+                        else if (res != "al_dia") AnotarBitacora("actualizar (automatico): no pude. " + detalle);
+                        else AnotarConsola("actualizacion: " + detalle);
                     }
                     else
                     {
+                        // Hay trabajo en curso: solo se avisa, no se instala nada.
+                        try
+                        {
+                            string detAviso, instAviso;
+                            string resAviso = ActualizarAhora(false, null, out detAviso, out instAviso);
+                            if (resAviso == "verificado" || resAviso == "listo_exe")
+                                AnotarBitacora("hay una version nueva lista (" + detAviso + "); la pongo cuando termine lo que estoy haciendo");
+                            if (!string.IsNullOrEmpty(instAviso)) { try { File.Delete(instAviso); } catch { } }
+                        }
+                        catch { }
                         // Ocupado o en pausa: no se pierde la ventana, se reintenta en 5 minutos.
                         Thread.Sleep(5 * 60 * 1000);
                         continue;
@@ -2231,6 +2258,20 @@ namespace Visor
             bool bien = (res == "verificado" || res == "al_dia");
             Escribir(bien ? "ACTUALIZAR OK" : "ACTUALIZAR FALLO");
             return bien ? 0 : 1;
+        }
+
+        // Prueba de punta a punta del reemplazo: baja el release indicado, lo verifica,
+        // se reemplaza a si mismo y se reinicia. El runner la corre sobre una copia
+        // aparte del exe para no tocar la instalacion.
+        static int PruebaAplicar(string tag)
+        {
+            AttachConsole(-1);
+            Escribir("APLICAR inicio " + DateTime.Now.ToString("s") + " tag=" + (string.IsNullOrEmpty(tag) ? "(la ultima)" : tag) + " version=" + Version + " exe=" + Application.ExecutablePath);
+            string detalle, instalador;
+            string res = ActualizarAhora(true, tag, out detalle, out instalador);
+            Escribir("APLICAR resultado=" + res + " detalle=" + detalle);
+            if (res == "listo_exe") return 0;
+            return res == "al_dia" ? 0 : 1;
         }
 
         // Foto a tamano real de lo que el usuario ve: se captura el escritorio,
