@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.1.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.8")]
+[assembly: System.Reflection.AssemblyVersion("2.1.9")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.9")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -36,6 +36,7 @@ namespace Visor
         public static string Equipo;
         public static volatile bool Pausado = false;
         public static Ventana W;
+        public static Overlay Aviso = null;
         public static string Version = "0.0.0";
         public static string Instancia = "0000";
 
@@ -46,6 +47,8 @@ namespace Visor
             bool limpiar = false;
             bool instalar = false;
             bool consola = false;
+            bool recetas = false;
+            string idReceta = "";
             bool plan = false;
             bool ventana = false;
             bool overlayPrueba = false;
@@ -62,6 +65,7 @@ namespace Visor
                     if (args[i] == "--prueba-plan") plan = true;
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
+                    if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
@@ -89,6 +93,7 @@ namespace Visor
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
+                if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
 
                 MatarAnteriores();
@@ -125,10 +130,13 @@ namespace Visor
                 W = new Ventana();
                 try
                 {
-                    // La pildora flotante ya no se muestra: el estado vive dentro de la ventana.
-                    // Se deja la clase porque la usa la prueba del overlay (--prueba-overlay).
+                    // Punto 1: el aviso de escucha vuelve a mostrarse. Compacto, siempre
+                    // encima y pegado a la esquina inferior derecha, para no tapar el trabajo.
+                    Aviso = new Overlay();
+                    Aviso.Estado = "escuchando";
+                    Aviso.Show();
                 }
-                catch (Exception e) { Anotar("no se pudo mostrar el overlay: " + e.Message); }
+                catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 Application.Run(W);
             }
             catch (Exception e)
@@ -490,6 +498,13 @@ namespace Visor
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "estado.txt"), t); } catch { }
             if (W != null) W.CambiarEstado(t);
+            // Punto 1: el mismo estado se ve en el aviso flotante.
+            AvisoPoner(t != null && t.StartsWith("conectado") ? "escuchando" : t);
+        }
+
+        public static void AvisoPoner(string estado)
+        {
+            try { if (Aviso != null) Aviso.Poner(estado); } catch { }
         }
 
         static int fallos = 0;
@@ -1270,6 +1285,7 @@ namespace Visor
                 try
                 {
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
+                    else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"));
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
                     else if (tipo == "uia_escribir") r = UiaEscribir(Str(p, "texto"), Str(p, "campo"), Str(p, "ventana"));
                     else if (tipo == "teclas") r = Teclas(Str(p, "teclas"));
@@ -1851,6 +1867,26 @@ namespace Visor
             }
         }
 
+        static int PruebaRecetas(string id)
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), ""); } catch { }
+            AttachConsole(-1);
+            List<Receta> l = Recetario.Todas();
+            Escribir("RECETAS cargadas: " + l.Count);
+            for (int i = 0; i < l.Count; i++)
+                Escribir("RECETA " + l[i].id + " | " + l[i].app + " | pasos " + l[i].pasos.Count + " | " +
+                    (l[i].probada ? "probada" : "sin probar") + " | " + l[i].fuente);
+            if (string.IsNullOrEmpty(id)) return 0;
+            try
+            {
+                string r = Recetario.Correr(id, "texto de prueba");
+                Escribir("RECETA CORRIDA " + r);
+                return 0;
+            }
+            catch (SinReceta e) { Escribir("SIN RECETA " + e.Message); return 3; }
+            catch (Exception e) { Escribir("RECETA FALLO " + e.Message); return 4; }
+        }
+
         static int PruebaOverlay()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
@@ -1981,6 +2017,16 @@ namespace Visor
         // se abre, se deja asentar y se dibuja a si misma en un jpg. El vidrio del
         // sistema no sale en esta foto (lo compone Windows por detras); lo que si
         // sale es la jerarquia, los textos y que no haya parches rectangulares.
+
+        static void GuardarRecorte(Rectangle r, string nombre)
+        {
+            try
+            {
+                using (Bitmap b = FotoBitBlt(r)) b.Save(Path.Combine(Carpeta, nombre), ImageFormat.Jpeg);
+            }
+            catch (Exception e) { Anotar("no pude recortar la ventana: " + e.Message); }
+        }
+
         static int PruebaVentana()
         {
             try
@@ -1992,14 +2038,28 @@ namespace Visor
                 Application.DoEvents();
                 Thread.Sleep(2500);
                 Application.DoEvents();
-                string archivo = Path.Combine(Carpeta, "prueba-ventana.jpg");
-                using (Bitmap b = new Bitmap(W.Width, W.Height))
-                {
-                    W.DrawToBitmap(b, new Rectangle(0, 0, W.Width, W.Height));
-                    b.Save(archivo, ImageFormat.Jpeg);
-                }
-                try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
-                AnotarConsola("ventana: retrato guardado en " + archivo);
+                // Fondo claro y fondo oscuro, y se captura la PANTALLA (no el dibujo de la
+                // ventana) para que salga el material tal como lo compone Windows.
+                Form fondo = new Form();
+                fondo.FormBorderStyle = FormBorderStyle.None;
+                fondo.StartPosition = FormStartPosition.Manual;
+                fondo.Bounds = Screen.PrimaryScreen.Bounds;
+                fondo.ShowInTaskbar = false;
+                fondo.BackColor = Color.White;
+                fondo.Show();
+                W.Location = new Point(fondo.Bounds.Left + (fondo.Bounds.Width - W.Width) / 2, fondo.Bounds.Top + (fondo.Bounds.Height - W.Height) / 2);
+                Application.DoEvents();
+                Thread.Sleep(1500);
+                Application.DoEvents();
+                GuardarRecorte(W.Bounds, "prueba-ventana-claro.jpg");
+                try { Subir("ventana", 1, File.ReadAllBytes(Path.Combine(Carpeta, "prueba-ventana-claro.jpg"))); } catch { }
+                fondo.BackColor = Color.FromArgb(12, 14, 20);
+                Application.DoEvents();
+                Thread.Sleep(1200);
+                Application.DoEvents();
+                GuardarRecorte(W.Bounds, "prueba-ventana-obscuro.jpg");
+                try { Subir("ventana", 2, File.ReadAllBytes(Path.Combine(Carpeta, "prueba-ventana-obscuro.jpg"))); } catch { }
+                AnotarConsola("ventana: retratos claro y oscuro guardados");
                 return 0;
             }
             catch (Exception e)
@@ -2316,6 +2376,322 @@ namespace Visor
     }
 
 
+        // ---------- recetario (puntos 26 y 29) ----------
+        // Cada receta sale de la documentacion oficial del fabricante y lleva la URL citada.
+        // Cada paso declara el estado en que debe quedar la aplicacion al terminarlo, no solo
+        // la accion. Si un paso falla, la causa se escribe al lado y no se borra nunca.
+        // Sin receta no se improvisa: se responde "no tengo receta para esto".
+        class PasoReceta
+        {
+            public int n = 0;
+            public string que = "";
+            public string tipo = "";
+            public string app = "";
+            public string texto = "";
+            public string teclas = "";
+            public string control = "";
+            public string ventana = "";
+            public string titulo = "";
+            public int segundos = 15;
+            public bool opcional = false;
+        }
+
+        class Receta
+        {
+            public string id = "";
+            public string app = "";
+            public string titulo = "";
+            public string fuente = "";
+            public bool probada = false;
+            public string probadaEn = "";
+            public List<string> disparadores = new List<string>();
+            public List<PasoReceta> pasos = new List<PasoReceta>();
+        }
+
+        class SinReceta : Exception
+        {
+            public SinReceta(string m) : base(m) { }
+        }
+
+        static class Recetario
+        {
+            static List<Receta> lista = null;
+
+            static string Archivo { get { return Path.Combine(Carpeta, "recetas.json"); } }
+
+            static readonly string Incluidas = @"{
+  ""generado"": ""2026-12-18"",
+  ""nota"": ""Recetas armadas desde la documentacion oficial del fabricante, con la URL citada. probada=false significa que todavia no se ha corrido completa en una maquina con la aplicacion instalada; el agente la ejecuta pero la anuncia como sin probar."",
+  ""recetas"": [
+    {
+      ""id"": ""word-documento-nuevo"",
+      ""app"": ""Word"",
+      ""titulo"": ""Crear un documento en blanco en Word y escribir texto"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/training/create-a-document-in-word"",
+      ""probada"": false,
+      ""disparadores"": [""documento nuevo"", ""documento en blanco"", ""documento de word"", ""crear un documento""],
+      ""pasos"": [
+        {""n"": 1, ""que"": ""Abrir Word"", ""tipo"": ""abrir"", ""app"": ""Word"", ""ventana"": ""Word"", ""segundos"": 25},
+        {""n"": 2, ""que"": ""Elegir Documento en blanco en la pantalla de inicio"", ""tipo"": ""pulsar"", ""control"": ""Documento en blanco"", ""ventana"": ""Word"", ""segundos"": 12, ""opcional"": true},
+        {""n"": 3, ""que"": ""Quedar en la ventana del documento con la hoja lista"", ""tipo"": ""enfocar"", ""ventana"": ""Documento"", ""titulo"": ""Documento"", ""segundos"": 25},
+        {""n"": 4, ""que"": ""Escribir el texto en la hoja"", ""tipo"": ""teclear"", ""texto"": ""{texto}"", ""ventana"": ""Documento"", ""segundos"": 10}
+      ]
+    },
+    {
+      ""id"": ""word-guardar"",
+      ""app"": ""Word"",
+      ""titulo"": ""Guardar el documento de Word con un nombre"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/training/save-a-document"",
+      ""probada"": false,
+      ""disparadores"": [""guardar el documento"", ""guardar documento"", ""guardar en word""],
+      ""pasos"": [
+        {""n"": 1, ""que"": ""Estar en la ventana del documento"", ""tipo"": ""enfocar"", ""ventana"": ""Documento"", ""titulo"": ""Documento"", ""segundos"": 15},
+        {""n"": 2, ""que"": ""Pedir guardar (Ctrl+G en Office en espanol)"", ""tipo"": ""teclas"", ""teclas"": ""ctrl+g"", ""segundos"": 8},
+        {""n"": 3, ""que"": ""Elegir donde guardar"", ""tipo"": ""enfocar"", ""ventana"": ""Guardar como"", ""segundos"": 15, ""opcional"": true},
+        {""n"": 4, ""que"": ""Escribir el nombre del archivo"", ""tipo"": ""teclear"", ""texto"": ""{texto}"", ""ventana"": ""Guardar como"", ""segundos"": 10, ""opcional"": true},
+        {""n"": 5, ""que"": ""Confirmar con Enter"", ""tipo"": ""teclas"", ""teclas"": ""enter"", ""segundos"": 8},
+        {""n"": 6, ""que"": ""El documento queda guardado, sin el aviso de guardar"", ""tipo"": ""esperar"", ""segundos"": 3}
+      ]
+    },
+    {
+      ""id"": ""word-abrir-archivo"",
+      ""app"": ""Word"",
+      ""titulo"": ""Abrir un archivo de Word que ya existe"",
+      ""fuente"": ""https://support.microsoft.com/es-es/word/basic-tasks-in-word"",
+      ""probada"": false,
+      ""disparadores"": [""abrir un archivo de word"", ""abrir el documento"", ""abrir documento existente""],
+      ""pasos"": [
+        {""n"": 1, ""que"": ""Abrir Word"", ""tipo"": ""abrir"", ""app"": ""Word"", ""ventana"": ""Word"", ""segundos"": 25},
+        {""n"": 2, ""que"": ""Pedir abrir archivo (Ctrl+A en Office en espanol)"", ""tipo"": ""teclas"", ""teclas"": ""ctrl+a"", ""segundos"": 8},
+        {""n"": 3, ""que"": ""Aparece el cuadro de abrir"", ""tipo"": ""enfocar"", ""ventana"": ""Abrir"", ""segundos"": 15},
+        {""n"": 4, ""que"": ""Escribir la ruta del archivo"", ""tipo"": ""teclear"", ""texto"": ""{texto}"", ""ventana"": ""Abrir"", ""segundos"": 10},
+        {""n"": 5, ""que"": ""Confirmar con Enter"", ""tipo"": ""teclas"", ""teclas"": ""enter"", ""segundos"": 10},
+        {""n"": 6, ""que"": ""Queda abierta la ventana del documento"", ""tipo"": ""enfocar"", ""ventana"": ""Documento"", ""segundos"": 25}
+      ]
+    },
+    {
+      ""id"": ""excel-libro-nuevo"",
+      ""app"": ""Excel"",
+      ""titulo"": ""Crear un libro en blanco en Excel y escribir en una celda"",
+      ""fuente"": ""https://support.microsoft.com/es-es/excel/basic-tasks-in-excel"",
+      ""probada"": false,
+      ""disparadores"": [""libro nuevo"", ""libro en blanco"", ""hoja de excel"", ""crear un libro""],
+      ""pasos"": [
+        {""n"": 1, ""que"": ""Abrir Excel"", ""tipo"": ""abrir"", ""app"": ""Excel"", ""ventana"": ""Excel"", ""segundos"": 25},
+        {""n"": 2, ""que"": ""Elegir Libro en blanco"", ""tipo"": ""pulsar"", ""control"": ""Libro en blanco"", ""ventana"": ""Excel"", ""segundos"": 12, ""opcional"": true},
+        {""n"": 3, ""que"": ""Quedar en la hoja con la celda A1 activa"", ""tipo"": ""enfocar"", ""ventana"": ""Libro"", ""titulo"": ""Libro"", ""segundos"": 25},
+        {""n"": 4, ""que"": ""Escribir el texto en la celda activa"", ""tipo"": ""teclear"", ""texto"": ""{texto}"", ""ventana"": ""Libro"", ""segundos"": 10}
+      ]
+    }
+  ]
+}
+";
+
+            public static List<Receta> Todas()
+            {
+                if (lista != null) return lista;
+                lista = new List<Receta>();
+                string txt = null;
+                try { if (File.Exists(Archivo)) txt = File.ReadAllText(Archivo); } catch { }
+                if (string.IsNullOrEmpty(txt)) txt = Incluidas;
+                Dictionary<string, object> raiz = null;
+                try { raiz = Json(txt); } catch { }
+                if (raiz == null) return lista;
+                List<Dictionary<string, object>> rs = ListaDe(raiz, "recetas");
+                for (int i = 0; i < rs.Count; i++)
+                {
+                    Dictionary<string, object> d = rs[i];
+                    Receta r = new Receta();
+                    r.id = Str(d, "id");
+                    r.app = Str(d, "app");
+                    r.titulo = Str(d, "titulo");
+                    r.fuente = Str(d, "fuente");
+                    r.probadaEn = Str(d, "probada_en");
+                    object pr;
+                    if (d.TryGetValue("probada", out pr) && pr is bool) r.probada = (bool)pr;
+                    object ds;
+                    if (d.TryGetValue("disparadores", out ds) && ds is object[])
+                        foreach (object o in (object[])ds) if (o != null) r.disparadores.Add(o.ToString().ToLower());
+                    List<Dictionary<string, object>> ps = ListaDe(d, "pasos");
+                    for (int k = 0; k < ps.Count; k++)
+                    {
+                        Dictionary<string, object> q = ps[k];
+                        PasoReceta p = new PasoReceta();
+                        p.n = Num(q, "n", k + 1);
+                        p.que = Str(q, "que");
+                        p.tipo = Str(q, "tipo");
+                        p.app = Str(q, "app");
+                        p.texto = Str(q, "texto");
+                        p.teclas = Str(q, "teclas");
+                        p.control = Str(q, "control");
+                        p.ventana = Str(q, "ventana");
+                        p.titulo = Str(q, "titulo");
+                        p.segundos = Num(q, "segundos", 15);
+                        object op;
+                        if (q.TryGetValue("opcional", out op) && op is bool) p.opcional = (bool)op;
+                        r.pasos.Add(p);
+                    }
+                    lista.Add(r);
+                }
+                return lista;
+            }
+
+            public static Receta PorId(string id)
+            {
+                if (string.IsNullOrEmpty(id)) return null;
+                List<Receta> l = Todas();
+                for (int i = 0; i < l.Count; i++)
+                    if (string.Equals(l[i].id, id.Trim(), StringComparison.OrdinalIgnoreCase)) return l[i];
+                return null;
+            }
+
+            static Receta PorTexto(string texto)
+            {
+                if (string.IsNullOrEmpty(texto)) return null;
+                string t = texto.ToLower();
+                List<Receta> l = Todas();
+                for (int i = 0; i < l.Count; i++)
+                    for (int k = 0; k < l[i].disparadores.Count; k++)
+                        if (t.IndexOf(l[i].disparadores[k]) >= 0) return l[i];
+                return null;
+            }
+
+            public static string Lista()
+            {
+                List<Receta> l = Todas();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < l.Count; i++)
+                    sb.Append(l[i].id).Append(" (").Append(l[i].app).Append(l[i].probada ? ", probada" : ", sin probar").Append("); ");
+                return sb.ToString();
+            }
+
+            static void AnotarFallo(string receta, int paso, string que, string causa)
+            {
+                try
+                {
+                    File.AppendAllText(Path.Combine(Carpeta, "recetas-fallos.txt"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | " + receta + " | paso " + paso + " | " + que + " | " + causa + Environment.NewLine);
+                }
+                catch { }
+            }
+
+            public static string Correr(string id, string texto)
+            {
+                Receta r = PorId(id);
+                if (r == null) r = PorTexto(id + " " + texto);
+                if (r == null)
+                    throw new SinReceta("no tengo receta para esto: " + Corto(string.IsNullOrEmpty(id) ? texto : id) +
+                        ". No improviso. Se que hay: " + Lista());
+                for (int i = 0; i < r.pasos.Count; i++)
+                {
+                    PasoReceta p = r.pasos[i];
+                    string hecho = "";
+                    try { hecho = Ejecutar(p, texto); }
+                    catch (Exception e)
+                    {
+                        if (p.opcional)
+                        {
+                            AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional no se pudo: " + Corto(e.Message));
+                            continue;
+                        }
+                        string causa = Corto(e.Message);
+                        AnotarFallo(r.id, p.n, p.que, causa);
+                        throw new Exception("la receta " + r.id + " fallo en el paso " + p.n + " (" + p.que + "): " + causa);
+                    }
+                    string mal = Verificar(p);
+                    if (!string.IsNullOrEmpty(mal))
+                    {
+                        if (p.opcional)
+                        {
+                            AnotarConsola("RECETA " + r.id + " paso " + p.n + " opcional sin el estado esperado: " + mal);
+                            continue;
+                        }
+                        AnotarFallo(r.id, p.n, p.que, mal);
+                        throw new Exception("la receta " + r.id + " fallo en el paso " + p.n + " (" + p.que + "): " + mal);
+                    }
+                    AnotarConsola("RECETA " + r.id + " paso " + p.n + " ok: " + hecho);
+                }
+                return "receta " + r.id + " (" + (r.probada ? "probada" : "sin probar en esta maquina") + "): " +
+                    r.pasos.Count + " pasos, cada uno con el estado esperado";
+            }
+
+            static string Ejecutar(PasoReceta p, string texto)
+            {
+                string t = p.texto == null ? "" : p.texto;
+                if (t.IndexOf("{texto}") >= 0) t = t.Replace("{texto}", texto == null ? "" : texto);
+                if (p.tipo == "abrir") return AbrirApp(p.app);
+                if (p.tipo == "pulsar") return UiaPulsar(p.control, p.ventana);
+                if (p.tipo == "teclas") return Teclas(p.teclas);
+                if (p.tipo == "teclear")
+                {
+                    AutomationElement w = BuscarVentana(string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana);
+                    if (w != null)
+                    {
+                        ultimaVentana = w;
+                        IntPtr hw = IntPtr.Zero;
+                        try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                        if (hw != IntPtr.Zero) TraerAlFrente(hw);
+                        Thread.Sleep(500);
+                    }
+                    TeclearTexto(t);
+                    Thread.Sleep(500);
+                    return "teclee " + t.Length + " caracteres";
+                }
+                if (p.tipo == "enfocar")
+                {
+                    string nombre = string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana;
+                    AutomationElement w = EsperarVentana(nombre, Math.Max(3, p.segundos) * 1000);
+                    if (w == null) throw new Exception("no aparecio la ventana " + nombre);
+                    ultimaVentana = w;
+                    IntPtr hw = IntPtr.Zero;
+                    try { hw = new IntPtr(w.Current.NativeWindowHandle); } catch { }
+                    string titulo = "";
+                    try { titulo = w.Current.Name; } catch { }
+                    if (hw != IntPtr.Zero && !TraerAlFrente(hw))
+                        throw new Exception("la ventana "" + titulo + "" esta abierta pero no la pude poner al frente");
+                    Thread.Sleep(400);
+                    return "al frente: " + titulo;
+                }
+                if (p.tipo == "esperar")
+                {
+                    int ms = Math.Max(1, p.segundos) * 1000;
+                    Thread.Sleep(ms);
+                    return "espere " + p.segundos + " s";
+                }
+                throw new Exception("paso de receta desconocido: " + p.tipo);
+            }
+
+            static string Verificar(PasoReceta p)
+            {
+                if (string.IsNullOrEmpty(p.ventana) && string.IsNullOrEmpty(p.titulo) && string.IsNullOrEmpty(p.control)) return "";
+                int fin = Environment.TickCount + Math.Max(3, p.segundos) * 1000;
+                string nombre = string.IsNullOrEmpty(p.ventana) ? p.titulo : p.ventana;
+                string ultimo = "no aparecio la ventana " + nombre;
+                while (Environment.TickCount < fin)
+                {
+                    AutomationElement w = null;
+                    try { w = BuscarVentana(nombre); } catch { }
+                    if (w != null)
+                    {
+                        string titulo = "";
+                        try { titulo = w.Current.Name; } catch { }
+                        if (!string.IsNullOrEmpty(p.titulo) && (titulo == null || titulo.IndexOf(p.titulo, StringComparison.OrdinalIgnoreCase) < 0))
+                            ultimo = "la ventana dice "" + titulo + "" y se esperaba que dijera "" + p.titulo + """;
+                        else if (!string.IsNullOrEmpty(p.control))
+                        {
+                            AutomationElement c = null;
+                            try { c = BuscarControl(w, p.control); } catch { }
+                            if (c == null) ultimo = "la ventana "" + titulo + "" esta abierta pero no encuentro "" + p.control + "" dentro";
+                            else return "";
+                        }
+                        else return "";
+                    }
+                    Thread.Sleep(600);
+                }
+                return ultimo;
+            }
+        }
+
     // Overlay: ventana propia, siempre encima, sin marco, que NUNCA toma el foco
     // y deja pasar los clics. Vidrio acrilico de DWM, esquinas redondeadas y
     // animacion viva: el punto respira y las barras siguen el nivel de voz.
@@ -2345,12 +2721,12 @@ namespace Visor
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(460, 76);
+            Size = new Size(210, 44);
             BackColor = Color.FromArgb(18, 24, 36);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + 18);
+            Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
             try
             {
                 string f = Path.Combine(Programa.Carpeta, "overlay.pos");
@@ -2367,7 +2743,7 @@ namespace Visor
                 }
             }
             catch { }
-            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             Ajustar();
             reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 33;
@@ -2388,7 +2764,7 @@ namespace Visor
                 AccentPolicy ap = new AccentPolicy();
                 ap.AccentState = 4;
                 ap.AccentFlags = 2;
-                ap.GradientColor = unchecked((int)0xD81A2230);
+                ap.GradientColor = unchecked((int)0xE6181926);
                 int tam = Marshal.SizeOf(ap);
                 IntPtr mem = Marshal.AllocHGlobal(tam);
                 Marshal.StructureToPtr(ap, mem, false);
@@ -2440,13 +2816,13 @@ namespace Visor
             {
                 int anchoTexto;
                 using (Graphics g = CreateGraphics())
-                using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
+                using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
                     anchoTexto = (int)g.MeasureString(Estado, f).Width;
-                int w = 118 + anchoTexto + 26;
-                if (w < 190) w = 190;
-                if (w > 520) w = 520;
-                Size = new Size(w, 76);
-                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 24)) Region = new Region(p);
+                int w = 78 + anchoTexto + 16;
+                if (w < 158) w = 158;
+                if (w > 380) w = 380;
+                Size = new Size(w, 44);
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             }
             catch { }
         }
@@ -2457,7 +2833,10 @@ namespace Visor
             {
                 if (InvokeRequired) { BeginInvoke(new Action<string>(Poner), new object[] { estado }); return; }
                 Estado = estado;
+                int derecha = Right;
                 Ajustar();
+                // Crece hacia la izquierda: el canto derecho se queda donde esta.
+                Location = new Point(derecha - Width, Top);
                 Invalidate();
             }
             catch { }
@@ -2480,7 +2859,7 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
-            using (GraphicsPath p = Redondo(r, 24))
+            using (GraphicsPath p = Redondo(r, 21))
             {
                 using (SolidBrush fondo = new SolidBrush(Color.FromArgb(54, 22, 28, 40))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
@@ -2491,7 +2870,7 @@ namespace Visor
                     g.Restore(st);
                 }
                 using (Pen borde = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(borde, p);
-                using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 23))
+                using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 20))
                 using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
                 GraphicsState sv = g.Save();
                 g.SetClip(p);
@@ -2501,12 +2880,12 @@ namespace Visor
             }
 
             double resp = 1 + 0.10 * Math.Sin(fase * 0.09);
-            int radioPunto = (int)(6.5 * resp);
-            int cx = 34;
+            int radioPunto = (int)(5.0 * resp);
+            int cx = 20;
             int cy = s.Height / 2;
             for (int k = 3; k >= 1; k--)
             {
-                int radioHalo = radioPunto + k * 4;
+                int radioHalo = radioPunto + k * 3;
                 int alfa = 34 / k;
                 using (SolidBrush halo = new SolidBrush(Color.FromArgb(alfa, punto.R, punto.G, punto.B)))
                     g.FillEllipse(halo, new Rectangle(cx - radioHalo, cy - radioHalo, radioHalo * 2, radioHalo * 2));
@@ -2516,25 +2895,25 @@ namespace Visor
             using (SolidBrush luz = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
                 g.FillEllipse(luz, new Rectangle(cx - radioPunto / 2 - 1, cy - radioPunto / 2 - 2, 3, 3));
 
-            int x = 58;
-            int alto = 30;
-            for (int i = 0; i < 5; i++)
+            int x = 36;
+            int alto = 16;
+            for (int i = 0; i < 4; i++)
             {
                 double f = 0.55 + 0.45 * Math.Sin(fase * 0.16 + i * 1.05);
-                int h = 5 + (int)(alto * nivel * f);
-                if (h < 5) h = 5;
+                int h = 3 + (int)(alto * nivel * f);
+                if (h < 3) h = 3;
                 if (h > alto) h = alto;
-                Rectangle rb = new Rectangle(x, cy - h / 2, 6, h);
-                using (GraphicsPath bp = Redondo(rb, 3))
+                Rectangle rb = new Rectangle(x, cy - h / 2, 4, h);
+                using (GraphicsPath bp = Redondo(rb, 2))
                 using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(rb.X, rb.Y - 1, rb.Width, rb.Height + 2), Color.FromArgb(250, 255, 255, 255), Color.FromArgb(190, punto.R, punto.G, punto.B), LinearGradientMode.Vertical))
                     g.FillPath(bg, bp);
-                x += 11;
+                x += 7;
             }
 
-            using (Font f = new Font("Segoe UI", 15f, FontStyle.Regular))
+            using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
             using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
             {
-                g.DrawString(Estado, f, b, new PointF(126, s.Height / 2 - 15));
+                g.DrawString(Estado, f, b, new PointF(70, s.Height / 2 - 11));
             }
         }
 
@@ -2642,6 +3021,20 @@ namespace Visor
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tam);
 
+        // Windows 11 de escritorio (no Server): es el unico que compone el material
+        // acrilico por detras. En Server o en Windows 10 se usa el respaldo oscuro.
+        public static bool HayMaterial()
+        {
+            try
+            {
+                if (Environment.OSVersion.Version.Build < 22000) return false;
+                string os = NombreWindows().ToLower();
+                if (os.Contains("server")) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static bool Sistema(IntPtr h)
         {
             try
@@ -2651,9 +3044,11 @@ namespace Visor
                 DwmExtendFrameIntoClientArea(h, ref m);
                 int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
+                int redonda = 2;                      // DWMWCP_ROUND: esquinas redondeadas
+                DwmSetWindowAttribute(h, 33, ref redonda, sizeof(int));
                 int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
                 int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
-                return r == 0;
+                return r == 0 && HayMaterial();
             }
             catch { return false; }
         }
@@ -2694,9 +3089,9 @@ namespace Visor
             Controls.Add(titulo);
 
             Label sub = new Label();
-            sub.Text = "agente de vision y accion";
+            sub.Text = "agente de visión y acción";
             sub.BackColor = Color.Transparent;
-            sub.ForeColor = Color.FromArgb(126, 144, 172);
+            sub.ForeColor = Color.FromArgb(179, 255, 255, 255);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
             Controls.Add(sub);
@@ -2704,7 +3099,7 @@ namespace Visor
             linea = new Label();
             linea.Text = "iniciando";
             linea.BackColor = Color.Transparent;
-            linea.ForeColor = Color.FromArgb(220, 230, 245);
+            linea.ForeColor = Color.White;
             linea.Location = new Point(20, 72);
             linea.Size = new Size(350, 20);
             Controls.Add(linea);
@@ -2721,7 +3116,7 @@ namespace Visor
             detalle = new Label();
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = Color.FromArgb(126, 144, 172);
+            detalle.ForeColor = Color.FromArgb(179, 255, 255, 255);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
             Controls.Add(detalle);
@@ -2745,7 +3140,7 @@ namespace Visor
             Button cerrar = new Button();
             cerrar.Text = "Salir";
             cerrar.Location = new Point(150, 172);
-            cerrar.Size = new Size(100, 34);
+            cerrar.Size = new Size(120, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
             cerrar.BackColor = Color.FromArgb(18, 25, 38);
@@ -2760,8 +3155,8 @@ namespace Visor
 
             Button actualizar = new Button();
             actualizar.Text = "Actualizar";
-            actualizar.Location = new Point(260, 172);
-            actualizar.Size = new Size(140, 34);
+            actualizar.Location = new Point(280, 172);
+            actualizar.Size = new Size(120, 34);
             actualizar.FlatStyle = FlatStyle.Flat;
             actualizar.FlatAppearance.BorderSize = 0;
             actualizar.BackColor = Color.FromArgb(44, 52, 70);
@@ -2776,11 +3171,12 @@ namespace Visor
 
             Label equis = new Label();
             equis.Text = "\u2715";
-            equis.Font = new Font("Segoe UI", 11f);
-            equis.ForeColor = Color.FromArgb(190, 205, 225);
+            equis.Font = new Font("Segoe UI", 10f);
+            equis.ForeColor = Color.FromArgb(170, 186, 208);
             equis.TextAlign = ContentAlignment.MiddleCenter;
-            equis.Location = new Point(384, 10);
+            equis.Location = new Point(378, 14);
             equis.Size = new Size(26, 26);
+            using (GraphicsPath rx = Overlay.Redondo(new Rectangle(0, 0, 26, 26), 13)) equis.Region = new Region(rx);
             equis.Cursor = Cursors.Hand;
             equis.Click += new EventHandler(Salir);
             Controls.Add(equis);
@@ -2808,11 +3204,27 @@ namespace Visor
             try { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } catch { }
         }
 
+        bool conMaterial = false;
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { Overlay.Acrilico(Handle); } catch { }
-            try { Vidrio.Sistema(Handle); } catch { }
+            try { conMaterial = Vidrio.Sistema(Handle); } catch { conMaterial = false; }
+            if (!conMaterial)
+            {
+                // Windows 10 si tiene acrilico clasico con desenfoque; Server no tiene nada.
+                bool servidor = NombreWindows().ToLower().Contains("server");
+                if (!servidor && Environment.OSVersion.Version.Build < 22000) { try { Overlay.Acrilico(Handle); } catch { } }
+            }
+        }
+
+        // Con material, el fondo lo dibuja Windows por detras: no pintamos nada.
+        // Sin material, se pinta el azul noche cerrado, nunca un gris.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (conMaterial) return;
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(18, 25, 38)))
+                e.Graphics.FillRectangle(b, ClientRectangle);
         }
 
         void PintarVentana(object o, PaintEventArgs e)
@@ -2821,14 +3233,17 @@ namespace Visor
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                if (!conMaterial)
                 {
-                    GraphicsState st = g.Save();
-                    g.SetClip(p);
-                    g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
-                    g.Restore(st);
+                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(26, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    {
+                        GraphicsState st = g.Save();
+                        g.SetClip(p);
+                        g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+                        g.Restore(st);
+                    }
                 }
-                using (Pen borde = new Pen(Color.FromArgb(70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(31, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
         }
 

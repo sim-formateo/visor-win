@@ -1,0 +1,66 @@
+{
+  "generado": "2026-12-18",
+  "nota": "Recetas armadas desde la documentacion oficial del fabricante, con la URL citada. probada=false significa que todavia no se ha corrido completa en una maquina con la aplicacion instalada; el agente la ejecuta pero la anuncia como sin probar.",
+  "recetas": [
+    {
+      "id": "word-documento-nuevo",
+      "app": "Word",
+      "titulo": "Crear un documento en blanco en Word y escribir texto",
+      "fuente": "https://support.microsoft.com/es-es/word/training/create-a-document-in-word",
+      "probada": false,
+      "disparadores": ["documento nuevo", "documento en blanco", "documento de word", "crear un documento"],
+      "pasos": [
+        {"n": 1, "que": "Abrir Word", "tipo": "abrir", "app": "Word", "ventana": "Word", "segundos": 25},
+        {"n": 2, "que": "Elegir Documento en blanco en la pantalla de inicio", "tipo": "pulsar", "control": "Documento en blanco", "ventana": "Word", "segundos": 12, "opcional": true},
+        {"n": 3, "que": "Quedar en la ventana del documento con la hoja lista", "tipo": "enfocar", "ventana": "Documento", "titulo": "Documento", "segundos": 25},
+        {"n": 4, "que": "Escribir el texto en la hoja", "tipo": "teclear", "texto": "{texto}", "ventana": "Documento", "segundos": 10}
+      ]
+    },
+    {
+      "id": "word-guardar",
+      "app": "Word",
+      "titulo": "Guardar el documento de Word con un nombre",
+      "fuente": "https://support.microsoft.com/es-es/word/training/save-a-document",
+      "probada": false,
+      "disparadores": ["guardar el documento", "guardar documento", "guardar en word"],
+      "pasos": [
+        {"n": 1, "que": "Estar en la ventana del documento", "tipo": "enfocar", "ventana": "Documento", "titulo": "Documento", "segundos": 15},
+        {"n": 2, "que": "Pedir guardar (Ctrl+G en Office en espanol)", "tipo": "teclas", "teclas": "ctrl+g", "segundos": 8},
+        {"n": 3, "que": "Elegir donde guardar", "tipo": "enfocar", "ventana": "Guardar como", "segundos": 15, "opcional": true},
+        {"n": 4, "que": "Escribir el nombre del archivo", "tipo": "teclear", "texto": "{texto}", "ventana": "Guardar como", "segundos": 10, "opcional": true},
+        {"n": 5, "que": "Confirmar con Enter", "tipo": "teclas", "teclas": "enter", "segundos": 8},
+        {"n": 6, "que": "El documento queda guardado, sin el aviso de guardar", "tipo": "esperar", "segundos": 3}
+      ]
+    },
+    {
+      "id": "word-abrir-archivo",
+      "app": "Word",
+      "titulo": "Abrir un archivo de Word que ya existe",
+      "fuente": "https://support.microsoft.com/es-es/word/basic-tasks-in-word",
+      "probada": false,
+      "disparadores": ["abrir un archivo de word", "abrir el documento", "abrir documento existente"],
+      "pasos": [
+        {"n": 1, "que": "Abrir Word", "tipo": "abrir", "app": "Word", "ventana": "Word", "segundos": 25},
+        {"n": 2, "que": "Pedir abrir archivo (Ctrl+A en Office en espanol)", "tipo": "teclas", "teclas": "ctrl+a", "segundos": 8},
+        {"n": 3, "que": "Aparece el cuadro de abrir", "tipo": "enfocar", "ventana": "Abrir", "segundos": 15},
+        {"n": 4, "que": "Escribir la ruta del archivo", "tipo": "teclear", "texto": "{texto}", "ventana": "Abrir", "segundos": 10},
+        {"n": 5, "que": "Confirmar con Enter", "tipo": "teclas", "teclas": "enter", "segundos": 10},
+        {"n": 6, "que": "Queda abierta la ventana del documento", "tipo": "enfocar", "ventana": "Documento", "segundos": 25}
+      ]
+    },
+    {
+      "id": "excel-libro-nuevo",
+      "app": "Excel",
+      "titulo": "Crear un libro en blanco en Excel y escribir en una celda",
+      "fuente": "https://support.microsoft.com/es-es/excel/basic-tasks-in-excel",
+      "probada": false,
+      "disparadores": ["libro nuevo", "libro en blanco", "hoja de excel", "crear un libro"],
+      "pasos": [
+        {"n": 1, "que": "Abrir Excel", "tipo": "abrir", "app": "Excel", "ventana": "Excel", "segundos": 25},
+        {"n": 2, "que": "Elegir Libro en blanco", "tipo": "pulsar", "control": "Libro en blanco", "ventana": "Excel", "segundos": 12, "opcional": true},
+        {"n": 3, "que": "Quedar en la hoja con la celda A1 activa", "tipo": "enfocar", "ventana": "Libro", "titulo": "Libro", "segundos": 25},
+        {"n": 4, "que": "Escribir el texto en la celda activa", "tipo": "teclear", "texto": "{texto}", "ventana": "Libro", "segundos": 10}
+      ]
+    }
+  ]
+}

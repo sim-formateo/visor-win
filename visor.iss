@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.1.8"
+#define MyAppVersion "2.1.9"
 
 [Setup]
 AppName={#MyAppName}
@@ -32,6 +32,7 @@ Type: files; Name: "{userstartup}\Visor widget.lnk"
 
 [Files]
 Source: "VisorAgente.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "recetas.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Visor"; Filename: "{app}\VisorAgente.exe"
