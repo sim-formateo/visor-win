@@ -104,6 +104,8 @@ namespace Visor
             bool pruebaResumenPlan = false;
             bool pruebaHojaNoBlanca = false;
             bool pruebaBucle = false;
+            bool pruebaAprender = false;
+            string aprenderVideo = "";
             string bucleObjetivo = null;
             bool verInstaladores = false;
             string instalarNombre = "";
@@ -156,6 +158,8 @@ namespace Visor
                     if (args[i] == "--prueba-resumen-plan") { pruebaResumenPlan = true; }
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
+                    if (args[i] == "--prueba-aprender") { pruebaAprender = true; }
+                    if (args[i] == "--aprender") { aprenderVideo = (i + 1 < args.Length) ? args[i + 1] : ""; }
                     if (args[i] == "--bucle") { bucleObjetivo = (i + 1 < args.Length) ? args[i + 1] : ""; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
@@ -212,6 +216,8 @@ namespace Visor
                 if (pruebaResumenPlan) { Environment.Exit(PruebaResumenPlan()); return; }
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
+                if (pruebaAprender) { Environment.Exit(PruebaAprender()); return; }
+                if (!string.IsNullOrEmpty(aprenderVideo)) { Console.Write(AprenderDeVideo(aprenderVideo, "", "local", AprenderMaxCuadros)); return; }
                 if (!string.IsNullOrEmpty(bucleObjetivo)) { Console.Write(BucleLocal(bucleObjetivo, ModeloElegido(), "local", 12)); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
@@ -1919,6 +1925,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         static void Plan(Dictionary<string, object> orden)
         {
             string id = Str(orden, "id");
+            // Aprender de un video (o usar lo que se aprendio de uno) no es operar la
+            // maquina: se atiende aparte y no sigue el camino normal de plan y bucle.
+            if (AtenderAprendizaje(orden)) return;
             object bruto;
             object[] pasos = null;
             if (orden != null && orden.TryGetValue("pasos", out bruto)) pasos = bruto as object[];
@@ -4116,6 +4125,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             public string fuente = "";
             public bool probada = false;
             public string probadaEn = "";
+            public bool aprendida = false;   // salio de un video, no de la documentacion
+            public string origen = "";       // de que video salio y con que modelo
             public List<string> disparadores = new List<string>();
             public List<PasoReceta> pasos = new List<PasoReceta>();
         }
@@ -4400,6 +4411,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     r.app = Programa.Str(d, "app");
                     r.titulo = Programa.Str(d, "titulo");
                     r.fuente = Programa.Str(d, "fuente");
+                    r.origen = Programa.Str(d, "origen");
+                    object ap;
+                    if (d.TryGetValue("aprendida", out ap) && ap is bool) r.aprendida = (bool)ap;
                     r.probadaEn = Programa.Str(d, "probado_en");
                     object pr;
                     if (d.TryGetValue("probada", out pr) && pr is bool) r.probada = (bool)pr;
@@ -4429,6 +4443,34 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     lista.Add(r);
                 }
                 return lista;
+            }
+
+            // Guarda una receta nueva (las aprendidas de un video) en recetas.json y suelta
+            // la lista en memoria para que la siguiente busqueda la vea.
+            public static string Agregar(Receta r)
+            {
+                if (r == null || string.IsNullOrEmpty(r.id)) return "la receta no tiene id";
+                string txt = null;
+                try { if (File.Exists(Archivo)) txt = File.ReadAllText(Archivo); } catch { }
+                if (string.IsNullOrEmpty(txt)) txt = Incluidas;
+                Dictionary<string, object> raiz = null;
+                try { raiz = Programa.Json(txt); } catch { raiz = null; }
+                if (raiz == null) raiz = new Dictionary<string, object>();
+                List<object> arr = new List<object>();
+                object listaObj;
+                if (raiz.TryGetValue("recetas", out listaObj) && listaObj is object[])
+                    arr.AddRange((object[])listaObj);
+                for (int i = arr.Count - 1; i >= 0; i--)
+                {
+                    Dictionary<string, object> d = arr[i] as Dictionary<string, object>;
+                    if (d != null && Programa.Str(d, "id") == r.id) arr.RemoveAt(i);
+                }
+                arr.Add(Programa.RecetaComoJson(r));
+                raiz["recetas"] = arr.ToArray();
+                try { File.WriteAllText(Archivo, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(raiz), new UTF8Encoding(false)); }
+                catch (Exception e) { return "no pude guardar la receta en " + Archivo + ": " + Programa.Corto(e.Message); }
+                lista = null;
+                return "";
             }
 
             public static Receta PorId(string id)
