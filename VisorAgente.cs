@@ -251,6 +251,7 @@ namespace Visor
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                     AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
+                    AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor());
                 }
                 catch { }
                 try { RevisarMarca(); } catch { }
@@ -4174,6 +4175,34 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { }
         }
 
+        // Lo mismo que hace el dibujo del cuadro, pero aqui solo se informa: sirve para que la
+        // linea de arranque diga si el sistema da un cursor visible y si DrawIconEx lo dibuja.
+        internal static string DiagnosticoDeCursor()
+        {
+            bool visible = false, dibujado = false;
+            try
+            {
+                CURSORINFO ci = new CURSORINFO();
+                ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                if (GetCursorInfo(ref ci))
+                {
+                    visible = (ci.flags & 0x00000001) != 0 && ci.hCursor != IntPtr.Zero;
+                    if (visible)
+                    {
+                        using (Bitmap b = new Bitmap(4, 4))
+                        using (Graphics g = Graphics.FromImage(b))
+                        {
+                            IntPtr dc = g.GetHdc();
+                            try { dibujado = DrawIconEx(dc, 0, 0, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }
+                            finally { g.ReleaseHdc(dc); }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "cursor_visible=" + (visible ? "si" : "no") + " drawiconex=" + (dibujado ? "si" : "no");
+        }
+
         static Bitmap FotoBitBlt(Rectangle r)
         {
             IntPtr pantalla = GetDC(IntPtr.Zero);
@@ -7131,6 +7160,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 itemVoz.Click += new EventHandler(delegate(object o, EventArgs e)
                 {
                     Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
+                    Programa.PrimeraFraseEscucha = Programa.EscuchaSiempre;
                     itemVoz.Text = "Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no");
                     Programa.Anotar("escucha permanente: " + (Programa.EscuchaSiempre ? "si" : "no"));
                     Programa.AvisoPoner(Programa.EscuchaSiempre ? "escuchando" : "en línea");

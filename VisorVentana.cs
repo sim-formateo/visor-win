@@ -389,6 +389,7 @@ namespace Visor
         void AlternarMicro()
         {
             Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
+            Programa.PrimeraFraseEscucha = Programa.EscuchaSiempre;
             mic.Text = Programa.EscuchaSiempre ? "Escuchando" : "Micrófono";
             mic.BackColor = Programa.EscuchaSiempre ? Color.FromArgb(150, 60, 60) : Color.FromArgb(30, 92, 74);
             Estado(Programa.VozActiva

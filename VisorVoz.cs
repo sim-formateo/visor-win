@@ -44,6 +44,9 @@ namespace Visor
         static DateTime ultimoToque = DateTime.MinValue;
         static DateTime ultimoNivel = DateTime.MinValue;
         static DateTime ultimoAmbiente = DateTime.MinValue;
+        // La primera frase que se oye despues de prender la escucha se marca: es la que dice
+        // si el camino quedo vivo, y va al portal aunque el portal no conteste.
+        internal static bool PrimeraFraseEscucha = false;
         static GanchoTeclado gancho = null;
         static readonly object candadoVoz = new object();
 
@@ -198,7 +201,9 @@ namespace Visor
                 string motivo = "";
                 bool ambiente = false;
                 string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo, out ambiente);
-                string linea = "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+                string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
+                    + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+                PrimeraFraseEscucha = false;
                 EscribirVoz(linea);
                 // Tambien al portal: esta linea es la que dice si la frase se oyo y que se hizo
                 // con ella. Sin ella, el siguiente diagnostico vuelve a ser a ciegas.
@@ -311,6 +316,7 @@ namespace Visor
                     if (doble)
                     {
                         EscuchaSiempre = !EscuchaSiempre;
+                        PrimeraFraseEscucha = EscuchaSiempre;
                         ultimoToque = DateTime.MinValue;
                         AnotarConsola("VOZ escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada"));
                         EscribirVoz("escucha permanente " + (EscuchaSiempre ? "prendida" : "apagada"));
@@ -372,6 +378,7 @@ namespace Visor
             if (!ambiente && Tareas.IntentarOrden(orden, out respuesta))
             {
                 AnotarConsola("VOZ tareas: " + respuesta);
+                AnotarRemoto("VOZ resultado: tarea programada: " + respuesta);
                 EscribirVoz("tareas: " + respuesta);
                 AvisoPoner("listo");
                 return;
@@ -385,6 +392,7 @@ namespace Visor
             if (ok && detenida)
             {
                 EscribirVoz("VOZ detenida por el portal: " + pregunta);
+                AnotarRemoto("VOZ resultado: detenida por el portal, pregunta: " + pregunta);
                 AnotarConsola("VOZ detenida por el portal: " + pregunta);
                 AvisoPoner("me detuve");
                 return;
@@ -392,12 +400,14 @@ namespace Visor
             if (ok)
             {
                 EscribirVoz("VOZ va por el portal (" + (estado.Length > 0 ? estado : "en cola") + ")");
+                AnotarRemoto("VOZ resultado: va por el portal (" + (estado.Length > 0 ? estado : "en cola") + ")");
                 AvisoPoner("va por el portal");
                 return;
             }
             if (!sinPortal)
             {
                 EscribirVoz("VOZ no se ejecuto: " + error);
+                AnotarRemoto("VOZ resultado: no se ejecuto: " + error);
                 AnotarConsola("VOZ no se ejecuto: " + error);
                 AvisoPoner("no se pudo");
                 return;
@@ -407,11 +417,13 @@ namespace Visor
                 // Sin portal no hay quien decida si le hablaban a el: la frase se queda sin
                 // ejecutar y se dice, en vez de adivinar con el plan local.
                 EscribirVoz("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
+                AnotarRemoto("VOZ resultado: sin portal, frase ambiente descartada");
                 AnotarConsola("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
                 AvisoPoner("en linea");
                 return;
             }
             EscribirVoz("VOZ sin portal: lo decide el Visor solo");
+            AnotarRemoto("VOZ resultado: sin portal, decide el Visor solo (plan local)");
             AnotarConsola("VOZ sin portal: lo decide el Visor solo");
             Thread h = new Thread(delegate()
             {
