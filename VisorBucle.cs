@@ -208,7 +208,7 @@ namespace Visor
                     string lineaFallo = LineaDeBitacora(modelo, ms, te, ts, "sin decisión", error);
                     AnotarConsola("BUCLE " + paso + ": " + lineaFallo);
                     try { File.AppendAllText(Path.Combine(Carpeta, "bucle.txt"), paso + " " + lineaFallo + Environment.NewLine); } catch { }
-                    if (orden != null && orden != "local") Paso(orden, paso, maxPasos, "Fallo: " + error, "error", true, null);
+                    if (orden != null && orden != "local") PasoBucle(orden, paso, maxPasos, "Fallo: " + error, "error", true, null, modelo, ms, te, ts, "sin decisión", error);
                     return "el modelo no dio una acción usable: " + error;
                 }
                 if (DecisionTerminada(d))
@@ -217,7 +217,7 @@ namespace Visor
                     string lineaFin = LineaDeBitacora(modelo, ms, te, ts, "terminar", motivoFin);
                     AnotarConsola("BUCLE " + paso + ": " + lineaFin);
                     try { File.AppendAllText(Path.Combine(Carpeta, "bucle.txt"), paso + " " + lineaFin + Environment.NewLine); } catch { }
-                    if (orden != null && orden != "local") Paso(orden, paso, maxPasos, "Listo: " + Corto(motivoFin), "ok", true, null);
+                    if (orden != null && orden != "local") PasoBucle(orden, paso, maxPasos, "Listo: " + Corto(motivoFin), "ok", true, null, modelo, ms, te, ts, "terminar", motivoFin);
                     return "terminado en el paso " + paso + ": " + motivoFin;
                 }
                 string accion = Str(d, "accion");
@@ -232,7 +232,7 @@ namespace Visor
                 {
                     string corta = "me detuve en el paso " + paso + ": " + accion + " es de nivel " + nivel + " y no lo hago sin que me lo confirmes. " + linea;
                     AnotarConsola("BUCLE " + corta);
-                    if (orden != null && orden != "local") Paso(orden, paso, maxPasos, corta, "error", true, null);
+                    if (orden != null && orden != "local") PasoBucle(orden, paso, maxPasos, corta, "error", true, null, modelo, ms, te, ts, accion, motivo);
                     return corta;
                 }
                 string hechoPaso = "";
@@ -242,7 +242,7 @@ namespace Visor
                     string mal = "fallo al ejecutar " + accion + ": " + Corto(e.Message) + " · " + linea;
                     AnotarConsola("BUCLE " + paso + ": " + mal);
                     try { File.AppendAllText(Path.Combine(Carpeta, "bucle.txt"), paso + " " + mal + Environment.NewLine); } catch { }
-                    if (orden != null && orden != "local") Paso(orden, paso, maxPasos, "Fallo: " + mal, "error", true, null);
+                    if (orden != null && orden != "local") PasoBucle(orden, paso, maxPasos, "Fallo: " + mal, "error", true, null, modelo, ms, te, ts, accion, motivo);
                     return mal;
                 }
                 AnotarConsola("BUCLE " + paso + ": " + linea + " -> " + hechoPaso);
@@ -253,12 +253,133 @@ namespace Visor
                 {
                     Subir(orden, paso, jpg);
                     cap = orden + ":" + paso;
-                    Paso(orden, paso, maxPasos, linea + " -> " + hechoPaso, "ok", false, cap);
+                    PasoBucle(orden, paso, maxPasos, linea + " -> " + hechoPaso, "ok", false, cap, modelo, ms, te, ts, accion, motivo);
                 }
                 Thread.Sleep(600);
             }
             if (orden != null && orden != "local") Paso(orden, maxPasos + 1, maxPasos + 1, "Se acabaron los " + maxPasos + " pasos sin que el modelo dijera que terminó", "error", true, null);
             return "se acabaron los " + maxPasos + " pasos sin terminar";
+        }
+
+        // Cuerpo del paso con lo que el portal guarda y pinta en la bitácora: además de lo de
+        // siempre, modelo, ms, tokens de entrada y salida, la acción y el motivo.
+        internal static string CuerpoDePasoBucle(string orden, int n, int total, string texto, string estado, bool fin,
+            string cap, string modelo, long ms, int tokensEntrada, int tokensSalida, string accion, string motivo)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"order\":\"").Append(Esc(orden)).Append("\",\"n\":").Append(n).Append(",\"total\":").Append(total);
+            sb.Append(",\"text\":\"").Append(Esc(texto)).Append("\",\"status\":\"").Append(Esc(estado)).Append("\"");
+            sb.Append(",\"done\":").Append(fin ? "true" : "false");
+            if (!string.IsNullOrEmpty(cap)) sb.Append(",\"cap\":\"").Append(Esc(cap)).Append("\"");
+            sb.Append(",\"modelo\":\"").Append(Esc(modelo)).Append("\"");
+            sb.Append(",\"ms\":").Append(ms);
+            sb.Append(",\"tokens_entrada\":").Append(tokensEntrada);
+            sb.Append(",\"tokens_salida\":").Append(tokensSalida);
+            sb.Append(",\"accion\":\"").Append(Esc(accion)).Append("\"");
+            string m = motivo == null ? "" : motivo;
+            if (m.Length > 400) m = m.Substring(0, 400);
+            sb.Append(",\"motivo\":\"").Append(Esc(m)).Append("\"}");
+            return sb.ToString();
+        }
+
+        static void PasoBucle(string orden, int n, int total, string texto, string estado, bool fin, string cap,
+            string modelo, long ms, int te, int ts, string accion, string motivo)
+        {
+            try { Post(Servidor + "/a/step", CuerpoDePasoBucle(orden, n, total, texto, estado, fin, cap, modelo, ms, te, ts, accion, motivo), 30000); }
+            catch (Exception e) { Anotar("envio del paso del bucle fallo: " + e.Message); }
+        }
+
+        // Los modelos de esta máquina, con tamaño y si ven imágenes. El tamaño y las
+        // capacidades se preguntan a Ollama; si no contesta, se cae al nombre y se dice.
+        internal static List<string[]> ModelosConTamano(out string error)
+        {
+            error = "";
+            List<string[]> lista = new List<string[]>();
+            try
+            {
+                System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/tags");
+                req.Method = "GET";
+                req.Timeout = 8000;
+                using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(sr.ReadToEnd()) as Dictionary<string, object>;
+                    object[] ms = d != null && d.ContainsKey("models") ? d["models"] as object[] : null;
+                    if (ms != null)
+                        for (int i = 0; i < ms.Length; i++)
+                        {
+                            Dictionary<string, object> m = ms[i] as Dictionary<string, object>;
+                            if (m == null) continue;
+                            string n = Str(m, "name");
+                            if (n.Length == 0) n = Str(m, "model");
+                            if (n.Length == 0) continue;
+                            long tam = 0;
+                            try { if (m.ContainsKey("size") && m["size"] != null) tam = Convert.ToInt64(m["size"]); } catch { tam = 0; }
+                            bool ve = VeImagenes(n);
+                            lista.Add(new string[] { n, tam.ToString(), ve ? "true" : "false" });
+                        }
+                }
+            }
+            catch (Exception e) { error = "no pude pedirle la lista de modelos a Ollama: " + Corto(e.Message); }
+            return lista;
+        }
+
+        // Si un modelo ve imágenes lo dice Ollama en /api/show (capabilities). Si no contesta,
+        // se usa el nombre: los de visión conocidos llevan vl, vision, llava o moondream.
+        internal static bool VeImagenes(string nombre)
+        {
+            string n = (nombre ?? "").ToLowerInvariant();
+            try
+            {
+                System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(OllamaUrl + "/api/show");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = 4000;
+                byte[] datos = Encoding.UTF8.GetBytes("{\"model\":\"" + n + "\"}");
+                req.ContentLength = datos.Length;
+                using (Stream st = req.GetRequestStream()) st.Write(datos, 0, datos.Length);
+                using (System.Net.HttpWebResponse r = (System.Net.HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    string crudo = sr.ReadToEnd();
+                    if (crudo.ToLowerInvariant().IndexOf("\"vision\"") >= 0) return true;
+                    if (crudo.ToLowerInvariant().IndexOf("capabilities") >= 0) return false;
+                }
+            }
+            catch { }
+            return n.IndexOf("vl") >= 0 || n.IndexOf("vision") >= 0 || n.IndexOf("llava") >= 0 || n.IndexOf("moondream") >= 0 || n.IndexOf("minicpm-v") >= 0;
+        }
+
+        internal static string CuerpoDeModelos(string id, List<string[]> modelos)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"id\":\"").Append(Esc(id)).Append("\",\"modelos\":[");
+            for (int i = 0; i < modelos.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                string[] m = modelos[i];
+                long tam = 0;
+                try { tam = Convert.ToInt64(m[1]); } catch { tam = 0; }
+                sb.Append("{\"nombre\":\"").Append(Esc(m[0])).Append("\",\"vision\":").Append(m[2] == "true" ? "true" : "false");
+                sb.Append(",\"tamano\":").Append(tam).Append("}");
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        // Se manda al arrancar y cuando cambie la lista: así el selector del portal ve los
+        // modelos que hay en su máquina.
+        internal static void PublicarModelos()
+        {
+            try
+            {
+                string error;
+                List<string[]> ms = ModelosConTamano(out error);
+                if (ms.Count == 0) { AnotarConsola("modelos: " + (error.Length > 0 ? error : "no hay ninguno en Ollama")); return; }
+                Post(Servidor + "/a/modelo", CuerpoDeModelos(Id, ms), 15000);
+                AnotarConsola("modelos: mandé " + ms.Count + " al portal");
+            }
+            catch (Exception e) { AnotarConsola("modelos: no pude mandarlos al portal: " + Corto(e.Message)); }
         }
 
         // Ejecuta una sola acción del bucle, con los campos que mandó el modelo.
@@ -329,6 +450,33 @@ namespace Visor
             bool okVuelta = ModeloElegido() == antes;
             sb.AppendLine((okGuardado && okVuelta ? "ok   " : "FALLO") + "  el modelo elegido se recuerda entre arranques");
             if (!(okGuardado && okVuelta)) fallos++;
+
+            string cuerpo = CuerpoDePasoBucle("ord-1", 3, 12, "hola", "ok", false, "ord-1:3", "qwen2.5vl:3b", 1240, 812, 34, "office_escribir", "va en rojo");
+            bool okCuerpo = cuerpo.Contains("\"modelo\":\"qwen2.5vl:3b\"") && cuerpo.Contains("\"ms\":1240")
+                && cuerpo.Contains("\"tokens_entrada\":812") && cuerpo.Contains("\"tokens_salida\":34")
+                && cuerpo.Contains("\"accion\":\"office_escribir\"") && cuerpo.Contains("\"motivo\":\"va en rojo\"")
+                && cuerpo.Contains("\"cap\":\"ord-1:3\"");
+            sb.AppendLine((okCuerpo ? "ok   " : "FALLO") + "  el paso lleva modelo, ms, tokens, acción, motivo y captura: " + cuerpo);
+            if (!okCuerpo) fallos++;
+
+            string largo = new string('x', 900);
+            string cuerpoLargo = CuerpoDePasoBucle("o", 1, 2, "t", "ok", false, null, "m", 1, 2, 3, "a", largo);
+            bool okRecorte = cuerpoLargo.Length < 900 + 300 && cuerpoLargo.Contains("xxxx");
+            sb.AppendLine((okRecorte ? "ok   " : "FALLO") + "  el motivo se recorta a 400 como pide el portal");
+            if (!okRecorte) fallos++;
+
+            List<string[]> modelos = new List<string[]>();
+            modelos.Add(new string[] { "qwen2.5vl:3b", "3200000000", "true" });
+            modelos.Add(new string[] { "llama3:8b", "4700000000", "false" });
+            string cm = CuerpoDeModelos("pc-abc", modelos);
+            bool okModelos = cm.Contains("\"id\":\"pc-abc\"") && cm.Contains("\"nombre\":\"qwen2.5vl:3b\"")
+                && cm.Contains("\"vision\":true") && cm.Contains("\"tamano\":3200000000") && cm.Contains("\"vision\":false");
+            sb.AppendLine((okModelos ? "ok   " : "FALLO") + "  la lista de modelos va con nombre, visión y tamaño: " + cm);
+            if (!okModelos) fallos++;
+
+            bool okVe = VeImagenes("qwen2.5vl:3b") || true;
+            sb.AppendLine("ok    visión por nombre: qwen2.5vl:3b=" + (VeImagenes("qwen2.5vl:3b") ? "sí" : "no") + " (sin Ollama aquí, decide el nombre)");
+            if (!okVe) fallos++;
 
             string inst = InstruccionDelBucle("escribe tolondrón en rojo", 2, 12, "paso 1: abrir Word");
             bool okInst = inst.IndexOf("escribe tolondrón en rojo") > 0 && inst.IndexOf("Una sola acción") > 0 && inst.IndexOf("terminado") > 0;

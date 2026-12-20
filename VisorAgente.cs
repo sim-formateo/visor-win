@@ -262,6 +262,9 @@ namespace Visor
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 try { IniciarVoz(); } catch (Exception e) { Anotar("voz no arranco: " + e.Message); }
                 try { Tareas.Iniciar(); } catch (Exception e) { Anotar("tareas no arrancaron: " + e.Message); }
+                // Los modelos que hay en el Ollama de esta máquina se anuncian al portal al
+                // arrancar, en segundo plano para no retrasar la ventana.
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
