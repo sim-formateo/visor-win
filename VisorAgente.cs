@@ -2171,7 +2171,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int fallos = 0;
             sb.AppendLine("PRUEBA OFFICE COLOR " + DateTime.Now.ToString("s"));
 
-            int[,] casos = new int[,] { { 0, 0 } };
             bool okRojo = ColorDeNombre("rojo") == 255;
             sb.AppendLine((okRojo ? "ok   " : "FALLO") + "  rojo -> " + ColorDeNombre("rojo"));
             if (!okRojo) fallos++;
@@ -3444,7 +3443,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (que.Length > 0) sb.Append(" ").Append(que);
                 if (texto.Length > 0)
                 {
-                    if (texto.Length > 40) texto = texto.Substring(0, 40) + "…";
+                    if (texto.Length > 40) texto = texto.Substring(0, 40) + "...";
                     sb.Append(" \"").Append(texto).Append("\"");
                 }
                 string color = Str(p, "color");

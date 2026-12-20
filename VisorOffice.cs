@@ -49,11 +49,11 @@ try {
     try { if ($app.Documents.Count -gt 0) { $doc = $app.Documents.Item($app.Documents.Count) } } catch { }
     if (-not $doc) { $doc = $app.Documents.Add(); try { $doc.Saved = $true } catch { } }
     # Antes de escribir: la hoja tiene que estar vacia. Si ya trae texto, no se toca.
-    # Escribir encima de lo que habia fue lo que mezclo "DOOM" con la orden nueva.
+    # Escribir encima de lo que habia fue lo que mezclo el texto viejo con la orden nueva.
     $previo = ''
     try { $previo = [string]$doc.Content.Text } catch { $previo = '' }
     if ($texto -and $previo.Trim().Length -gt 0) {
-      Fallo ('el documento "' + [string]$doc.Name + '" ya tiene texto ("' + $previo.Trim().Substring(0, [Math]::Min(40, $previo.Trim().Length)) + '"); no escribo encima')
+      Fallo ('el documento ' + [char]34 + [string]$doc.Name + [char]34 + ' ya tiene texto (' + [char]34 + $previo.Trim().Substring(0, [Math]::Min(40, $previo.Trim().Length)) + [char]34 + '); no escribo encima')
     }
     if ($texto) {
       $rng = $doc.Content
