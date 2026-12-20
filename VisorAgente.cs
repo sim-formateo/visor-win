@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.33")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.33")]
+[assembly: System.Reflection.AssemblyVersion("2.3.34")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.34")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -247,11 +247,8 @@ namespace Visor
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 try { IniciarVoz(); } catch (Exception e) { Anotar("voz no arranco: " + e.Message); }
                 try { Tareas.Iniciar(); } catch (Exception e) { Anotar("tareas no arrancaron: " + e.Message); }
-                // Si no hay token, se le pide una sola vez en pantalla: pegar y guardar.
-                if (TokenMaquina.Length == 0 && !ArrancaEnBandeja())
-                {
-                    try { using (Ventana.FormToken ft = new Ventana.FormToken()) ft.ShowDialog(W); } catch (Exception e) { AnotarConsola("no pude mostrar el campo del token: " + Corto(e.Message)); }
-                }
+                // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
+                // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
                 else Application.Run(W);
             }
@@ -2189,6 +2186,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine((rechaza ? "ok   " : "FALLO") + "  rechaza un token que no tiene 40 caracteres: " + errC);
                 if (!rechaza) fallos++;
 
+                // 2b2) Un archivo con basura, corto o vacío se trata como si no hubiera token.
+                File.WriteAllText(f, "basura");
+                LeerTokenMaquina();
+                bool okBasura = TokenMaquina.Length == 0;
+                sb.AppendLine((okBasura ? "ok   " : "FALLO") + "  un archivo con basura no cuenta como token");
+                if (!okBasura) fallos++;
+                File.WriteAllText(f, "");
+                LeerTokenMaquina();
+                bool okVacioArchivo = TokenMaquina.Length == 0;
+                sb.AppendLine((okVacioArchivo ? "ok   " : "FALLO") + "  un archivo vacío no cuenta como token");
+                if (!okVacioArchivo) fallos++;
+                File.WriteAllText(f, "012345678901234567890123456789012345678!");
+                LeerTokenMaquina();
+                bool okRaro = TokenMaquina.Length == 0;
+                sb.AppendLine((okRaro ? "ok   " : "FALLO") + "  40 caracteres con uno que no va tampoco cuentan");
+                if (!okRaro) fallos++;
+
                 // 2c) Lo que dice la ventana: con token y sin token.
                 bool okCon = TextoEstadoToken().Contains("con token (40 caracteres)");
                 sb.AppendLine((okCon ? "ok   " : "FALLO") + "  con token la ventana dice: " + TextoEstadoToken());
@@ -3544,11 +3558,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     string t = File.ReadAllText(f).Trim();
                     int fin = t.IndexOfAny(new char[] { '\r', '\n' });
                     if (fin >= 0) t = t.Substring(0, fin).Trim();
-                    if (t.Length > 0)
+                    // Solo vale un token de 40 caracteres alfanuméricos. Si el archivo tiene
+                    // basura o quedó a medias, se trata como si no existiera: un token malo
+                    // es peor que ninguno, porque el portal lo rechaza y nadie sabe por qué.
+                    string motivo = "";
+                    if (t.Length == 0) motivo = "el archivo está vacío";
+                    else if (t.Length != 40) motivo = "el archivo trae " + t.Length + " caracteres y se esperan 40";
+                    else
                     {
-                        TokenMaquina = t.Length > 40 ? t.Substring(0, 40) : t;
-                        if (t.Length != 40) AnotarConsola("token de máquina: el archivo trae " + t.Length + " caracteres y se esperaban 40; lo uso igual");
+                        for (int i = 0; i < t.Length; i++)
+                        {
+                            char c = t[i];
+                            if (!char.IsLetterOrDigit(c) && c != '-' && c != '_') { motivo = "el archivo trae un carácter que no va"; break; }
+                        }
                     }
+                    if (motivo.Length > 0) AnotarConsola("token de máquina: " + motivo + "; lo trato como si no hubiera token");
+                    else TokenMaquina = t;
                 }
             }
             catch (Exception e) { AnotarConsola("token de máquina: no pude leer el archivo (" + Corto(e.Message) + ")"); }
@@ -4881,6 +4906,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             base.OnLoad(e);
             proc = new LowLevelMouseProc(AlRaton);
             try { enganche = SetWindowsHookEx(14, proc, IntPtr.Zero, 0); } catch { }
+        }
+
+        // Cada vez que el panel aparece sin token válido, se pide: pegar y guardar. Antes
+        // estaba atado al arranque y con el arranque en bandeja no salía nunca.
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActualizarEstadoToken();
+            if (Programa.TokenMaquina.Length > 0) return;
+            try
+            {
+                using (FormToken ft = new FormToken()) ft.ShowDialog(this);
+                ActualizarEstadoToken();
+            }
+            catch (Exception ex) { try { Programa.AnotarConsola("no pude mostrar el campo del token: " + ex.Message); } catch { } }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
