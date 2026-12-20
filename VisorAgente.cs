@@ -3615,6 +3615,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Dictionary<string, object> orden = new Dictionary<string, object>();
                 orden["id"] = "local";
                 List<object> pasos = new List<object>();
+                // Maximizar deja la ventana del banco al frente: sin eso el texto se iba a la
+                // consola que lanzó la prueba, y la comprobación no encontraba nada.
+                Dictionary<string, object> pM = new Dictionary<string, object>(); pM["tipo"] = "maximizar"; pasos.Add(pM);
                 Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "uia_escribir"; p1["texto"] = "hola"; p1["campo"] = "caja"; p1["ventana"] = nombreBanco; p1["comprobar_en_archivo"] = Path.Combine(Carpeta, "banco.txt"); pasos.Add(p1);
                 Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "leer_uia"; p2["ventana"] = nombreBanco; pasos.Add(p2);
                 orden["pasos"] = pasos.ToArray();
