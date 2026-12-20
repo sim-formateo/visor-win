@@ -130,6 +130,13 @@ jobs:
           if (Test-Path $pl) { Write-Host "--- plan.txt ---"; Get-Content $pl }
           $f = Join-Path $env:LOCALAPPDATA 'Visor\selftest.txt'
           if (Test-Path $f) { Write-Host "--- selftest.txt ---"; Get-Content $f -TotalCount 40 }
+          # Lo que el paso ve, tambien al portal: cuando falla, el registro del runner pide
+          # credenciales y desde fuera no se puede leer. Asi el motivo sale en /a/log.
+          try {
+            $texto = if (Test-Path $pl) { ((Get-Content $pl -Raw) -replace "`r?`n", " | ") } else { "NO EXISTE" }
+            $cuerpo = @{ id = 'ci'; linea = ("PLAN CI codigo=" + $p.ExitCode + " plan.txt=" + $texto) } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Uri 'https://portal.14saa1.workers.dev/a/log' -Method Post -Body $cuerpo -ContentType 'application/json' | Out-Null
+          } catch { Write-Host "no pude mandar el plan a /a/log: $($_.Exception.Message)" }
           if (!(Test-Path $pl)) { throw "no se escribio plan.txt" }
           if ($p.ExitCode -ne 0) { Write-Host "::warning::la prueba del plan no salio limpia (codigo $($p.ExitCode)); se registra pero no bloquea el instalador" }
           if ((Get-Content $pl -Raw) -notmatch 'PLAN OK') { Get-Content $pl; throw "el plan no dijo OK" }

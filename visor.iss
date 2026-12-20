@@ -117,18 +117,16 @@ begin
   else
     Anotar('no se pudo lanzar schtasks.exe para la tarea del agente');
 
-  // Como quedo de verdad, leido del XML de la tarea. El nombre InteractiveToken no depende
-  // del idioma de Windows; "Modo de inicio de sesion" si.
+  // Como quedo de verdad, leido de su XML. El nombre InteractiveToken no depende del
+  // idioma de Windows; "Modo de inicio de sesion" si. PowerShell deja un archivo marcador
+  // solo cuando la tarea es interactiva: asi el instalador no tiene que leer texto.
   Interactiva := False;
-  Xml := ExpandConstant('{app}\tarea-agente.xml');
-  Lanzar(ExpandConstant('{cmd}'), '/c schtasks /Query /TN "Visor agente" /XML | findstr /C:"LogonType" > "' + Xml + '" 2>&1', C3);
-  Texto := '';
-  if FileExists(Xml) then
-  begin
-    if LoadStringFromFile(Xml, Texto) then
-      Interactiva := Pos('<LogonType>InteractiveToken</LogonType>', Texto) > 0;
-  end;
-  Anotar('la tarea del agente corre solo con el usuario en su sesion: ' + Si(Interactiva) + ' (logon: ' + Trim(Texto) + ')');
+  Xml := ExpandConstant('{app}\tarea-interactiva.txt');
+  DeleteFile(Xml);
+  Ps := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Lanzar(Ps, '-NoProfile -ExecutionPolicy Bypass -Command "$x = schtasks /Query /TN ''Visor agente'' /XML; if ($x -match ''InteractiveToken'') { New-Item -Path ''' + Xml + ''' -ItemType File -Force | Out-Null }"', C3);
+  Interactiva := FileExists(Xml);
+  Anotar('la tarea del agente corre solo con el usuario en su sesion: ' + Si(Interactiva));
   if not Interactiva then
     Anotar('OJO: la tarea del agente no quedo interactiva; el raton y el teclado se irian a otra sesion');
   OkAgente := OkAgente and Interactiva;
