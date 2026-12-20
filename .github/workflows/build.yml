@@ -396,8 +396,19 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el bucle acepta varias acciones, no respeta el terminado, o manda capturas fuera de la maquina" }
 
-      - name: Probar aprender de un video (cuadros, pasos y receta guardada)
+      - name: Tener ffmpeg para la prueba del video (si no se puede, la prueba lo dice)
+        # El runner no trae ffmpeg. Sin el, la prueba de aprender de un video no puede
+        # fabricar el video de prueba y lo avisa; con el, se prueba el camino completo.
+        continue-on-error: true
         timeout-minutes: 6
+        shell: pwsh
+        run: |
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { Write-Host "ffmpeg ya esta: $((Get-Command ffmpeg).Source)"; exit 0 }
+          try { choco install ffmpeg -y --no-progress } catch { Write-Host "::warning::no pude instalar ffmpeg: $($_.Exception.Message)" }
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { Write-Host "ffmpeg instalado: $((Get-Command ffmpeg).Source)" } else { Write-Host "::warning::sigo sin ffmpeg" }
+
+      - name: Probar aprender de un video (cuadros, pasos y receta guardada)
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-aprender.txt'
