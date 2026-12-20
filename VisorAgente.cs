@@ -3526,28 +3526,41 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             AttachConsole(-1);
             Escribir("PLAN inicio " + DateTime.Now.ToString("s"));
             string nombreBanco = "Visor banco de prueba";
-            Form banco = new Form();
-            banco.Text = nombreBanco;
-            banco.StartPosition = FormStartPosition.Manual;
-            banco.Location = new Point(60, 60);
-            banco.Size = new Size(560, 340);
-            TextBox caja = new TextBox();
-            caja.Name = "caja";
-            caja.AccessibleName = "caja";
-            caja.Multiline = true;
-            caja.SetBounds(16, 16, 510, 200);
-            banco.Controls.Add(caja);
-            Button boton = new Button();
-            boton.Name = "Elipse";
-            boton.Text = "Elipse";
-            boton.AccessibleName = "Elipse";
-            boton.SetBounds(16, 232, 130, 34);
-            banco.Controls.Add(boton);
-            Thread hilo = new Thread(delegate() { try { Application.Run(banco); } catch { } });
+            // La ventana se crea DENTRO del hilo que la va a correr: un Form creado en un hilo
+            // y ejecutado en otro no existe para Windows y la prueba no encontraba la ventana.
+            Form banco = null;
+            TextBox caja = null;
+            Thread hilo = new Thread(delegate()
+            {
+                try
+                {
+                    banco = new Form();
+                    banco.Text = nombreBanco;
+                    banco.StartPosition = FormStartPosition.Manual;
+                    banco.Location = new Point(60, 60);
+                    banco.Size = new Size(560, 340);
+                    caja = new TextBox();
+                    caja.Name = "caja";
+                    caja.AccessibleName = "caja";
+                    caja.Multiline = true;
+                    caja.SetBounds(16, 16, 510, 200);
+                    banco.Controls.Add(caja);
+                    Button boton = new Button();
+                    boton.Name = "Elipse";
+                    boton.Text = "Elipse";
+                    boton.AccessibleName = "Elipse";
+                    boton.SetBounds(16, 232, 130, 34);
+                    banco.Controls.Add(boton);
+                    Application.Run(banco);
+                }
+                catch (Exception eBanco) { Escribir("PLAN banco de prueba no arranco: " + Corto(eBanco.Message)); }
+            });
             hilo.SetApartmentState(ApartmentState.STA);
             hilo.IsBackground = true;
             hilo.Start();
-            Thread.Sleep(1200);
+            DateTime topeBanco = DateTime.Now.AddSeconds(8);
+            while (DateTime.Now < topeBanco && (banco == null || !banco.IsHandleCreated)) Thread.Sleep(150);
+            Thread.Sleep(500);
             bool todoOk = true;
             try
             {
