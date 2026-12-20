@@ -4348,42 +4348,93 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return linea;
         }
 
-        // La misma pregunta, pero separando las tres vias y diciendo si el escritorio esta
-        // bloqueado. Su maquina contesto: sesion buena, entrada alcanzable, cursor visible,
-        // codigo 0 y el cursor no se movio. Con una sola via no se puede saber si el que
-        // falla es SetCursorPos, la inyeccion o el escritorio; con las tres, si.
-        // Se puede correr sola desde la bandeja, sin reiniciar nada, y espera un segundo
-        // antes de medir: un proceso recien nacido no es buena muestra.
-        internal static string PruebaDeMovimientoDetallada()
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, System.Text.StringBuilder pvInfo, int nLength, out uint lpnLengthNeeded);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        static extern bool WTSQuerySessionInformation(IntPtr hServer, int sessionId, int wtsInfoClass, out IntPtr ppBuffer, out int pBytesReturned);
+
+        [DllImport("wtsapi32.dll")]
+        static extern void WTSFreeMemory(IntPtr p);
+
+        // Como se llama el escritorio de la entrada: "Default" es el de siempre y "Winlogon"
+        // es el bloqueado o el de un cuadro de seguridad encima. Es lo unico que separa
+        // "bloqueado" de "no hizo nada", porque las tres vias contestan codigo 0 igual.
+        static string NombreDelEscritorioDeEntrada(out bool alcanzable)
         {
-            Thread.Sleep(1000);
-            string linea = "prueba de movimiento detallada: " + DiagnosticoDeSesion();
+            alcanzable = false;
             try
             {
                 IntPtr d = OpenInputDesktop(0, false, 0x0100);
-                if (d == IntPtr.Zero)
+                if (d == IntPtr.Zero) return "?";
+                alcanzable = true;
+                try
                 {
-                    int e = Marshal.GetLastWin32Error();
-                    linea += " escritorio_bloqueado=si(codigo " + e + ")";
+                    System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
+                    uint n;
+                    if (GetUserObjectInformation(d, 2, sb, 512, out n)) return sb.ToString();
+                    return "?";
                 }
-                else
-                {
-                    linea += " escritorio_bloqueado=no";
-                    CloseDesktop(d);
-                }
+                finally { CloseDesktop(d); }
             }
-            catch { linea += " escritorio_bloqueado=?"; }
+            catch { return "?"; }
+        }
+
+        // Estado de conexion de la estacion (WTSConnectState): 0 activa, 4 desconectada,
+        // 5 inactiva. Separa "bloqueado" de "sesion desconectada", que no es lo mismo.
+        static string EstadoDeConexion()
+        {
+            try
+            {
+                IntPtr buf;
+                int bytes;
+                int sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+                if (!WTSQuerySessionInformation(IntPtr.Zero, sesion, 8, out buf, out bytes) || buf == IntPtr.Zero) return "?";
+                try
+                {
+                    int estado = Marshal.ReadInt32(buf);
+                    string[] nombres = { "activa", "conectada", "consultando", "espejo", "desconectada", "inactiva", "escuchando", "reiniciando", "caida", "iniciando" };
+                    return (estado >= 0 && estado < nombres.Length) ? nombres[estado] : ("codigo " + estado);
+                }
+                finally { WTSFreeMemory(buf); }
+            }
+            catch { return "?"; }
+        }
+
+        // La misma pregunta de siempre, pero separando las tres vias y diciendo si el
+        // escritorio esta bloqueado. Su maquina contesto: sesion buena, entrada alcanzable,
+        // cursor visible, codigo 0 y el cursor no se movio. Con una sola via no se puede
+        // saber si el que falla es SetCursorPos, la inyeccion o el escritorio; con las tres, si.
+        // Se puede correr sola desde la bandeja o por una orden del portal, sin reiniciar
+        // nada, y espera un segundo antes de medir: un proceso recien nacido no es buena muestra.
+        internal static string PruebaDeMovimientoDetallada()
+        {
+            Thread.Sleep(1000);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            bool alcanzable;
+            string escritorio = NombreDelEscritorioDeEntrada(out alcanzable);
+            bool bloqueado = !alcanzable || !string.Equals(escritorio, "Default", StringComparison.OrdinalIgnoreCase);
+            sb.AppendLine("prueba de movimiento detallada: " + DiagnosticoDeSesion()
+                + " escritorio_entrada_nombre=" + escritorio
+                + " bloqueado=" + (bloqueado ? "si" : "no")
+                + " conexion=" + EstadoDeConexion());
             POINT antes;
             bool hayAntes = GetCursorPos(out antes);
+            string deDonde = hayAntes ? (antes.X + "," + antes.Y) : "?";
             Rectangle v = SystemInformation.VirtualScreen;
             int x = v.Left + v.Width / 2;
             int y = v.Top + v.Height / 2;
+            // a) SetCursorPos
             int ca = MoverCursor(x, y);
             Thread.Sleep(200);
             POINT p1; bool h1 = GetCursorPos(out p1);
+            sb.AppendLine("prueba de movimiento via a: pedi " + x + "," + y + " codigo=" + ca + " antes=" + deDonde + " quedo=" + PuntoDe(h1, p1));
+            // b) SendInput absoluto
             int cb = MoverEntrada(x, y);
             Thread.Sleep(200);
             POINT p2; bool h2 = GetCursorPos(out p2);
+            sb.AppendLine("prueba de movimiento via b: pedi " + x + "," + y + " codigo=" + cb + " antes=" + PuntoDe(h1, p1) + " quedo=" + PuntoDe(h2, p2));
+            // c) SendInput relativo de 30 px, que hoy no tenia camino propio
             int cc = -9;
             try
             {
@@ -4397,15 +4448,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { }
             Thread.Sleep(200);
             POINT p3; bool h3 = GetCursorPos(out p3);
-            linea += " | SetCursorPos(" + x + "," + y + ") codigo=" + ca + " quedo=" + PuntoDe(h1, p1);
-            linea += " | SendInput absoluto codigo=" + cb + " quedo=" + PuntoDe(h2, p2);
-            linea += " | SendInput relativo +30 codigo=" + cc + " quedo=" + PuntoDe(h3, p3);
+            sb.AppendLine("prueba de movimiento via c: pedi +30,0 codigo=" + cc + " antes=" + PuntoDe(h2, p2) + " quedo=" + PuntoDe(h3, p3));
+            // El veredicto de siempre, con el mismo texto: el portal ya lo busca asi.
+            bool movio = hayAntes && h3 && (Math.Abs(p3.X - antes.X) > 2 || Math.Abs(p3.Y - antes.Y) > 2);
+            bool cayo = h3 && Math.Abs(p3.X - x) <= 2 && Math.Abs(p3.Y - y) <= 2;
+            string linea = "prueba de movimiento: pedi " + x + "," + y + " codigo=" + ca
+                + " antes=" + deDonde
+                + " quedo=" + PuntoDe(h3, p3)
+                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"));
             if (hayAntes)
             {
-                MoverEntrada(antes.X, antes.Y);
-                linea += " | devuelto a " + antes.X + "," + antes.Y;
+                int volvio = MoverEntrada(antes.X, antes.Y);
+                linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
-            return linea;
+            sb.Append(linea);
+            return sb.ToString();
         }
 
         static string PuntoDe(bool hay, POINT p)
@@ -7562,9 +7619,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Thread hilo = new Thread(delegate()
                     {
                         string l = Programa.PruebaDeMovimientoDetallada();
-                        try { Programa.Anotar(l); } catch { }
-                        try { Programa.AnotarConsola(l); } catch { }
-                        try { if (detalle != null && !detalle.IsDisposed) detalle.Invoke((MethodInvoker)delegate { detalle.Text = l; }); } catch { }
+                        foreach (string renglon in l.Split('\n'))
+                        {
+                            string r = renglon.Trim();
+                            if (r.Length == 0) continue;
+                            try { Programa.Anotar(r); } catch { }
+                            try { Programa.AnotarConsola(r); } catch { }
+                        }
+                        try { if (detalle != null && !detalle.IsDisposed) detalle.Invoke((MethodInvoker)delegate { detalle.Text = l.Replace("\r", "").Replace("\n", " | "); }); } catch { }
                     });
                     hilo.IsBackground = true;
                     hilo.Start();

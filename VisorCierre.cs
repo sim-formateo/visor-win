@@ -103,7 +103,23 @@ namespace Visor
             else if (Str(orden, "action") == "prueba") Peticion(orden);
             else if (Str(orden, "action") == "vivo") Vivo(orden);
             else if (Str(orden, "action") == "escucha") Escucha(orden);
+            // Prueba del mouse que pide el portal desde la vista en vivo. Solo mide: mueve el
+            // puntero por las tres vias y lo deja donde estaba. Antes esta orden caia en Plan
+            // y el Visor hacia cosas en la pantalla en vez de medir.
+            else if (Str(orden, "action") == "prueba_movimiento") PruebaMovimiento(orden);
             else Plan(orden);
+        }
+
+        internal static void PruebaMovimiento(Dictionary<string, object> orden)
+        {
+            string linea = Programa.PruebaDeMovimientoDetallada();
+            foreach (string renglon in linea.Split('\n'))
+            {
+                string r = renglon.Trim();
+                if (r.Length == 0) continue;
+                try { Programa.Anotar(r); } catch { }
+                try { Programa.AnotarConsola(r); } catch { }
+            }
         }
 
         // Lanza la orden en su hilo, con vigilante. El sondeo sigue su camino: una orden
