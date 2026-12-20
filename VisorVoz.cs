@@ -43,6 +43,7 @@ namespace Visor
         static DateTime pttDesde = DateTime.MinValue;
         static DateTime ultimoToque = DateTime.MinValue;
         static DateTime ultimoNivel = DateTime.MinValue;
+        static DateTime ultimoAmbiente = DateTime.MinValue;
         static GanchoTeclado gancho = null;
         static readonly object candadoVoz = new object();
 
@@ -195,10 +196,15 @@ namespace Visor
                 double conf = e.Result.Confidence;
                 bool esDespierto = e.Result.Grammar != null && e.Result.Grammar.Name == "despierto";
                 string motivo = "";
-                string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo);
-                EscribirVoz("oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? "EJECUTO \"" + orden + "\"" : "no (" + motivo + ")"));
+                bool ambiente = false;
+                string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo, out ambiente);
+                string linea = "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+                EscribirVoz(linea);
+                // Tambien al portal: esta linea es la que dice si la frase se oyo y que se hizo
+                // con ella. Sin ella, el siguiente diagnostico vuelve a ser a ciegas.
+                AnotarRemoto("VOZ " + linea);
                 if (orden.Length == 0) return;
-                EjecutarOrdenVoz(orden);
+                EjecutarOrdenVoz(orden, ambiente, conf);
             }
             catch (Exception ex) { Anotar("voz: fallo al atender lo reconocido: " + ex.Message); }
         }
@@ -207,20 +213,31 @@ namespace Visor
         // Devuelve la orden a ejecutar, o "" con el motivo.
         internal static string DecidirVoz(string texto, double confianza, bool empujando, bool permanente, bool esDespierto, out string motivo)
         {
+            bool ambiente;
+            return DecidirVoz(texto, confianza, empujando, permanente, esDespierto, out motivo, out ambiente);
+        }
+
+        // ambiente = la frase NO viene del push-to-talk: va al modelo para que el decida si se
+        // le esta hablando a el y que accion es. Sin listas de palabras: es lo que pidio.
+        internal static string DecidirVoz(string texto, double confianza, bool empujando, bool permanente, bool esDespierto, out string motivo, out bool ambiente)
+        {
             motivo = "";
+            ambiente = false;
             string limpio = LimpiarDictado(texto);
             if (limpio.Length == 0) { motivo = "vacio"; return ""; }
-            if (confianza < 0.45) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
             if (empujando)
             {
-                // El esta apretando el boton: es para el, con o sin palabra de activacion.
+                // El esta apretando el boton: es para el. Va directo, sin preguntarle al modelo.
+                if (confianza < 0.45) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
                 return SinDespertador(limpio);
             }
             if (!permanente) { motivo = "no estaba escuchando"; return ""; }
-            if (!EmpiezaDespierto(limpio) && !esDespierto) { motivo = "no me hablaron"; return ""; }
+            // Con el modo escucha prendido, toda frase va al modelo con su confianza. Solo se
+            // tira lo que es ruido para el propio motor de voz, y se anota el motivo.
+            if (confianza < 0.20) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+            ambiente = true;
             string sin = SinDespertador(limpio);
-            if (sin.Length == 0) { motivo = "me llamo pero no dijo la orden"; return ""; }
-            return sin;
+            return sin.Length > 0 ? sin : limpio;
         }
 
         // Quita puntuacion sobrante y espacios repetidos, y pasa a minusculas sin acentos.
@@ -313,12 +330,36 @@ namespace Visor
 
         internal static void EjecutarOrdenVoz(string orden)
         {
+            EjecutarOrdenVoz(orden, false, 1.0);
+        }
+
+        // ambiente=true: la frase salio del modo escucha, no del push-to-talk. En ese caso la
+        // decide el modelo del portal (el le manda el texto y su confianza) y NUNCA se cae al
+        // plan local: ejecutar a ciegas lo que se oyo en la habitacion seria peor que no hacer nada.
+        internal static void EjecutarOrdenVoz(string orden, bool ambiente, double confianza)
+        {
             if (string.IsNullOrEmpty(orden)) return;
             if (Pausado) { AvisoPoner("en pausa"); AnotarConsola("VOZ orden ignorada, el agente esta en pausa: " + orden); return; }
+            if (ambiente)
+            {
+                // Guardia de ritmo, no de significado: una frase cada 1.5 s como mucho. El
+                // motor de voz parte una frase larga en pedazos y no queremos una llamada al
+                // modelo por pedazo. Lo que se descarta se dice, no se tira en silencio.
+                lock (candadoVoz)
+                {
+                    if ((DateTime.Now - ultimoAmbiente).TotalSeconds < 1.5)
+                    {
+                        EscribirVoz("VOZ frase ambiente descartada por ritmo: " + orden);
+                        AnotarRemoto("VOZ frase ambiente descartada por ritmo (menos de 1.5 s): " + orden);
+                        return;
+                    }
+                    ultimoAmbiente = DateTime.Now;
+                }
+            }
             AvisoPoner("te oi");
-            AnotarConsola("VOZ orden: " + orden);
+            AnotarConsola("VOZ orden" + (ambiente ? " (ambiente, decide el modelo)" : "") + ": " + orden);
             string respuesta = "";
-            if (Tareas.IntentarOrden(orden, out respuesta))
+            if (!ambiente && Tareas.IntentarOrden(orden, out respuesta))
             {
                 AnotarConsola("VOZ tareas: " + respuesta);
                 EscribirVoz("tareas: " + respuesta);
@@ -330,7 +371,7 @@ namespace Visor
             // cae al plan local, y el registro lo dice con todas sus letras.
             string estado = "", pregunta = "", error = "";
             bool detenida = false, sinPortal = false;
-            bool ok = OrdenPorPortal(orden, out estado, out detenida, out pregunta, out error, out sinPortal);
+            bool ok = OrdenPorPortal(orden, ambiente, confianza, out estado, out detenida, out pregunta, out error, out sinPortal);
             if (ok && detenida)
             {
                 EscribirVoz("VOZ detenida por el portal: " + pregunta);
@@ -349,6 +390,15 @@ namespace Visor
                 EscribirVoz("VOZ no se ejecuto: " + error);
                 AnotarConsola("VOZ no se ejecuto: " + error);
                 AvisoPoner("no se pudo");
+                return;
+            }
+            if (ambiente)
+            {
+                // Sin portal no hay quien decida si le hablaban a el: la frase se queda sin
+                // ejecutar y se dice, en vez de adivinar con el plan local.
+                EscribirVoz("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
+                AnotarConsola("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
+                AvisoPoner("en linea");
                 return;
             }
             EscribirVoz("VOZ sin portal: lo decide el Visor solo");
@@ -402,15 +452,30 @@ namespace Visor
             catch (Exception e) { sb.AppendLine("no pude listar reconocedores: " + e.Message); }
 
             // La tabla de decision: es lo que decide si se ejecuta o no.
-            fallos += Caso(sb, "ptt ejecuta sin palabra de activacion", "abre word", 0.90, true, false, false, "abre word");
-            fallos += Caso(sb, "sin ptt y sin escucha no ejecuta", "abre word", 0.90, false, false, false, "");
-            fallos += Caso(sb, "escucha permanente con visor ejecuta", "visor abre word", 0.90, false, true, true, "abre word");
-            fallos += Caso(sb, "oye visor tambien activa", "oye visor abre word", 0.90, false, true, true, "abre word");
-            fallos += Caso(sb, "platica ambiente no ejecuta", "hoy hace mucho calor", 0.90, false, true, false, "");
-            fallos += Caso(sb, "poca confianza no ejecuta", "abre word", 0.20, true, false, false, "");
-            fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word");
-            fallos += Caso(sb, "solo me llamo, no hay orden", "visor", 0.90, false, true, true, "");
-            fallos += Caso(sb, "hora con dos puntos se respeta", "visor programa a las 8:30 abre word", 0.90, false, true, true, "programa a las 8:30 abre word");
+            // El push-to-talk va directo: si el esta apretando, es para el y no se le pregunta
+            // al modelo si le hablaron.
+            fallos += Caso(sb, "ptt ejecuta sin palabra de activacion y sin preguntar al modelo", "abre word", 0.90, true, false, false, "abre word", false);
+            fallos += Caso(sb, "sin ptt y sin escucha no ejecuta", "abre word", 0.90, false, false, false, "", false);
+            // Modo escucha: sin listas de palabras, la frase va al modelo con su confianza.
+            fallos += Caso(sb, "escucha manda la frase al modelo sin palabra delante", "hoy hace mucho calor", 0.90, false, true, false, "hoy hace mucho calor", true);
+            fallos += Caso(sb, "escucha con visor delante tambien va al modelo", "visor abre word", 0.90, false, true, true, "abre word", true);
+            fallos += Caso(sb, "oye visor se quita y va al modelo", "oye visor abre word", 0.90, false, true, true, "abre word", true);
+            fallos += Caso(sb, "poca confianza con ptt no ejecuta", "abre word", 0.20, true, false, false, "", false);
+            fallos += Caso(sb, "confianza ridicula en escucha no se manda", "abre word", 0.10, false, true, false, "", false);
+            fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word", false);
+            fallos += Caso(sb, "solo me llamo: el modelo dira que no es orden", "visor", 0.90, false, true, true, "visor", true);
+            fallos += Caso(sb, "hora con dos puntos se respeta", "visor programa a las 8:30 abre word", 0.90, false, true, true, "programa a las 8:30 abre word", true);
+
+            // El cuerpo de /a/orden: la frase ambiente lleva su marca y su confianza; la del
+            // push-to-talk no, para que el portal la trate como orden directa.
+            string cAmb = CuerpoDeOrden("pc-1", "abre word", true, 0.62);
+            bool okAmb = cAmb.Contains("\"modo\":\"ambiente\"") && cAmb.Contains("\"confianza\":0.62") && cAmb.Contains("\"prompt\":\"abre word\"");
+            sb.AppendLine((okAmb ? "ok   " : "FALLO") + "  la frase ambiente va al portal marcada y con su confianza: " + cAmb);
+            if (!okAmb) fallos++;
+            string cDir = CuerpoDeOrden("pc-1", "abre word", false, 0.9);
+            bool okDir = !cDir.Contains("ambiente") && !cDir.Contains("confianza") && cDir == "{\"id\":\"pc-1\",\"prompt\":\"abre word\"}";
+            sb.AppendLine((okDir ? "ok   " : "FALLO") + "  la orden del push-to-talk va sin marcas: " + cDir);
+            if (!okDir) fallos++;
 
             double n0 = NivelDeAudio(0), n50 = NivelDeAudio(50), n100 = NivelDeAudio(100);
             sb.AppendLine("nivel 0/50/100 -> " + n0.ToString("0.00") + " / " + n50.ToString("0.00") + " / " + n100.ToString("0.00"));
@@ -424,10 +489,17 @@ namespace Visor
 
         static int Caso(StringBuilder sb, string nombre, string texto, double conf, bool ptt, bool permanente, bool gramatica, string esperado)
         {
+            return Caso(sb, nombre, texto, conf, ptt, permanente, gramatica, esperado, false);
+        }
+
+        static int Caso(StringBuilder sb, string nombre, string texto, double conf, bool ptt, bool permanente, bool gramatica, string esperado, bool esperaAmbiente)
+        {
             string motivo = "";
-            string r = DecidirVoz(texto, conf, ptt, permanente, gramatica, out motivo);
-            bool ok = (r == esperado);
-            sb.AppendLine((ok ? "ok   " : "FALLO") + "  " + nombre + ": \"" + texto + "\" -> \"" + r + "\"" + (ok ? "" : (" (esperaba \"" + esperado + "\")")) + (motivo.Length > 0 ? (" [" + motivo + "]") : ""));
+            bool ambiente = false;
+            string r = DecidirVoz(texto, conf, ptt, permanente, gramatica, out motivo, out ambiente);
+            bool ok = (r == esperado) && (ambiente == esperaAmbiente);
+            sb.AppendLine((ok ? "ok   " : "FALLO") + "  " + nombre + ": \"" + texto + "\" -> \"" + r + "\" ambiente=" + (ambiente ? "si" : "no")
+                + (ok ? "" : (" (esperaba \"" + esperado + "\" ambiente=" + (esperaAmbiente ? "si" : "no") + ")")) + (motivo.Length > 0 ? (" [" + motivo + "]") : ""));
             return ok ? 0 : 1;
         }
 

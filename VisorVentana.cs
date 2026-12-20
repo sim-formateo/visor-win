@@ -159,8 +159,23 @@ namespace Visor
         // al plan local, y el registro lo dice con todas sus letras.
         internal static bool OrdenPorPortal(string texto, out string estado, out bool detenida, out string pregunta, out string error, out bool sinPortal)
         {
+            return OrdenPorPortal(texto, false, 0, out estado, out detenida, out pregunta, out error, out sinPortal);
+        }
+
+        // El cuerpo de /a/orden. Cuando la frase viene del modo escucha (no del push-to-talk)
+        // se marca como ambiente y se manda su confianza: el que decide si se le esta hablando
+        // a el es el modelo del portal, no una lista de palabras aqui.
+        internal static string CuerpoDeOrden(string id, string texto, bool ambiente, double confianza)
+        {
+            string c = confianza.ToString("0.00").Replace(",", ".");
+            return "{\"id\":\"" + Esc(id) + "\",\"prompt\":\"" + Esc(texto) + "\""
+                + (ambiente ? (",\"modo\":\"ambiente\",\"confianza\":" + c) : "") + "}";
+        }
+
+        internal static bool OrdenPorPortal(string texto, bool ambiente, double confianza, out string estado, out bool detenida, out string pregunta, out string error, out bool sinPortal)
+        {
             estado = ""; pregunta = ""; error = ""; detenida = false; sinPortal = false;
-            string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"prompt\":\"" + Esc(texto) + "\"}";
+            string cuerpo = CuerpoDeOrden(Id, texto, ambiente, confianza);
             string resp = PortalPost("/a/orden", cuerpo, 15000);
             if (string.IsNullOrEmpty(resp)) { sinPortal = true; error = "sin conexión con el portal"; return false; }
             Dictionary<string, object> d = Json(resp);

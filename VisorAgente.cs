@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.50")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.50")]
+[assembly: System.Reflection.AssemblyVersion("2.3.51")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.51")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -269,7 +269,10 @@ namespace Visor
                     // Punto 1: el aviso de escucha se muestra siempre, compacto y pegado a la
                     // esquina inferior derecha, sin tapar el trabajo y sin robar el foco.
                     Aviso = new Overlay();
-                    Aviso.Estado = "escuchando";
+                    // El aviso decia "escuchando" siempre, aunque el modo estuviera apagado, y
+                    // por eso parecia que lo oia cuando la orden se estaba tirando. Ahora dice
+                    // el modo de verdad.
+                    Aviso.Estado = EscuchaSiempre ? "escuchando" : "en línea";
                     Aviso.Show();
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
@@ -689,7 +692,10 @@ namespace Visor
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "estado.txt"), t); } catch { }
             if (W != null) W.CambiarEstado(t);
-            AvisoPoner(t != null && t.StartsWith("conectado") ? "escuchando" : t);
+            // "conectado" es el latido del portal, no el modo de voz: el aviso mostraba
+            // "escuchando" solo porque habia conexion, y eso hacia creer que el microfono
+            // estaba atendiendo cuando el modo estaba apagado.
+            AvisoPoner(t != null && t.StartsWith("conectado") ? (EscuchaSiempre ? "escuchando" : "en línea") : t);
         }
 
         public static void AvisoPoner(string estado)
@@ -6908,6 +6914,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
                     itemVoz.Text = "Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no");
                     Programa.Anotar("escucha permanente: " + (Programa.EscuchaSiempre ? "si" : "no"));
+                    Programa.AvisoPoner(Programa.EscuchaSiempre ? "escuchando" : "en línea");
                 });
                 menuBandeja.Items.Add(itemVoz);
                 ToolStripMenuItem itemTareas = new ToolStripMenuItem("Tareas programadas");
