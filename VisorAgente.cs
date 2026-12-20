@@ -3821,6 +3821,32 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
                 AnotarConsola("ventana: retrato guardado en " + archivo);
+                // El tema oscuro de verdad, retratado aparte: la compuesta oscura es la misma
+                // ventana clara sobre un fondo oscuro, y eso no es lo que ve si elige oscuro.
+                if (Vidrio.Activo)
+                {
+                    bool antesTema = TemaClaro;
+                    try
+                    {
+                        TemaClaro = false;
+                        using (Ventana w2 = new Ventana())
+                        {
+                            w2.Show();
+                            Application.DoEvents();
+                            Thread.Sleep(1200);
+                            Application.DoEvents();
+                            using (Bitmap bo = new Bitmap(w2.Width, w2.Height))
+                            {
+                                w2.DrawToBitmap(bo, new Rectangle(0, 0, w2.Width, w2.Height));
+                                RetratoSobreFondo(bo, Path.Combine(Carpeta, "prueba-tema-oscuro.jpg"), false);
+                            }
+                            w2.Close();
+                        }
+                        AnotarConsola("ventana: retrato del tema oscuro de verdad guardado");
+                    }
+                    catch (Exception e3) { AnotarConsola("no pude retratar el tema oscuro: " + e3.Message); }
+                    finally { TemaClaro = antesTema; }
+                }
                 // Segunda foto: el dialogo para pegar el token, para verlo sin adivinar.
                 try
                 {

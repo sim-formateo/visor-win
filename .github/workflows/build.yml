@@ -791,7 +791,7 @@ jobs:
           # Con vidrio, la foto de la ventana sale negra donde va el material (Windows lo
           # compone por detras). Estos dos retratos son la misma ventana compuesta sobre un
           # fondo simulado, claro y oscuro, para poder juzgar el texto encima de algo.
-          foreach ($extra in @('prueba-vidrio-clara.jpg', 'prueba-vidrio-oscura.jpg')) {
+          foreach ($extra in @('prueba-vidrio-clara.jpg', 'prueba-vidrio-oscura.jpg', 'prueba-tema-oscuro.jpg')) {
             $fe = Join-Path $env:LOCALAPPDATA ('Visor\' + $extra)
             if (Test-Path $fe) { Copy-Item $fe . -Force; Write-Host ("retrato sobre fondo simulado: " + $extra) }
           }
