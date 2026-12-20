@@ -1134,7 +1134,7 @@ namespace Visor
 
         static int Clic(int x, int y)
         {
-            int r = MoverCursor(x, y);
+            int r = MoverEntrada(x, y);
             Thread.Sleep(60);
             int r2 = Boton(0x0002, 0);
             Thread.Sleep(60);
@@ -5350,6 +5350,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return "codigo de Windows " + codigo;
         }
 
+        // Mover el cursor por SendInput con la posicion absoluta incluida, que es lo que
+        // de verdad llega: comprobado en la CI del 20 dic, con SetCursorPos el cursor se
+        // movia pero el clic siguiente caia donde estaba antes y el boton no se pulsaba.
+        // ABSOLUTE (0x8000) + VIRTUALDESK (0x4000): las coordenadas son las de la pantalla
+        // virtual entera, que es lo que manda el portal.
+        internal static int MoverEntrada(int x, int y)
+        {
+            return Raton(0x0001 | 0x8000 | 0x4000, x, y);
+        }
+
         // 0 = se aplico. Cualquier otro numero = fallo, con su codigo.
         internal static int MoverCursor(int x, int y)
         {
@@ -5559,31 +5569,31 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Rectangle vv = SystemInformation.VirtualScreen;
                     int nx2, ny2;
                     PuntoRelativo(actual.X, actual.Y, dx, dy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
-                    codigo = MoverCursor(nx2, ny2);
+                    codigo = MoverEntrada(nx2, ny2);
                     detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2 + " dx=" + dx + " dy=" + dy;
                 }
                 else codigo = -1;
             }
             else if (tipo == "mover")
             {
-                if (hay) codigo = MoverCursor(px, py);
+                if (hay) codigo = MoverEntrada(px, py);
                 else codigo = -1;
             }
             else if (tipo == "abajo")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
                 codigo = Boton(0x0002, 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "arriba")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
                 codigo = Boton(0x0004, 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "clic_der")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(25); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(25); }
                 codigo = Boton(0x0008, 0);
                 Thread.Sleep(25);
                 int r2 = Boton(0x0010, 0);
@@ -5592,7 +5602,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "doble")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(30); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(30); }
                 codigo = rm;
                 for (int i = 0; i < 2; i++)
                 {
@@ -5613,14 +5623,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Rectangle v = SystemInformation.VirtualScreen;
                     int px2 = v.Left + (int)Math.Round(x2 * v.Width);
                     int py2 = v.Top + (int)Math.Round(y2 * v.Height);
-                    codigo = MoverCursor(px, py);
+                    codigo = MoverEntrada(px, py);
                     Thread.Sleep(40);
                     int rb = Boton(0x0002, 0);
                     if (codigo == 0) codigo = rb;
                     Thread.Sleep(60);
                     for (int i = 1; i <= 12; i++)
                     {
-                        int rp = MoverCursor(px + (px2 - px) * i / 12, py + (py2 - py) * i / 12);
+                        int rp = MoverEntrada(px + (px2 - px) * i / 12, py + (py2 - py) * i / 12);
                         if (codigo == 0) codigo = rp;
                         Thread.Sleep(15);
                     }
@@ -5633,7 +5643,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "abajo_arriba")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(20); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(20); }
                 codigo = Boton(0x0002, 0);
                 Thread.Sleep(30);
                 int r2 = Boton(0x0004, 0);
@@ -5642,7 +5652,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "soltar")
             {
-                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
                 codigo = Boton(0x0004, 0);
                 if (codigo == 0) codigo = rm;
             }
