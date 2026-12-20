@@ -4139,8 +4139,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // El cursor del equipo dentro del cuadro. La captura GDI no lo incluye, y por eso el
         // portal dibujaba su propia flecha encima del video: lo que veia la persona no era su
         // cursor. Se dibuja aqui, en el mismo sitio donde se captura, antes de pasar a JPEG.
+        // true cuando el ultimo cuadro lleva el cursor del equipo dibujado dentro. Va en la
+        // direccion del cuadro como cur=1, y el portal borra su flecha y su anillo solo entonces.
+        internal static bool CursorDibujado = false;
+
         internal static void DibujarCursor(Graphics g, Rectangle pantalla)
         {
+            CursorDibujado = false;
             try
             {
                 CURSORINFO ci = new CURSORINFO();
@@ -4153,6 +4158,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 IntPtr dc = g.GetHdc();
                 try { DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
                 finally { g.ReleaseHdc(dc); }
+                CursorDibujado = true;
             }
             catch { }
         }
@@ -5225,12 +5231,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // son los reales del JPEG, y la altura en cero fue un defecto que el portal vio.
         internal static string UrlDeCuadro(string sala, int seq, int w, int h, bool rapido)
         {
+            return UrlDeCuadro(sala, seq, w, h, rapido, -1, -1, false);
+        }
+
+        // cx/cy es donde esta el cursor del equipo, en pixeles del cuadro que se manda
+        // (cx = round(cx_pantalla * w / ancho_pantalla)); cur=1 dice que el cursor ya va
+        // dibujado dentro del jpg. Con eso el portal pone su flecha donde esta el cursor de
+        // verdad, y con cur=1 borra la flecha y el anillo.
+        internal static string UrlDeCuadro(string sala, int seq, int w, int h, bool rapido, int cx, int cy, bool cur)
+        {
             StringBuilder sb = new StringBuilder();
             sb.Append(Servidor).Append("/a/vivo/cuadro?sala=").Append(Uri.EscapeDataString(sala ?? ""));
             sb.Append("&seq=").Append(seq);
             sb.Append("&w=").Append(w);
             sb.Append("&h=").Append(h);
             if (rapido) sb.Append("&rapido=1");
+            if (cx >= 0 && cy >= 0) sb.Append("&cx=").Append(cx).Append("&cy=").Append(cy);
+            if (cur) sb.Append("&cur=1");
             sb.Append("&id=").Append(Uri.EscapeDataString(Id ?? ""));
             return sb.ToString();
         }
@@ -5571,6 +5588,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Cada evento discreto (clic, tecla, texto, rueda) deja su linea en /a/log. Los
         // movimientos van uno por segundo y un resumen cada cinco, mas cualquier fallo en el
         // acto: a 20 cuadros por segundo una linea por movimiento se comeria la cuota.
+        // El portal manda "arrastrar" UNA vez al empezar el gesto (con x2,y2 = el mismo punto),
+        // luego los "mover" normales y al final "soltar". Antes se intentaba un arrastre de
+        // longitud cero y salia en FALLO. Ahora se aprieta y se queda apretado hasta el soltar.
+        internal static bool arrastrando = false;
+        static long ultimoEventoVivo = 0;
         static long ultimoAvisoMovimiento = 0;
         static long ultimoResumenMovimiento = 0;
         static int movimientosAplicados = 0, movimientosFallados = 0;
@@ -5605,8 +5627,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
-        static void VivoAplicar(Dictionary<string, object> ev)
+        internal static int VivoAplicar(Dictionary<string, object> ev)
         {
+            ultimoEventoVivo = Environment.TickCount;
             string tipo = TipoDeEvento(Str(ev, "tipo"));
             double nx = VivoNum(ev, "x", -1), ny = VivoNum(ev, "y", -1);
             bool hay = nx >= 0 && ny >= 0;
@@ -5636,7 +5659,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // ignoraba en silencio y el clic se perdia sin dejar rastro.
                 AnotarConsola("vivo: evento que no se aplicar (tipo " + Str(ev, "tipo") + ")");
                 AnotarRemoto("vivo evento tipo=" + Str(ev, "tipo") + " NO RECONOCIDO, no se aplico");
-                return;
+                return -1;
             }
 
             int codigo = 0;
@@ -5702,8 +5725,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int px2, py2;
                 string comoDestino;
                 bool conDestino = DestinoDeArrastre(hay, x2, y2, dx, dy, px, py, vv2, out px2, out py2, out comoDestino);
-                if (conDestino)
+                if (conDestino && (px2 != px || py2 != py))
                 {
+                    // Vino con destino de verdad: arrastre completo de una vez.
                     Rectangle v = SystemInformation.VirtualScreen;
                     codigo = MoverEntrada(px, py);
                     Thread.Sleep(40);
@@ -5721,6 +5745,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (codigo == 0) codigo = rs;
                     detalle = detalle + " hasta " + px2 + "," + py2 + " (" + comoDestino + ")";
                 }
+                else if (conDestino)
+                {
+                    // Es el arranque del gesto: se aprieta aqui y se suelta con el "soltar".
+                    codigo = MoverEntrada(px, py);
+                    Thread.Sleep(20);
+                    int rb = Boton(0x0002, 0);
+                    if (codigo == 0) codigo = rb;
+                    arrastrando = true;
+                    detalle = detalle + " aprieto en " + px + "," + py + " y espero los mover y el soltar";
+                }
                 else codigo = -1;
             }
             else if (tipo == "abajo_arriba")
@@ -5737,6 +5771,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
                 codigo = Boton(0x0004, 0);
                 if (codigo == 0) codigo = rm;
+                if (arrastrando)
+                {
+                    arrastrando = false;
+                    detalle = detalle + " (fin del arrastre en " + px + "," + py + ")";
+                }
             }
             else if (tipo == "rueda")
             {
@@ -5773,6 +5812,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             else dondeQuedo = " cursor real: no se pudo leer";
             AnotarEvento("resultado " + tipo + " codigo=" + codigo + (codigo != 0 ? " (" + MotivoDeCodigo(codigo) + ")" : "") + dondeQuedo);
             AvisarEvento(tipo, detalle + dondeQuedo, codigo);
+            return codigo;
         }
 
         // Cómo cambia el ritmo según se espere o no la respuesta de cada cuadro. Se simula una
@@ -5983,6 +6023,32 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okD4 ? "ok   " : "FALLO") + "  arrastre sin punto de origen si se dice como fallo");
             if (!okD4) fallos++;
 
+            // La direccion del cuadro lleva donde esta el cursor real y si ya va dibujado.
+            string uCur = UrlDeCuadro("sala-1", 5, 800, 450, true, 400, 225, true);
+            bool okUCur = uCur.Contains("&cx=400&cy=225") && uCur.Contains("&cur=1");
+            sb.AppendLine((okUCur ? "ok   " : "FALLO") + "  la direccion del cuadro lleva el cursor real y cur=1: " + uCur);
+            if (!okUCur) fallos++;
+            string uSin = UrlDeCuadro("sala-1", 5, 800, 450, true, -1, -1, false);
+            bool okUSin = !uSin.Contains("&cx=") && !uSin.Contains("&cur=");
+            sb.AppendLine((okUSin ? "ok   " : "FALLO") + "  sin cursor conocido no se inventa cx ni cur: " + uSin);
+            if (!okUSin) fallos++;
+
+            // El arrastre como lo manda el portal: "arrastrar" con x2,y2 igual al origen es el
+            // ARRANQUE del gesto, no un arrastre de longitud cero. No puede salir codigo=-1.
+            Dictionary<string, object> evArr = new Dictionary<string, object>();
+            evArr["tipo"] = "arrastrar"; evArr["x"] = 0.5; evArr["y"] = 0.5; evArr["x2"] = 0.5; evArr["y2"] = 0.5;
+            int cArr = VivoAplicar(evArr);
+            bool okArr = cArr != -1;
+            sb.AppendLine((okArr ? "ok   " : "FALLO") + "  el arranque del arrastre (x2=x y y2=y) no truena con codigo=-1: codigo " + cArr
+                + " (" + MotivoDeCodigo(cArr) + "); aqui el raton puede no llegar, se prueba en su maquina");
+            if (!okArr) fallos++;
+            Dictionary<string, object> evSol = new Dictionary<string, object>();
+            evSol["tipo"] = "soltar"; evSol["x"] = 0.5; evSol["y"] = 0.5;
+            VivoAplicar(evSol);
+            bool okSoltado = !arrastrando;
+            sb.AppendLine((okSoltado ? "ok   " : "FALLO") + "  despues del soltar, el arrastre queda cerrado");
+            if (!okSoltado) fallos++;
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
@@ -6043,6 +6109,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             System.Collections.Generic.Queue<byte[]> cola = new System.Collections.Generic.Queue<byte[]>();
             int seqSubidos = 0;
             long sumaSubidaMs = 0; int subidas = 0;
+            // Donde esta el cursor del equipo, en pixeles del cuadro que se manda, y si el
+            // cursor ya va dibujado dentro del jpg. Va en la direccion de cada cuadro.
+            int cursorCx = -1, cursorCy = -1;
+            bool cursorCur = false;
 
             Thread[] subidores = new Thread[3];
             for (int kSub = 0; kSub < subidores.Length; kSub++)
@@ -6061,7 +6131,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     long t0 = Environment.TickCount;
                     try
                     {
-                        string urlR = UrlDeCuadro(sala, seq, anchoActual, altoActual, true);
+                        string urlR = UrlDeCuadro(sala, seq, anchoActual, altoActual, true, cursorCx, cursorCy, cursorCur);
                         string respR = VivoPost(urlR, j, 20000);
                         Dictionary<string, object> dR = Json(respR);
                         if (dR != null)
@@ -6127,11 +6197,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // perdio al reescribir el ciclo, y el portal la necesita para pintarlo.
                 altoActual = h;
                 n++;
+                // El cursor real, en la escala del cuadro que se acaba de capturar.
+                POINT pcur;
+                if (GetCursorPos(out pcur))
+                {
+                    Rectangle vs = SystemInformation.VirtualScreen;
+                    cursorCx = (int)Math.Round((pcur.X - vs.Left) * (double)w / Math.Max(1, vs.Width));
+                    cursorCy = (int)Math.Round((pcur.Y - vs.Top) * (double)h / Math.Max(1, vs.Height));
+                }
+                else { cursorCx = -1; cursorCy = -1; }
+                cursorCur = CursorDibujado;
                 if (!rapido)
                 {
                     // Camino de antes: subir el cuadro y esperar la respuesta, que trae los
                     // eventos. Es el que se usa si el portal todavia no tiene el camino nuevo.
-                    string url = UrlDeCuadro(sala, n, w, h, false);
+                    string url = UrlDeCuadro(sala, n, w, h, false, cursorCx, cursorCy, cursorCur);
                     string resp;
                     try { resp = VivoPost(url, jpg, 20000); }
                     catch (Exception e)
@@ -6173,6 +6253,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         rapido = false;
                         Anotar("vivo: el portal no acepta el camino rapido; sigo con el de antes");
                     }
+                }
+                // Un arrastre no puede quedarse con el boton apretado si el soltar no llega:
+                // se suelta a los 5 s y se dice en el registro.
+                if (arrastrando && (Environment.TickCount - ultimoEventoVivo) > 5000)
+                {
+                    int rLib = Boton(0x0004, 0);
+                    arrastrando = false;
+                    AnotarConsola("vivo: el arrastre llevaba 5 s sin noticias; solte el boton (codigo " + rLib + ")");
+                    AnotarRemoto("vivo evento arrastrar sin soltar: solte el boton a los 5 s, codigo=" + rLib);
                 }
                 // Ajuste del cuadro siguiente con lo que acaba de tardar este.
                 long dt = Environment.TickCount - tCuadro;
