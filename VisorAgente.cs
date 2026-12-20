@@ -801,6 +801,9 @@ namespace Visor
         static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
         [DllImport("user32.dll")]
         static extern bool ScreenToClient(IntPtr h, ref POINT p);
         [StructLayout(LayoutKind.Sequential)]
@@ -1807,6 +1810,35 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (!string.IsNullOrEmpty(visto) && visto.IndexOf(texto) >= 0) break;
             }
             cron.Stop();
+            if (string.IsNullOrEmpty(visto) || visto.IndexOf(texto) < 0)
+            {
+                // Ultimo recurso que si funciona con controles de Windows de verdad: poner el
+                // texto en el control por mensaje (WM_SETTEXT). No depende del foco ni del
+                // teclado, y el control lo trata como si lo hubiera escrito la persona.
+                IntPtr hControl = IntPtr.Zero;
+                try { hControl = new IntPtr(destino.Current.NativeWindowHandle); } catch { }
+                if (hControl != IntPtr.Zero)
+                {
+                    try
+                    {
+                        SendMessage(hControl, 0x000C, IntPtr.Zero, texto);
+                        Thread.Sleep(150);
+                        try
+                        {
+                            object tp2;
+                            if (destino.TryGetCurrentPattern(TextPattern.Pattern, out tp2))
+                                visto = ((TextPattern)tp2).DocumentRange.GetText(Math.Max(600, texto.Length + 80));
+                        }
+                        catch { }
+                        if (!string.IsNullOrEmpty(visto) && visto.IndexOf(texto) >= 0)
+                        {
+                            cron.Stop();
+                            return "puse " + texto.Length + " caracteres en el control y los verifique en " + cron.ElapsedMilliseconds + " ms";
+                        }
+                    }
+                    catch { }
+                }
+            }
             if (string.IsNullOrEmpty(visto) || visto.IndexOf(texto) < 0)
             {
                 // Hay apps (el Bloc de notas nuevo) que no exponen su texto por automatizacion.
