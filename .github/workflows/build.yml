@@ -625,6 +625,8 @@ jobs:
           if (!$p.WaitForExit(60000)) { Write-Host "::warning::el retrato de la ventana se colgo"; try { $p.Kill() } catch {} }
           $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ventana.jpg'
           if (Test-Path $f) { Copy-Item $f . -Force; Get-ChildItem prueba-ventana.jpg | Format-List Name,Length }
+          $f2 = Join-Path $env:LOCALAPPDATA 'Visor\prueba-token-ventana.jpg'
+          if (Test-Path $f2) { Copy-Item $f2 . -Force; Get-ChildItem prueba-token-ventana.jpg | Format-List Name,Length }
           "### Ventana" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Guardar las capturas de la prueba

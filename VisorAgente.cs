@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.34")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.34")]
+[assembly: System.Reflection.AssemblyVersion("2.3.33")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.33")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3228,10 +3228,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // se abre, se deja asentar y se dibuja a si misma en un jpg. El vidrio del
         // sistema no sale en esta foto (lo compone Windows por detras); lo que si
         // sale es la jerarquia, los textos y que no haya parches rectangulares.
+        // Cuando se retrata la ventana, no se abre el dialogo del token encima: primero se
+        // retrata el panel con su boton y despues el dialogo, en dos fotos.
+        internal static bool NoPedirToken = false;
+
         static int PruebaVentana()
         {
             try
             {
+                NoPedirToken = true;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 W = new Ventana();
@@ -3247,6 +3252,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
                 AnotarConsola("ventana: retrato guardado en " + archivo);
+                // Segunda foto: el dialogo para pegar el token, para verlo sin adivinar.
+                try
+                {
+                    Ventana.FormToken ft = new Ventana.FormToken();
+                    ft.Show();
+                    Application.DoEvents();
+                    Thread.Sleep(1200);
+                    Application.DoEvents();
+                    string archivo2 = Path.Combine(Carpeta, "prueba-token-ventana.jpg");
+                    using (Bitmap b2 = new Bitmap(ft.Width, ft.Height))
+                    {
+                        ft.DrawToBitmap(b2, new Rectangle(0, 0, ft.Width, ft.Height));
+                        b2.Save(archivo2, ImageFormat.Jpeg);
+                    }
+                    ft.Close();
+                    AnotarConsola("ventana: retrato del dialogo del token en " + archivo2);
+                }
+                catch (Exception e2) { AnotarConsola("no pude retratar el dialogo del token: " + e2.Message); }
                 return 0;
             }
             catch (Exception e)
@@ -5021,7 +5044,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
-            Size = new Size(420, 252);
+            Size = new Size(420, 292);
             TopMost = true;
             ShowInTaskbar = true;
             // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
@@ -5134,8 +5157,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // El boton del token, siempre a la vista: si falta, se nota y abre la ventana
             // para pegarlo en cualquier momento, no solo al arrancar.
             botonToken = new Button();
-            botonToken.Location = new Point(150, 172);
-            botonToken.Size = new Size(100, 34);
+            // Renglon propio abajo: en (150,172) quedaba debajo de "Salir" y no se veia.
+            botonToken.Location = new Point(20, 250);
+            botonToken.Size = new Size(200, 30);
             botonToken.FlatStyle = FlatStyle.Flat;
             botonToken.FlatAppearance.BorderSize = 0;
             botonToken.Font = new Font("Segoe UI Semibold", 9f);
@@ -5304,6 +5328,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             base.OnShown(e);
             ActualizarEstadoToken();
+            if (Programa.NoPedirToken) return;
             if (Programa.TokenMaquina.Length > 0) return;
             try
             {
