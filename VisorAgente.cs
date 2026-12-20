@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.32")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.32")]
+[assembly: System.Reflection.AssemblyVersion("2.3.33")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.33")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2189,6 +2189,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine((rechaza ? "ok   " : "FALLO") + "  rechaza un token que no tiene 40 caracteres: " + errC);
                 if (!rechaza) fallos++;
 
+                // 2c) Lo que dice la ventana: con token y sin token.
+                bool okCon = TextoEstadoToken().Contains("con token (40 caracteres)");
+                sb.AppendLine((okCon ? "ok   " : "FALLO") + "  con token la ventana dice: " + TextoEstadoToken());
+                if (!okCon) fallos++;
+                string guardado = TokenMaquina;
+                TokenMaquina = "";
+                bool okSin = TextoEstadoToken().Contains("sin token, modo compatibilidad");
+                sb.AppendLine((okSin ? "ok   " : "FALLO") + "  sin token la ventana dice: " + TextoEstadoToken());
+                if (!okSin) fallos++;
+                TokenMaquina = guardado;
+
                 // 3) El token no queda escrito en la bitácora.
                 bool noEnLog = !consola.Contains(token);
                 sb.AppendLine((noEnLog ? "ok   " : "FALLO") + "  el token no aparece en la bitácora");
@@ -3569,6 +3580,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (TokenMaquina != t) { error = "lo escribí pero no lo pude volver a leer"; return false; }
             AnotarConsola("token de máquina: guardado desde la pantalla");
             return true;
+        }
+
+
+        // Lo que dice la ventana sobre el token. En una función para poder probarlo.
+        internal static string TextoEstadoToken()
+        {
+            if (TokenMaquina.Length > 0) return "token: con token (" + TokenMaquina.Length + " caracteres)";
+            return "token: sin token, modo compatibilidad";
         }
 
         // La cabecera se pone sola en las llamadas al portal, y en ninguna otra.
@@ -4959,6 +4978,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
     class Ventana : Form
     {
         Label titulo, linea, detalle, sesion;
+        Button botonToken;
+        Label tokenEstado;
         Button boton;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
@@ -5080,6 +5101,33 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             actualizar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 60);
             actualizar.Click += new EventHandler(BuscarActualizacion);
             Controls.Add(actualizar);
+
+            // El boton del token, siempre a la vista: si falta, se nota y abre la ventana
+            // para pegarlo en cualquier momento, no solo al arrancar.
+            botonToken = new Button();
+            botonToken.Location = new Point(150, 172);
+            botonToken.Size = new Size(100, 34);
+            botonToken.FlatStyle = FlatStyle.Flat;
+            botonToken.FlatAppearance.BorderSize = 0;
+            botonToken.Font = new Font("Segoe UI Semibold", 9f);
+            botonToken.Cursor = Cursors.Hand;
+            using (GraphicsPath rt = Overlay.Redondo(new Rectangle(0, 0, botonToken.Width, botonToken.Height), 10)) botonToken.Region = new Region(rt);
+            botonToken.Click += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try { using (FormToken ft = new FormToken()) ft.ShowDialog(this); }
+                catch (Exception ex) { try { Programa.AnotarConsola("no pude abrir la ventana del token: " + ex.Message); } catch { } }
+                ActualizarEstadoToken();
+            });
+            Controls.Add(botonToken);
+
+            tokenEstado = new Label();
+            tokenEstado.Font = new Font("Segoe UI", 8f);
+            tokenEstado.BackColor = Color.Transparent;
+            tokenEstado.ForeColor = Color.FromArgb(150, 168, 196);
+            tokenEstado.Location = new Point(20, 144);
+            tokenEstado.Size = new Size(380, 20);
+            Controls.Add(tokenEstado);
+            ActualizarEstadoToken();
 
             Button micro = new Button();
             micro.Text = "Micrófono";
@@ -5217,6 +5265,27 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 textoEstado = (s == "bloqueada") ? "sesion de Windows bloqueada" : "";
                 PintarPantalla();
+            }
+            catch { }
+        }
+
+        public void ActualizarEstadoToken()
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action(ActualizarEstadoToken)); return; }
+                bool hay = Programa.TokenMaquina.Length > 0;
+                if (tokenEstado != null)
+                {
+                    tokenEstado.Text = Programa.TextoEstadoToken();
+                    tokenEstado.ForeColor = hay ? Color.FromArgb(120, 200, 160) : Color.FromArgb(240, 160, 90);
+                }
+                if (botonToken != null)
+                {
+                    botonToken.Text = hay ? "Token" : "Token (falta)";
+                    botonToken.BackColor = hay ? Color.FromArgb(36, 62, 52) : Color.FromArgb(120, 72, 30);
+                    botonToken.ForeColor = hay ? Color.FromArgb(226, 246, 238) : Color.FromArgb(255, 236, 214);
+                }
             }
             catch { }
         }
