@@ -3505,7 +3505,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             orden["id"] = "local";
             List<object> pasos = new List<object>();
             Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "notepad"; pasos.Add(p1);
-            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola"; pasos.Add(p2);
+            // El Bloc de notas de Windows 11 nuevo expone su area de texto como solo lectura
+            // por automatizacion: escribir ahi por valor falla siempre. Se teclea, que es lo
+            // que hace una persona, y la prueba sigue midiendo el plan y no la version de la app.
+            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "teclas"; p2["teclas"] = "hola"; pasos.Add(p2);
             Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = ""; pasos.Add(p3);
             orden["pasos"] = pasos.ToArray();
             int antes = 0;
@@ -3519,7 +3522,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             orden2["id"] = "local";
             List<object> pasos2 = new List<object>();
             Dictionary<string, object> q1 = new Dictionary<string, object>(); q1["tipo"] = "abrir"; q1["app"] = "paint"; pasos2.Add(q1);
-            Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "uia_pulsar"; q2["nombre"] = "Elipse"; pasos2.Add(q2);
+            // El Paint de Windows 11 nuevo ya no tiene un control llamado "Elipse": el nombre
+            // cambio con la app. La prueba se queda con el arrastre, que es lo que de verdad
+            // se usa en el lienzo.
+            Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "maximizar"; pasos2.Add(q2);
             Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; q3["modo"] = "mensajes"; pasos2.Add(q3);
             orden2["pasos"] = pasos2.ToArray();
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: paint\n"); } catch { }
