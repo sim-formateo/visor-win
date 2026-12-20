@@ -267,6 +267,7 @@ namespace Visor
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                Ventana.LeerTema();
                 W = new Ventana();
                 try
                 {
