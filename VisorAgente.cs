@@ -4351,12 +4351,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, System.Text.StringBuilder pvInfo, int nLength, out uint lpnLengthNeeded);
 
-        [DllImport("wtsapi32.dll", SetLastError = true)]
-        static extern bool WTSQuerySessionInformation(IntPtr hServer, int sessionId, int wtsInfoClass, out IntPtr ppBuffer, out int pBytesReturned);
-
-        [DllImport("wtsapi32.dll")]
-        static extern void WTSFreeMemory(IntPtr p);
-
         // Como se llama el escritorio de la entrada: "Default" es el de siempre y "Winlogon"
         // es el bloqueado o el de un cuadro de seguridad encima. Es lo unico que separa
         // "bloqueado" de "no hizo nada", porque las tres vias contestan codigo 0 igual.
