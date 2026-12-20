@@ -891,14 +891,26 @@ jobs:
             if ($k -lt $minimo) { throw "$($nombre) no se lee: contraste $k contra $($f.texto) (minimo $minimo)" }
             return "$($nombre): contraste $k contra $($f.texto) (minimo $minimo)"
           }
-          $medidas += ExigirContraste "titulo VISOR" 42 50 342 78 4.5
-          $medidas += ExigirContraste "linea de estado" 44 104 430 126 4.5
-          $medidas += ExigirContraste "subtitulo" 44 78 360 96 4.5
-          $medidas += ExigirContraste "detalle del equipo" 44 124 430 144 4.5
-          $medidas += ExigirContraste "linea del token" 44 164 430 184 4.5
-          $medidas += ExigirContraste "boton Salir" 176 192 282 222 4.5
-          $medidas += ExigirContraste "boton del token" 46 276 242 302 4.5
-          $medidas += ExigirContraste "X de cerrar" 416 7 442 33 3.0
+          $medidas += ExigirContraste "titulo VISOR" 42 58 342 86 4.5
+          $medidas += ExigirContraste "linea de estado" 44 114 450 136 4.5
+          $medidas += ExigirContraste "subtitulo" 44 86 364 104 4.5
+          $medidas += ExigirContraste "detalle del equipo" 44 134 450 154 4.5
+          $medidas += ExigirContraste "linea del token" 44 174 450 194 4.5
+          $medidas += ExigirContraste "boton Salir" 176 202 284 232 4.5
+          $medidas += ExigirContraste "boton del token" 46 286 244 312 4.5
+          if ($hayVidrio) {
+            # Los tres de la esquina van sin fondo propio sobre el vidrio: lo que se exige es
+            # que NO haya parche (que su zona sea del color del marco) y que el icono este.
+            $z = ColorDominante 430 12 466 42
+            $distintos = 0
+            for ($y = 12; $y -le 42; $y++) { for ($x = 430; $x -le 466; $x++) { $c = $bmp.GetPixel($x, $y); if ([Math]::Abs($c.R - $z.color.R) + [Math]::Abs($c.G - $z.color.G) + [Math]::Abs($c.B - $z.color.B) -gt 60) { $distintos++ } } }
+            Write-Host "esquina de la X: fondo $($z.texto) ; pixeles del icono $distintos"
+            if ($z.color.R -gt 40 -or $z.color.G -gt 40 -or $z.color.B -gt 40) { throw "los botones de la esquina tienen parche propio: fondo $($z.texto) (tiene que ser el del marco)" }
+            if ($distintos -lt 10) { throw "no encuentro el icono de la X: solo $distintos pixeles distintos del marco" }
+            $medidas += "X de cerrar: sin parche, apoyada en el vidrio ($distintos pixeles de icono)"
+          } else {
+            $medidas += ExigirContraste "X de cerrar" 436 14 462 40 3.0
+          }
           $bmp.Dispose()
           @($medidas) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 

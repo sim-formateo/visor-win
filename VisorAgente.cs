@@ -7181,7 +7181,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Location = new Point(80, 80);
-            Size = new Size(460, 330);
+            Size = new Size(480, 360);
             TopMost = true;
             ShowInTaskbar = true;
             // Tema CLARO por omision (lo pidio: "el Glass sea transparente claro no obscuro").
@@ -7212,7 +7212,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             titulo.Font = new Font("Segoe UI Semibold", 15f);
             titulo.BackColor = Color.Transparent;
             titulo.ForeColor = TemaClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
-            titulo.Location = new Point(42, 50);
+            titulo.Location = new Point(42, 58);
             titulo.Size = new Size(300, 28);
             Controls.Add(titulo);
 
@@ -7220,7 +7220,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sub.Text = "agente de vision y accion";
             sub.BackColor = Color.Transparent;
             sub.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
-            sub.Location = new Point(44, 78);
+            sub.Location = new Point(44, 86);
             sub.Size = new Size(320, 18);
             Controls.Add(sub);
 
@@ -7228,7 +7228,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             linea.Text = "iniciando";
             linea.BackColor = Color.Transparent;
             linea.ForeColor = TemaClaro ? Color.FromArgb(40, 50, 68) : Color.FromArgb(220, 230, 245);
-            linea.Location = new Point(44, 106);
+            linea.Location = new Point(44, 116);
             linea.Size = new Size(380, 20);
             Controls.Add(linea);
 
@@ -7237,7 +7237,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sesion.Font = new Font("Segoe UI", 8f);
             sesion.BackColor = Color.Transparent;
             sesion.ForeColor = TemaClaro ? Color.FromArgb(150, 80, 14) : Color.FromArgb(255, 180, 120);
-            sesion.Location = new Point(44, 146);
+            sesion.Location = new Point(44, 156);
             sesion.Size = new Size(380, 18);
             Controls.Add(sesion);
 
@@ -7245,7 +7245,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
             detalle.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
-            detalle.Location = new Point(44, 126);
+            detalle.Location = new Point(44, 136);
             detalle.Size = new Size(380, 18);
             Controls.Add(detalle);
 
@@ -7253,7 +7253,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // claro/oscuro. Es lo que pidio con "el boton de mini solar".
             Button mini = new Button();
             mini.Text = "–";
-            mini.Location = new Point(382, 7);
+            mini.Location = new Point(402, 14);
             mini.Size = new Size(30, 26);
             mini.FlatStyle = FlatStyle.Flat;
             mini.FlatAppearance.BorderSize = 0;
@@ -7270,7 +7270,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             Button tema = new Button();
             tema.Text = TemaClaro ? "☾" : "☀";
-            tema.Location = new Point(348, 7);
+            tema.Location = new Point(368, 14);
             tema.Size = new Size(30, 26);
             tema.FlatStyle = FlatStyle.Flat;
             tema.FlatAppearance.BorderSize = 0;
@@ -7299,7 +7299,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             boton = new Button();
             boton.Text = "Pausar";
-            boton.Location = new Point(44, 190);
+            boton.Location = new Point(44, 200);
             boton.Size = new Size(120, 34);
             boton.BackColor = Color.FromArgb(46, 96, 220);
             boton.ForeColor = Color.White;
@@ -7315,7 +7315,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             Button cerrar = new Button();
             cerrar.Text = "Salir";
-            cerrar.Location = new Point(174, 190);
+            cerrar.Location = new Point(174, 200);
             cerrar.Size = new Size(110, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
@@ -7333,7 +7333,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             Button actualizar = new Button();
             actualizar.Text = "Actualizar";
-            actualizar.Location = new Point(294, 190);
+            actualizar.Location = new Point(294, 200);
             actualizar.Size = new Size(140, 34);
             actualizar.FlatStyle = FlatStyle.Flat;
             actualizar.FlatAppearance.BorderSize = 0;
@@ -7351,7 +7351,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // para pegarlo en cualquier momento, no solo al arrancar.
             botonToken = new Button();
             // Renglon propio abajo: en (150,172) quedaba debajo de "Salir" y no se veia.
-            botonToken.Location = new Point(44, 274);
+            botonToken.Location = new Point(44, 284);
             botonToken.Size = new Size(200, 30);
             botonToken.FlatStyle = FlatStyle.Flat;
             botonToken.FlatAppearance.BorderSize = 0;
@@ -7370,8 +7370,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // oscuro con los modelos que hay en esta máquina. Antes era un desplegable de
             // Windows y salía con el fondo claro, desentonando con todo lo demás.
             botonModelo = new Button();
-            botonModelo.Location = new Point(254, 274);
-            botonModelo.Size = new Size(180, 30);
+            botonModelo.Location = new Point(254, 284);
+            botonModelo.Size = new Size(190, 30);
             botonModelo.FlatStyle = FlatStyle.Flat;
             botonModelo.FlatAppearance.BorderSize = 0;
             botonModelo.BackColor = Material(TemaClaro);
@@ -7424,14 +7424,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             tokenEstado.Font = new Font("Segoe UI", 8f);
             tokenEstado.BackColor = Color.Transparent;
             tokenEstado.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(150, 168, 196);
-            tokenEstado.Location = new Point(44, 166);
+            tokenEstado.Location = new Point(44, 176);
             tokenEstado.Size = new Size(380, 18);
             Controls.Add(tokenEstado);
             ActualizarEstadoToken();
 
             Button micro = new Button();
             micro.Text = "Micrófono";
-            micro.Location = new Point(44, 232);
+            micro.Location = new Point(44, 242);
             micro.Size = new Size(150, 34);
             micro.FlatStyle = FlatStyle.Flat;
             micro.FlatAppearance.BorderSize = 0;
@@ -7446,7 +7446,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             Button escuchar = new Button();
             escuchar.Text = "Escuchar";
-            escuchar.Location = new Point(204, 232);
+            escuchar.Location = new Point(204, 242);
             escuchar.Size = new Size(230, 34);
             escuchar.FlatStyle = FlatStyle.Flat;
             escuchar.FlatAppearance.BorderSize = 0;
@@ -7478,7 +7478,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, equis.Width, equis.Height), 8)) equis.Region = new Region(re);
             }
             equis.TextAlign = ContentAlignment.MiddleCenter;
-            equis.Location = new Point(416, 7);
+            equis.Location = new Point(436, 14);
             equis.Size = new Size(26, 26);
             equis.Cursor = Cursors.Hand;
             equis.Click += new EventHandler(Salir);
@@ -7488,7 +7488,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             mover.Text = "";
             mover.BackColor = Color.Transparent;
             mover.Location = new Point(0, 0);
-            mover.Size = new Size(340, 40);
+            mover.Size = new Size(360, 44);
             mover.MouseDown += new MouseEventHandler(ArrastrarVentana);
             Controls.Add(mover);
             mover.BringToFront();
@@ -7507,6 +7507,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     b.FlatAppearance.BorderSize = 1;
                     b.FlatAppearance.BorderColor = TemaClaro ? Color.FromArgb(198, 208, 224) : Color.FromArgb(98, 110, 132);
                 }
+                // Los tres de la esquina, sin fondo propio: en el marco del vidrio el negro es
+                // "aqui no pinte nada", asi que se apoyan en el material y solo se ve el icono.
+                // Un gris solido ahi se lee como un parche rectangular pegado en la esquina.
+                Button[] esquina = new Button[] { mini, tema };
+                for (int i = 0; i < esquina.Length; i++)
+                {
+                    esquina[i].BackColor = Color.Black;
+                    esquina[i].FlatAppearance.BorderSize = 0;
+                    esquina[i].FlatAppearance.MouseOverBackColor = TemaClaro ? Color.FromArgb(222, 227, 235) : Color.FromArgb(60, 70, 88);
+                    esquina[i].FlatAppearance.MouseDownBackColor = TemaClaro ? Color.FromArgb(210, 216, 226) : Color.FromArgb(48, 56, 72);
+                }
+                equis.BackColor = Color.Black;
             }
         }
 
@@ -7551,12 +7563,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     // Con 8 px el vidrio no se leia como vidrio, se leia como una caja con un
                     // borde raro; con marco y tarjeta se ve la jerarquia: material alrededor,
                     // contenido encima.
-                    Rectangle tarjeta = new Rectangle(24, 40, Width - 48, Height - 64);
+                    Rectangle tarjeta = new Rectangle(24, 46, Width - 48, Height - 70);
                     // Sombra: tres anillos hacia afuera, cada uno mas claro. Es opaca porque en
                     // esta ventana no hay transparencia por pixel; se lee como sombra igual.
                     Color[] anillos = TemaClaro
-                        ? new Color[] { Color.FromArgb(196, 201, 210), Color.FromArgb(216, 220, 227), Color.FromArgb(234, 236, 241) }
-                        : new Color[] { Color.FromArgb(10, 13, 20), Color.FromArgb(16, 20, 28), Color.FromArgb(22, 27, 36) };
+                        ? new Color[] { Color.FromArgb(150, 158, 172), Color.FromArgb(184, 190, 202), Color.FromArgb(216, 220, 229) }
+                        : new Color[] { Color.FromArgb(4, 6, 10), Color.FromArgb(10, 13, 19), Color.FromArgb(17, 21, 29) };
                     for (int i = anillos.Length; i >= 1; i--)
                     {
                         Rectangle r = new Rectangle(tarjeta.X - i * 2, tarjeta.Y - i * 2, tarjeta.Width + i * 4, tarjeta.Height + i * 4);
