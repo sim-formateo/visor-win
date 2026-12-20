@@ -79,15 +79,19 @@ jobs:
           $wb = Buscar-Dll "WindowsBase"
           $uia = Buscar-Dll "UIAutomationClient"
           $uiat = Buscar-Dll "UIAutomationTypes"
-          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat"
-          foreach ($r in @($sp, $wb, $uia, $uiat)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
+          # Para leer los cuadros de un video sin instalar nada (lector de medios de Windows).
+          $pc = Buscar-Dll "PresentationCore"
+          # PresentationCore pide System.Xaml para las firmas que usan Uri.
+          $sx = Buscar-Dll "System.Xaml"
+          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat ; pc=$pc ; sx=$sx"
+          foreach ($r in @($sp, $wb, $uia, $uiat, $pc, $sx)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
           # y la bandeja, para que no haya uno distinto en cada lado.
           if (!(Test-Path "visor.ico")) { throw "falta visor.ico" }
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -403,6 +407,32 @@ jobs:
           "### Bucle de vision" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el bucle acepta varias acciones, no respeta el terminado, o manda capturas fuera de la maquina" }
+
+      - name: Tener ffmpeg para la prueba del video (si no se puede, la prueba lo dice)
+        # El runner no trae ffmpeg. Sin el, la prueba de aprender de un video no puede
+        # fabricar el video de prueba y lo avisa; con el, se prueba el camino completo.
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { Write-Host "ffmpeg ya esta: $((Get-Command ffmpeg).Source)"; exit 0 }
+          try { choco install ffmpeg -y --no-progress } catch { Write-Host "::warning::no pude instalar ffmpeg: $($_.Exception.Message)" }
+          if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { Write-Host "ffmpeg instalado: $((Get-Command ffmpeg).Source)" } else { Write-Host "::warning::sigo sin ffmpeg" }
+
+      - name: Probar aprender de un video (cuadros, pasos y receta guardada)
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-aprender.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-aprender' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-aprender.txt" }
+          "### Aprender de un video" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -eq 2) {
+            Write-Host "::warning::esta maquina no trae ffmpeg: la extraccion de cuadros NO se probo aqui; solo el ensamblado y el guardado"
+          }
+          elseif ($p.ExitCode -ne 0) { throw "aprender de un video fallo: no funde lo repetido, guarda un verbo inventado o se traga un archivo que no es video" }
 
       - name: Probar que el preview enseñe el plan completo al llegar
         timeout-minutes: 3

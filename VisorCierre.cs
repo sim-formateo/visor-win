@@ -112,6 +112,17 @@ namespace Visor
         internal static int TopeDeOrden(Dictionary<string, object> orden)
         {
             int tope = 180;
+            // Aprender de un video: bajar el archivo, sacar hasta 16 cuadros y pasar cada uno
+            // por el modelo local. 180 s no alcanzan; 900 dejan aire de sobra y siguen
+            // cortando una orden que se atasque.
+            if (orden != null)
+            {
+                string video = Str(orden, "video");
+                string texto = Str(orden, "prompt");
+                if (texto.Length == 0) texto = Str(orden, "objetivo");
+                string v2, n2;
+                if (video.Length > 0 || QuiereAprender(texto, out v2, out n2)) return 900;
+            }
             object o;
             if (orden != null && orden.TryGetValue("pasos", out o) && o is System.Collections.IEnumerable)
             {
