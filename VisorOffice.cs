@@ -29,7 +29,7 @@ namespace Visor
     {
         // El guion que habla con Office. Va aqui dentro, como el de la camara y el del OCR.
         // Devuelve por la salida el nombre del documento y el texto leido de vuelta.
-        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '')
+        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0)
 $ErrorActionPreference = 'Stop'
 function Fallo($m) { Write-Output ('ERROR ' + $m); exit 1 }
 function Enganchar($id) {
@@ -48,7 +48,19 @@ try {
     $doc = $null
     try { if ($app.Documents.Count -gt 0) { $doc = $app.Documents.Item($app.Documents.Count) } } catch { }
     if (-not $doc) { $doc = $app.Documents.Add(); try { $doc.Saved = $true } catch { } }
-    if ($texto) { $doc.Content.InsertAfter($texto) }
+    # Antes de escribir: la hoja tiene que estar vacia. Si ya trae texto, no se toca.
+    # Escribir encima de lo que habia fue lo que mezclo "DOOM" con la orden nueva.
+    $previo = ''
+    try { $previo = [string]$doc.Content.Text } catch { $previo = '' }
+    if ($texto -and $previo.Trim().Length -gt 0) {
+      Fallo ('el documento "' + [string]$doc.Name + '" ya tiene texto ("' + $previo.Trim().Substring(0, [Math]::Min(40, $previo.Trim().Length)) + '"); no escribo encima')
+    }
+    if ($texto) {
+      $rng = $doc.Content
+      $rng.Collapse(0)
+      $rng.InsertAfter($texto)
+      if ($color -ne 0) { try { $rng.Font.Color = $color } catch { } }
+    }
     $doc.Activate()
     $leido = [string]$doc.Content.Text
     $nombre = [string]$doc.Name
@@ -115,6 +127,11 @@ try {
         // Devuelve el texto leido de vuelta; deja en documento el nombre del documento.
         internal static string OfficeEscribir(string programa, string texto, out string error, out long ms, out string documento, out bool creada)
         {
+            return OfficeEscribir(programa, texto, 0, out error, out ms, out documento, out creada);
+        }
+
+        internal static string OfficeEscribir(string programa, string texto, int color, out string error, out long ms, out string documento, out bool creada)
+        {
             error = ""; ms = 0; documento = ""; creada = false;
             DateTime t0 = DateTime.Now;
             try
@@ -125,7 +142,7 @@ try {
                 ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + RutaGuionOffice() +
                     "\" -programa \"" + programa + "\" -texto \"" + (texto == null ? "" : texto.Replace("\"", "'")) +
-                    "\" -salida \"" + salida + "\"");
+                    "\" -salida \"" + salida + "\"" + (color != 0 ? " -color " + color : ""));
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -210,8 +227,28 @@ try {
         // Lanza si cualquiera de las tres comprobaciones falla.
         internal static string EscribirPorOffice(string programa, string texto)
         {
+            return EscribirPorOffice(programa, texto, "");
+        }
+
+        // El color va por paso, no por orden: el mismo documento puede llevar una linea en
+        // negro y otra en rojo. 0 = el color que ya tenga.
+        internal static int ColorDeNombre(string color)
+        {
+            string c = (color ?? "").Trim().ToLowerInvariant();
+            if (c.Length == 0) return 0;
+            if (c == "rojo" || c == "red") return 255;
+            if (c == "azul" || c == "blue") return 16711680;
+            if (c == "verde" || c == "green") return 65280;
+            if (c == "negro" || c == "black") return 0;
+            int n;
+            if (int.TryParse(c, out n)) return n;
+            return 0;
+        }
+
+        internal static string EscribirPorOffice(string programa, string texto, string color)
+        {
             string error; long ms; string documento; bool creada;
-            string leido = OfficeEscribir(programa, texto, out error, out ms, out documento, out creada);
+            string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), out error, out ms, out documento, out creada);
             if (leido == null)
                 throw new Exception("no pude escribir en " + programa + " por automatización: " + error);
 

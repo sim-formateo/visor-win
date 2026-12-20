@@ -33,6 +33,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # El 2.3.34 salio con la version del instalador en 2.3.34 y la del ejecutable en 2.3.33:
+      # el release se llamaba 2.3.34 pero el programa decia 2.3.33 y el actualizador lo
+      # habria ofrecido para siempre. Si los dos numeros no son el mismo, no se compila.
+      - name: La version del instalador y la del ejecutable tienen que ser la misma
+        shell: pwsh
+        run: |
+          $iss = (Select-String -Path visor.iss -Pattern 'MyAppVersion\s*"?([0-9.]+)').Matches[0].Groups[1].Value
+          $cs  = (Select-String -Path VisorAgente.cs -Pattern 'AssemblyVersion\("([0-9.]+)"\)').Matches[0].Groups[1].Value
+          Write-Host "visor.iss: $iss ; VisorAgente.cs: $cs"
+          if ($iss -ne $cs) { throw "la version no coincide: visor.iss dice $iss y el ejecutable dice $cs. Sube las dos con subir-version.py." }
+
       - name: Compilar el agente
         shell: pwsh
         run: |
@@ -344,6 +355,30 @@ jobs:
           "### Planificador" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el planificador no impone lo que debe: verbo inventado, verificacion, formato o caida a reglas" }
+
+      - name: Probar que Office no escriba encima y que el color vaya por paso
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-office-color.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-office-color' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-office-color.txt" }
+          "### Office: no escribir encima y color por paso" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el guion de Office no trae la comprobacion de hoja vacia o el color por paso" }
+
+      - name: Probar que el preview enseñe el plan completo al llegar
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-resumen-plan.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-resumen-plan' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-resumen-plan.txt" }
+          "### Preview: el plan completo y cual paso lleva el color" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el resumen del plan no trae los pasos o pone el color donde no es" }
 
       - name: Probar el token de la maquina (cabecera al portal y modo compatibilidad)
         timeout-minutes: 3

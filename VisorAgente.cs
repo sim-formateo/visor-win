@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.34")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.34")]
+[assembly: System.Reflection.AssemblyVersion("2.3.35")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.35")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -100,6 +100,8 @@ namespace Visor
             bool pruebaRapidez = false;
             bool pruebaPlanModelo = false;
             bool pruebaToken = false;
+            bool pruebaOfficeColor = false;
+            bool pruebaResumenPlan = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -147,6 +149,8 @@ namespace Visor
                     if (args[i] == "--prueba-rapidez") { pruebaRapidez = true; }
                     if (args[i] == "--prueba-plan-modelo") { pruebaPlanModelo = true; }
                     if (args[i] == "--prueba-token") { pruebaToken = true; }
+                    if (args[i] == "--prueba-office-color") { pruebaOfficeColor = true; }
+                    if (args[i] == "--prueba-resumen-plan") { pruebaResumenPlan = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -198,6 +202,8 @@ namespace Visor
                 if (pruebaRapidez) { Environment.Exit(PruebaRapidez()); return; }
                 if (pruebaPlanModelo) { Environment.Exit(PruebaPlanModelo()); return; }
                 if (pruebaToken) { Environment.Exit(PruebaToken()); return; }
+                if (pruebaOfficeColor) { Environment.Exit(PruebaOfficeColor()); return; }
+                if (pruebaResumenPlan) { Environment.Exit(PruebaResumenPlan()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -1981,6 +1987,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             vivoSalaPlan = Str(orden, "sala");
             vivoSeqPlan = 0;
+            string resumenPlan = ResumenDelPlan(pasos);
+            if (resumenPlan.Length > 0)
+            {
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "0 " + resumenPlan + Environment.NewLine); } catch { }
+                if (id != "local") Paso(id, 0, total + 1, resumenPlan, "plan", false, null);
+                else AnotarConsola("PLAN " + resumenPlan);
+            }
             CuadroPlan();
             for (int i = 0; i < pasos.Length; i++)
             {
@@ -2013,7 +2026,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
-                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), AplicarFormato(Str(p, "texto"), Str(p, "formato")));
+                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
@@ -2116,6 +2129,75 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
 
+
+
+        // Prueba del resumen que va al preview: los tres pasos, y el color donde toca.
+        internal static int PruebaResumenPlan()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA RESUMEN PLAN " + DateTime.Now.ToString("s"));
+            object[] pasos = new object[3];
+            Dictionary<string, object> p1 = new Dictionary<string, object>();
+            p1["tipo"] = "abrir"; p1["app"] = "Word";
+            Dictionary<string, object> p2 = new Dictionary<string, object>();
+            p2["tipo"] = "office_escribir"; p2["app"] = "Word"; p2["texto"] = "paralangstutirimicuaron";
+            Dictionary<string, object> p3 = new Dictionary<string, object>();
+            p3["tipo"] = "office_escribir"; p3["app"] = "Word"; p3["texto"] = "tolondrón"; p3["color"] = "rojo";
+            pasos[0] = p1; pasos[1] = p2; pasos[2] = p3;
+            string r = ResumenDelPlan(pasos);
+            sb.AppendLine("resumen: " + r);
+            bool okTres = r.Contains("plan de 3 pasos") && r.Contains("1) abrir Word") && r.Contains("2) office_escribir Word") && r.Contains("3) office_escribir Word");
+            sb.AppendLine((okTres ? "ok   " : "FALLO") + "  el preview trae los tres pasos");
+            if (!okTres) fallos++;
+            bool okColor = r.Contains("tolondrón\" en rojo") && !r.Contains("paralangstutirimicuaron\" en rojo");
+            sb.AppendLine((okColor ? "ok   " : "FALLO") + "  el color va en el paso que lo pide, no en todos");
+            if (!okColor) fallos++;
+            bool okVacio = ResumenDelPlan(new object[0]) == "" && ResumenDelPlan(null) == "";
+            sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  sin pasos no inventa resumen");
+            if (!okVacio) fallos++;
+            sb.AppendLine(fallos == 0 ? "PRUEBA RESUMEN PLAN OK" : ("PRUEBA RESUMEN PLAN FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-resumen-plan.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Prueba del color por paso y del guion de Office: lo que la CI puede probar sin
+        // Office es que el color se traduzca bien y que el guion lleve la comprobación de
+        // que la hoja está vacía antes de escribir, y la asignación del color.
+        internal static int PruebaOfficeColor()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA OFFICE COLOR " + DateTime.Now.ToString("s"));
+
+            int[,] casos = new int[,] { { 0, 0 } };
+            bool okRojo = ColorDeNombre("rojo") == 255;
+            sb.AppendLine((okRojo ? "ok   " : "FALLO") + "  rojo -> " + ColorDeNombre("rojo"));
+            if (!okRojo) fallos++;
+            bool okNegro = ColorDeNombre("negro") == 0 && ColorDeNombre("") == 0 && ColorDeNombre("inventado") == 0;
+            sb.AppendLine((okNegro ? "ok   " : "FALLO") + "  negro, vacío y desconocido -> sin color");
+            if (!okNegro) fallos++;
+            bool okAzul = ColorDeNombre("azul") == 16711680;
+            sb.AppendLine((okAzul ? "ok   " : "FALLO") + "  azul -> " + ColorDeNombre("azul"));
+            if (!okAzul) fallos++;
+
+            string guion = GuionOffice;
+            bool okVacio = guion.Contains("ya tiene texto") && guion.Contains("no escribo encima") && guion.Contains("$previo.Trim().Length");
+            sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  el guion no escribe encima de un documento con texto");
+            if (!okVacio) fallos++;
+            bool okColorGuion = guion.Contains("$rng.Font.Color = $color") && guion.Contains("[int]$color");
+            sb.AppendLine((okColorGuion ? "ok   " : "FALLO") + "  el guion aplica el color al texto de ese paso");
+            if (!okColorGuion) fallos++;
+            bool okLista = ListaDeVerbos().Contains("color") && VerbosJson().Contains("\"color\"");
+            sb.AppendLine((okLista ? "ok   " : "FALLO") + "  el planificador conoce el campo color");
+            if (!okLista) fallos++;
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA OFFICE COLOR OK" : ("PRUEBA OFFICE COLOR FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-office-color.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
 
         // Prueba del token de máquina: se lee del archivo, va en la cabecera de las llamadas
         // al portal y en ninguna otra, y si falta el agente arranca en modo compatibilidad.
@@ -3337,6 +3419,40 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { r.Close(); }
             }
             catch (Exception e) { Anotar("subida de captura fallo: " + e.Message); }
+        }
+
+        // El preview tiene que enseñar el plan tal como llega: los tres pasos, y cuál lleva
+        // el color. El portal apunta cada paso que le mando, así que el plan va en un solo
+        // renglón (n=0) al recibirlo, antes de ejecutar nada.
+        internal static string ResumenDelPlan(object[] pasos)
+        {
+            if (pasos == null || pasos.Length == 0) return "";
+            StringBuilder sb = new StringBuilder();
+            sb.Append("plan de ").Append(pasos.Length).Append(pasos.Length == 1 ? " paso: " : " pasos: ");
+            for (int i = 0; i < pasos.Length; i++)
+            {
+                Dictionary<string, object> p = pasos[i] as Dictionary<string, object>;
+                if (i > 0) sb.Append(" · ");
+                sb.Append(i + 1).Append(") ");
+                if (p == null) { sb.Append("?"); continue; }
+                string tipo = Str(p, "tipo");
+                string que = Str(p, "app");
+                if (que.Length == 0) que = Str(p, "nombre");
+                if (que.Length == 0) que = Str(p, "id");
+                string texto = Str(p, "texto");
+                sb.Append(tipo);
+                if (que.Length > 0) sb.Append(" ").Append(que);
+                if (texto.Length > 0)
+                {
+                    if (texto.Length > 40) texto = texto.Substring(0, 40) + "…";
+                    sb.Append(" \"").Append(texto).Append("\"");
+                }
+                string color = Str(p, "color");
+                if (color.Length > 0) sb.Append(" en ").Append(color);
+                string formato = Str(p, "formato");
+                if (formato.Length > 0) sb.Append(" (").Append(formato).Append(")");
+            }
+            return sb.ToString();
         }
 
         static void Paso(string orden, int n, int total, string texto, string estado, bool fin, string cap)

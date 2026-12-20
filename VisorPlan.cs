@@ -49,7 +49,7 @@ namespace Visor
             sb.AppendLine("- minimizar_app: app");
             sb.AppendLine("- minimizar_todo: (sin campos)");
             sb.AppendLine("- maximizar: (sin campos)");
-            sb.AppendLine("- office_escribir: app, texto, formato (opcional)");
+            sb.AppendLine("- office_escribir: app, texto, formato (opcional), color (opcional: rojo, azul, verde, negro)");
             sb.AppendLine("- estado_ollama: (sin campos)");
             sb.AppendLine("- traer_modelo: modelo");
             sb.AppendLine("- medir_modelo: modelo");
@@ -304,7 +304,7 @@ namespace Visor
                 new string[] { "minimizar_app", "app" },
                 new string[] { "minimizar_todo" },
                 new string[] { "maximizar" },
-                new string[] { "office_escribir", "app", "texto", "formato" },
+                new string[] { "office_escribir", "app", "texto", "formato", "color" },
                 new string[] { "estado_ollama" },
                 new string[] { "traer_modelo", "modelo" },
                 new string[] { "medir_modelo", "modelo" },
@@ -779,7 +779,7 @@ namespace Visor
 
             // 10) La lista tipada y la pantalla como objeto, que es lo que espera el portal.
             string verbosJson = VerbosJson();
-            bool okVerbos = verbosJson.Contains("\"tipo\":\"office_escribir\"") && verbosJson.Contains("\"campos\":[\"app\",\"texto\",\"formato\"]") && verbosJson.StartsWith("[");
+            bool okVerbos = verbosJson.Contains("\"tipo\":\"office_escribir\"") && verbosJson.Contains("\"campos\":[\"app\",\"texto\",\"formato\",\"color\"]") && verbosJson.StartsWith("[");
             sb.AppendLine((okVerbos ? "ok   " : "FALLO") + "  la lista de verbos va tipada con sus campos");
             if (!okVerbos) fallos++;
             string pantallaJson = PantallaJson();
