@@ -2386,8 +2386,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!okAzul) fallos++;
 
             string guion = GuionOffice;
-            bool okVacio = guion.Contains("ya tiene texto") && guion.Contains("no escribo encima") && guion.Contains("$previo.Trim().Length");
-            sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  el guion no escribe encima de un documento con texto");
+            // Desde 2.3.41 el guion ya no se niega: abre un documento nuevo y escribe ahí.
+            bool okVacio = guion.Contains("$previo.Trim().Length") && guion.Contains("$modo -ne 'agregar'")
+                && guion.Contains("$app.Documents.Add()") && guion.Contains("abri un documento nuevo porque");
+            sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  el guion abre documento nuevo cuando el abierto ya tiene texto");
             if (!okVacio) fallos++;
             bool okColorGuion = guion.Contains("$rng.Font.Color = $color") && guion.Contains("[int]$color");
             sb.AppendLine((okColorGuion ? "ok   " : "FALLO") + "  el guion aplica el color al texto de ese paso");
