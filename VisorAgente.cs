@@ -1761,16 +1761,25 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         if (h != IntPtr.Zero && GetForegroundWindow() != h)
             throw new Exception("la ventana no quedo al frente: no escribo para no mandar el texto a otra parte");
 
+        // El area de texto del Bloc de notas de Windows 11 nuevo es de solo lectura para el
+        // patron de valor: SetValue lanza "Value is read-only". Antes eso tumbaba el paso; ahora
+        // se sigue por el camino de pegar, que es lo que hace una persona.
         object pat;
         if (destino.TryGetCurrentPattern(ValuePattern.Pattern, out pat))
         {
-            ((ValuePattern)pat).SetValue(texto);
-            string leido = "";
-            try { leido = ((ValuePattern)pat).Current.Value; } catch { }
-            cron.Stop();
-            if (leido != null && leido.IndexOf(texto) >= 0)
-                return "inyecte " + texto.Length + " caracteres de una sola vez y los verifique en " + cron.ElapsedMilliseconds + " ms";
-            throw new Exception("puse el valor pero no se leyo de vuelta");
+            try
+            {
+                ((ValuePattern)pat).SetValue(texto);
+                string leido = "";
+                try { leido = ((ValuePattern)pat).Current.Value; } catch { }
+                cron.Stop();
+                if (leido != null && leido.IndexOf(texto) >= 0)
+                    return "inyecte " + texto.Length + " caracteres de una sola vez y los verifique en " + cron.ElapsedMilliseconds + " ms";
+            }
+            catch (Exception eValor)
+            {
+                AnotarConsola("escribir: el campo no acepta el valor por automatizacion (" + Corto(eValor.Message) + "); pego con el teclado");
+            }
         }
 
         string antes = null;
@@ -3505,10 +3514,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             orden["id"] = "local";
             List<object> pasos = new List<object>();
             Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "notepad"; pasos.Add(p1);
-            // El Bloc de notas de Windows 11 nuevo expone su area de texto como solo lectura
-            // por automatizacion: escribir ahi por valor falla siempre. Se teclea, que es lo
-            // que hace una persona, y la prueba sigue midiendo el plan y no la version de la app.
-            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "teclas"; p2["teclas"] = "hola"; pasos.Add(p2);
+            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola"; pasos.Add(p2);
             Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = ""; pasos.Add(p3);
             orden["pasos"] = pasos.ToArray();
             int antes = 0;
