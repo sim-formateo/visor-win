@@ -5362,7 +5362,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Manda la entrada y comprueba cuantas acepto el sistema. SendInput devuelve cuantas
         // entradas puso en la cola: si son menos de las que se mandaron, no se aplicaron, y
         // GetLastError dice por que.
-        internal static int MandarEntrada(ENTRADA[] a)
+        static int MandarEntrada(ENTRADA[] a)
         {
             if (a == null || a.Length == 0) return -1;
             Marshal.GetLastWin32Error();
