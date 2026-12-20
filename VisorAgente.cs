@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.55")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.55")]
+[assembly: System.Reflection.AssemblyVersion("2.3.56")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.56")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7061,15 +7061,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, escuchar.Width, escuchar.Height), 10)) escuchar.Region = new Region(re);
             escuchar.Click += new EventHandler(delegate(object o, EventArgs e)
             {
-                Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
-                escuchar.Text = Programa.EscuchaSiempre ? "Escuchando (di Visor...)" : "Escuchar";
+                // Tambien por el camino unico: el texto ya no pide palabra de activacion,
+                // porque ahora decide el modelo si le hablan a el.
+                Programa.PonerEscucha(!Programa.EscuchaSiempre, "boton Escuchar de la ventana");
+                escuchar.Text = Programa.EscuchaSiempre ? "Escuchando" : "Escuchar";
             });
             Controls.Add(escuchar);
 
             Label equis = new Label();
             equis.Text = "\u2715";
             equis.Font = new Font("Segoe UI", 11f);
-            equis.ForeColor = Color.FromArgb(190, 205, 225);
+            // En tema claro este gris casi no se veia: la X necesita contraste.
+            equis.ForeColor = TemaClaro ? Color.FromArgb(86, 98, 118) : Color.FromArgb(190, 205, 225);
             equis.TextAlign = ContentAlignment.MiddleCenter;
             equis.Location = new Point(384, 10);
             equis.Size = new Size(26, 26);
@@ -7198,13 +7201,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (tokenEstado != null)
                 {
                     tokenEstado.Text = Programa.TextoEstadoToken();
-                    tokenEstado.ForeColor = hay ? Color.FromArgb(120, 200, 160) : Color.FromArgb(240, 160, 90);
+                    tokenEstado.ForeColor = TemaClaro
+                        ? (hay ? Color.FromArgb(14, 92, 62) : Color.FromArgb(150, 82, 18))
+                        : (hay ? Color.FromArgb(120, 200, 160) : Color.FromArgb(240, 160, 90));
                 }
                 if (botonToken != null)
                 {
                     botonToken.Text = hay ? "Token" : "Token (falta)";
-                    botonToken.BackColor = hay ? Color.FromArgb(36, 62, 52) : Color.FromArgb(120, 72, 30);
-                    botonToken.ForeColor = hay ? Color.FromArgb(226, 246, 238) : Color.FromArgb(255, 236, 214);
+                    // En tema claro, el boton del token era cafe oscuro con texto oscuro encima:
+                    // el elemento con menos contraste de la ventana. Ahora es claro como los
+                    // demas y el aviso va en ambar legible.
+                    if (TemaClaro)
+                    {
+                        botonToken.BackColor = hay ? Color.FromArgb(220, 238, 228) : Color.FromArgb(250, 238, 220);
+                        botonToken.ForeColor = hay ? Color.FromArgb(14, 92, 62) : Color.FromArgb(150, 82, 18);
+                    }
+                    else
+                    {
+                        botonToken.BackColor = hay ? Color.FromArgb(36, 62, 52) : Color.FromArgb(120, 72, 30);
+                        botonToken.ForeColor = hay ? Color.FromArgb(226, 246, 238) : Color.FromArgb(255, 236, 214);
+                    }
                 }
             }
             catch { }
