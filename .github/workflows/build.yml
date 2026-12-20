@@ -81,15 +81,17 @@ jobs:
           $uiat = Buscar-Dll "UIAutomationTypes"
           # Para leer los cuadros de un video sin instalar nada (lector de medios de Windows).
           $pc = Buscar-Dll "PresentationCore"
-          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat ; pc=$pc"
-          foreach ($r in @($sp, $wb, $uia, $uiat, $pc)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
+          # PresentationCore pide System.Xaml para las firmas que usan Uri.
+          $sx = Buscar-Dll "System.Xaml"
+          Write-Host "referencias: wb=$wb ; uia=$uia ; uiat=$uiat ; pc=$pc ; sx=$sx"
+          foreach ($r in @($sp, $wb, $uia, $uiat, $pc, $sx)) { if (!$r -or !(Test-Path $r)) { throw "falta la referencia: '$r'" } }
           # El icono del ejecutable: el mismo .ico que usan la ventana, la barra de tareas
           # y la bandeja, para que no haya uno distinto en cada lado.
           if (!(Test-Path "visor.ico")) { throw "falta visor.ico" }
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {

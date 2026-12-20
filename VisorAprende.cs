@@ -408,9 +408,11 @@ namespace Visor
                         catch (Exception e) { err = "no pude sacar los cuadros: " + Corto(e.Message); }
                         finally { try { mp.Close(); } catch { } try { disp.InvokeShutdown(); } catch { } }
                     };
-                    mp.MediaFailed += delegate(object s, System.Windows.ExceptionEventArgs e)
+                    // Sin parámetros a propósito: así no depende del tipo de evento de WPF,
+                    // que cambia de ensamblado según la versión.
+                    mp.MediaFailed += delegate
                     {
-                        err = "no pude abrir el video" + ((e.ErrorException != null) ? (": " + Corto(e.ErrorException.Message)) : " (a esta máquina le falta el códec)");
+                        err = "no pude abrir el video (a esta máquina le falta el códec, o el archivo no es un video)";
                         try { disp.InvokeShutdown(); } catch { }
                     };
                     mp.Open(new Uri(ruta));
