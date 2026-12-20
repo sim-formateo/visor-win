@@ -247,6 +247,11 @@ namespace Visor
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 try { IniciarVoz(); } catch (Exception e) { Anotar("voz no arranco: " + e.Message); }
                 try { Tareas.Iniciar(); } catch (Exception e) { Anotar("tareas no arrancaron: " + e.Message); }
+                // Si no hay token, se le pide una sola vez en pantalla: pegar y guardar.
+                if (TokenMaquina.Length == 0 && !ArrancaEnBandeja())
+                {
+                    try { using (FormToken ft = new FormToken()) ft.ShowDialog(W); } catch (Exception e) { AnotarConsola("no pude mostrar el campo del token: " + Corto(e.Message)); }
+                }
                 if (ArrancaEnBandeja()) Application.Run();
                 else Application.Run(W);
             }
@@ -2174,6 +2179,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine((okAjena ? "ok   " : "FALLO") + "  no manda el token a otro servidor");
                 if (!okAjena) fallos++;
 
+                // 2b) Guardar desde la pantalla: válido escribe, corto no toca el archivo.
+                string errG;
+                bool okGuarda = GuardarTokenMaquina("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abc", out errG);
+                sb.AppendLine((okGuarda ? "ok   " : "FALLO") + "  guarda el token pegado en pantalla" + (okGuarda ? "" : ": " + errG));
+                if (!okGuarda) fallos++;
+                string errC;
+                bool rechaza = !GuardarTokenMaquina("corto", out errC) && errC.Contains("40");
+                sb.AppendLine((rechaza ? "ok   " : "FALLO") + "  rechaza un token que no tiene 40 caracteres: " + errC);
+                if (!rechaza) fallos++;
+
                 // 3) El token no queda escrito en la bitácora.
                 bool noEnLog = !consola.Contains(token);
                 sb.AppendLine((noEnLog ? "ok   " : "FALLO") + "  el token no aparece en la bitácora");
@@ -3533,6 +3548,27 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 AvisoPoner("sin token, modo compatibilidad");
             }
             else AnotarConsola("token de máquina: presente, " + TokenMaquina.Length + " caracteres");
+        }
+
+
+        // Guardar el token que él pega en la pantalla. Se valida antes de escribir: si no son
+        // 40 caracteres, no se toca el archivo y se le dice por qué.
+        internal static bool GuardarTokenMaquina(string texto, out string error)
+        {
+            error = "";
+            string t = (texto ?? "").Trim();
+            if (t.Length != 40) { error = "el token tiene que ser de 40 caracteres; este trae " + t.Length; return false; }
+            for (int i = 0; i < t.Length; i++)
+            {
+                char c = t[i];
+                if (!char.IsLetterOrDigit(c) && c != '-' && c != '_') { error = "el token trae un carácter que no va: " + c; return false; }
+            }
+            try { File.WriteAllText(RutaTokenMaquina(), t + Environment.NewLine); }
+            catch (Exception e) { error = "no pude escribir el archivo del token: " + Corto(e.Message); return false; }
+            LeerTokenMaquina();
+            if (TokenMaquina != t) { error = "lo escribí pero no lo pude volver a leer"; return false; }
+            AnotarConsola("token de máquina: guardado desde la pantalla");
+            return true;
         }
 
         // La cabecera se pone sola en las llamadas al portal, y en ninguna otra.
@@ -5333,6 +5369,60 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             try { if (bandeja != null) { bandeja.Visible = false; } } catch { }
             Application.Exit();
+        }
+
+        // Ventana pequeña para pegar el token una sola vez. Aparece al arrancar si no hay
+        // token; él pega y pulsa Guardar, y el archivo queda escrito.
+        internal class FormToken : Form
+        {
+            TextBox caja;
+            Label aviso;
+
+            public FormToken()
+            {
+                Text = "Visor - token de esta máquina";
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                StartPosition = FormStartPosition.CenterScreen;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                TopMost = true;
+                ClientSize = new Size(560, 210);
+                BackColor = Color.FromArgb(18, 25, 38);
+                ForeColor = Color.FromArgb(234, 240, 250);
+                Font = new Font("Segoe UI", 9f);
+
+                Label l = new Label();
+                l.Text = "Esta máquina todavía no tiene token.\nPega aquí el token de 40 caracteres que te dio el portal.\nSe guarda una sola vez en la carpeta del Visor.";
+                l.SetBounds(16, 12, 528, 62);
+                Controls.Add(l);
+
+                caja = new TextBox();
+                caja.SetBounds(16, 82, 528, 26);
+                caja.Font = new Font("Consolas", 10f);
+                Controls.Add(caja);
+
+                aviso = new Label();
+                aviso.SetBounds(16, 114, 528, 22);
+                aviso.ForeColor = Color.FromArgb(240, 190, 90);
+                Controls.Add(aviso);
+
+                Button guardar = new Button();
+                guardar.Text = "Guardar token";
+                guardar.SetBounds(336, 150, 208, 34);
+                guardar.Click += delegate
+                {
+                    string error;
+                    if (Programa.GuardarTokenMaquina(caja.Text, out error)) { Close(); }
+                    else { aviso.Text = error; }
+                };
+                Controls.Add(guardar);
+
+                Button luego = new Button();
+                luego.Text = "Ahora no";
+                luego.SetBounds(16, 150, 140, 34);
+                luego.Click += delegate { Close(); };
+                Controls.Add(luego);
+            }
         }
     }
 }
