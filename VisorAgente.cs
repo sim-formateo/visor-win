@@ -2688,8 +2688,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int fallos = 0;
             sb.AppendLine("PRUEBA RAPIDEZ " + DateTime.Now.ToString("s"));
 
-            // 1) El ritmo: si el portal contesta al instante, 1 s; si retuvo, de inmediato.
-            int[,] casos = new int[,] { { 100, 1000 }, { 1999, 1000 }, { 2000, 0 }, { 25000, 0 } };
+            // 1) El ritmo: si el portal contesta al instante, 3 s (era 1 s y con el medio segundo
+            // suelto salia un sondeo cada 1.6 s, que es cuota tirada); si retuvo, de inmediato.
+            int[,] casos = new int[,] { { 100, 3000 }, { 1999, 3000 }, { 2000, 0 }, { 25000, 0 } };
             for (int i = 0; i < casos.GetLength(0); i++)
             {
                 int ms = casos[i, 0], esperado = casos[i, 1];
