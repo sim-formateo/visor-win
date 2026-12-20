@@ -6846,13 +6846,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             cerrar.Size = new Size(100, 34);
             cerrar.FlatStyle = FlatStyle.Flat;
             cerrar.FlatAppearance.BorderSize = 0;
-            cerrar.BackColor = Color.FromArgb(18, 25, 38);
-            cerrar.ForeColor = Color.FromArgb(150, 165, 190);
+            // Era casi negro (18,25,38) y en pantalla se veia como un bloque negro pegado a
+            // los otros botones. Ahora va en el mismo tono que Actualizar.
+            cerrar.BackColor = Color.FromArgb(44, 52, 70);
+            cerrar.ForeColor = Color.FromArgb(210, 222, 240);
             cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
             cerrar.Cursor = Cursors.Hand;
             using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
-            cerrar.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 40, 58);
-            cerrar.FlatAppearance.MouseDownBackColor = Color.FromArgb(24, 32, 48);
+            cerrar.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 70, 94);
+            cerrar.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 62);
             cerrar.Click += new EventHandler(Salir);
             Controls.Add(cerrar);
 

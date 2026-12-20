@@ -259,7 +259,8 @@ namespace Visor
             StartPosition = FormStartPosition.Manual;
             Size = new Size(540, 460);
             MinimumSize = new Size(440, 340);
-            BackColor = Color.FromArgb(22, 28, 40);
+            // Un tono mas claro: el marco se veia negro contra el escritorio.
+            BackColor = Color.FromArgb(30, 38, 54);
             ForeColor = Color.FromArgb(232, 238, 248);
             Font = new Font("Segoe UI", 9f);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
