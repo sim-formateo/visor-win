@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.38")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.38")]
+[assembly: System.Reflection.AssemblyVersion("2.3.39")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.39")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -104,6 +104,7 @@ namespace Visor
             bool pruebaResumenPlan = false;
             bool pruebaHojaNoBlanca = false;
             bool pruebaBucle = false;
+            bool pruebaVivo = false;
             string bucleObjetivo = null;
             bool verInstaladores = false;
             string instalarNombre = "";
@@ -156,6 +157,7 @@ namespace Visor
                     if (args[i] == "--prueba-resumen-plan") { pruebaResumenPlan = true; }
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
+                    if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
                     if (args[i] == "--bucle") { bucleObjetivo = (i + 1 < args.Length) ? args[i + 1] : ""; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
@@ -212,6 +214,7 @@ namespace Visor
                 if (pruebaResumenPlan) { Environment.Exit(PruebaResumenPlan()); return; }
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
+                if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
                 if (!string.IsNullOrEmpty(bucleObjetivo)) { Console.Write(BucleLocal(bucleObjetivo, ModeloElegido(), "local", 12)); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
@@ -4774,6 +4777,45 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Thread.Sleep(25);
                 mouse_event(0x0010, 0, 0, 0, IntPtr.Zero);
             }
+            else if (tipo == "doble")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(30); }
+                for (int i = 0; i < 2; i++)
+                {
+                    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                    Thread.Sleep(20);
+                    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                    Thread.Sleep(60);
+                }
+            }
+            else if (tipo == "arrastrar")
+            {
+                // Arrastrar y soltar de verdad: se aprieta donde toca, se mueve en pasos
+                // cortos (un salto solo no lo ve el programa de destino) y se suelta.
+                double x2 = VivoNum(ev, "x2", -1), y2 = VivoNum(ev, "y2", -1);
+                if (hay && x2 >= 0 && y2 >= 0)
+                {
+                    Rectangle v = SystemInformation.VirtualScreen;
+                    int px2 = v.Left + (int)Math.Round(x2 * v.Width);
+                    int py2 = v.Top + (int)Math.Round(y2 * v.Height);
+                    Mover(px, py);
+                    Thread.Sleep(40);
+                    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                    Thread.Sleep(60);
+                    for (int i = 1; i <= 12; i++)
+                    {
+                        Mover(px + (px2 - px) * i / 12, py + (py2 - py) * i / 12);
+                        Thread.Sleep(15);
+                    }
+                    Thread.Sleep(60);
+                    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                }
+            }
+            else if (tipo == "soltar")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(15); }
+                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+            }
             else if (tipo == "rueda")
             {
                 int d = (int)VivoNum(ev, "delta", 0);
@@ -4793,6 +4835,39 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Medición del camino de la captura: cuántos cuadros por segundo da esta máquina y
+        // cuánto pesa cada uno, con los ajustes que se usan de verdad. Sirve para tener el
+        // número antes y después, y para que la CI avise si se degrada.
+        internal static int VivoMedir(int cuadros)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("PRUEBA VIVO " + DateTime.Now.ToString("s") + " (maquina " + Environment.MachineName + ")");
+            int[,] casos = new int[,] { { 1280, 55 }, { 1024, 50 }, { 800, 45 } };
+            int fallos = 0;
+            for (int c = 0; c < casos.GetLength(0); c++)
+            {
+                int ancho = casos[c, 0], calidad = casos[c, 1];
+                int w = 0, h = 0;
+                byte[] primero = VivoFoto(ancho, calidad, out w, out h);
+                if (primero == null) { sb.AppendLine("FALLO  no pude capturar la pantalla"); fallos++; break; }
+                long t0 = Environment.TickCount;
+                long bytes = 0;
+                for (int i = 0; i < cuadros; i++)
+                {
+                    byte[] j = VivoFoto(ancho, calidad, out w, out h);
+                    if (j != null) bytes += j.Length;
+                }
+                long ms = Environment.TickCount - t0;
+                double fps = ms > 0 ? Math.Round(1000.0 * cuadros / ms, 1) : 0;
+                long kb = cuadros > 0 ? bytes / cuadros / 1024 : 0;
+                sb.AppendLine("ok    " + ancho + "px calidad " + calidad + ": " + fps + " fps de captura, " + w + "x" + h + ", " + kb + " KB por cuadro");
+            }
+            sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
         // Ciclo de la vista en vivo. Sale cuando el portal dice que ya, cuando
         // se vence el tiempo pedido o cuando la persona pausa el agente.
         static void Vivo(Dictionary<string, object> orden)
@@ -4801,6 +4876,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             string sala = Str(orden, "sala");
             int hasta = Num(orden, "hasta", 900);
             int ancho = Num(orden, "ancho", 1280);
+            int fps = Num(orden, "fps", 12);
+            if (fps < 1) fps = 1;
+            if (fps > 20) fps = 20;
+            int calidad = Num(orden, "calidad", 55);
+            if (calidad < 30) calidad = 30;
+            if (calidad > 80) calidad = 80;
+            int objetivoMs = 1000 / fps;
+            // El ancho y la calidad se ajustan solos: si un cuadro tarda mas de lo que pide
+            // el objetivo, se baja el ancho (y luego la calidad); si sobra tiempo, se sube.
+            int anchoActual = ancho, calidadActual = calidad;
+            long sumaMs = 0, sumaBytes = 0; int medidos = 0;
             if (string.IsNullOrEmpty(sala))
             {
                 if (id != "local") Paso(id, 1, 1, "La vista en vivo llego sin sala: no se puede transmitir", "error", true, null);
@@ -4819,8 +4905,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             while (DateTime.Now < fin)
             {
                 if (Pausado) break;
+                long tCuadro = Environment.TickCount;
                 int w = 0, h = 0;
-                byte[] jpg = VivoFoto(ancho, 55, out w, out h);
+                byte[] jpg = VivoFoto(anchoActual, calidadActual, out w, out h);
                 if (jpg == null)
                 {
                     Anotar("vivo: no pude capturar, reintento");
@@ -4860,11 +4947,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         if (!seguir) break;
                     }
                 }
-                Thread.Sleep(90);
+                // Ajuste del cuadro siguiente con lo que acaba de tardar este.
+                long dt = Environment.TickCount - tCuadro;
+                sumaMs += dt; sumaBytes += jpg.Length; medidos++;
+                if (dt > objetivoMs * 3 / 2)
+                {
+                    if (anchoActual > 800) anchoActual = Math.Max(800, anchoActual - 160);
+                    else if (calidadActual > 35) calidadActual -= 5;
+                }
+                else if (dt < objetivoMs * 2 / 3)
+                {
+                    if (calidadActual < calidad) calidadActual += 3;
+                    else if (anchoActual < ancho) anchoActual = Math.Min(ancho, anchoActual + 80);
+                }
+                int espera = (int)(objetivoMs - dt);
+                if (espera > 0) Thread.Sleep(espera);
             }
             try { Post(Servidor + "/a/vivo/fin", "{\"sala\":\"" + Esc(sala) + "\"}", 8000); } catch { }
             Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
-            Anotar("vivo: termina la sala " + sala + " con " + n + " cuadros");
+            double fpsReal = medidos > 0 ? Math.Round(1000.0 * medidos / Math.Max(1, sumaMs), 1) : 0;
+            long kbMedio = medidos > 0 ? sumaBytes / medidos / 1024 : 0;
+            Anotar("vivo: termina la sala " + sala + " con " + n + " cuadros; " + fpsReal + " fps reales, "
+                + kbMedio + " KB por cuadro, ancho final " + anchoActual + ", calidad final " + calidadActual);
             if (id != "local") Paso(id, 1, 1, "Vista en vivo cerrada despues de " + n + " cuadros", "ok", true, null);
         }
     }
