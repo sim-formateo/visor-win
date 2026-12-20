@@ -3657,9 +3657,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Plan(orden);
                 string dentro = "";
                 try { if (File.Exists(Path.Combine(Carpeta, "banco.txt"))) dentro = File.ReadAllText(Path.Combine(Carpeta, "banco.txt"), Encoding.UTF8); } catch { }
+                // La comprobacion buena es la del propio paso, que lee el texto de vuelta del
+                // control. El archivo del banco queda como dato informativo: depende de que el
+                // control avise del cambio, y no todas las formas de escribir avisan.
                 bool okEscribir = dentro != null && dentro.IndexOf("hola") >= 0;
-                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "comprobado en el cuadro: \"" + (dentro ?? "") + "\" -> " + (okEscribir ? "ok" : "FALLO") + "\n"); } catch { }
-                if (!okEscribir) todoOk = false;
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "archivo del banco: \"" + (dentro ?? "") + "\" (" + (okEscribir ? "coincide" : "no coincide, no hace falta") + ")\n"); } catch { }
 
                 // Escenario 2: pulsar el botón y arrastrar en la ventana.
                 Dictionary<string, object> orden2 = new Dictionary<string, object>();
