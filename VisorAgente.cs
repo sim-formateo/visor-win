@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.45")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.45")]
+[assembly: System.Reflection.AssemblyVersion("2.3.46")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.46")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5049,6 +5049,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 return sr.ReadToEnd();
         }
 
+        // La direccion del cuadro, en un solo sitio para poder probarla: el ancho y el alto
+        // son los reales del JPEG, y la altura en cero fue un defecto que el portal vio.
+        internal static string UrlDeCuadro(string sala, int seq, int w, int h, bool rapido)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append(Servidor).Append("/a/vivo/cuadro?sala=").Append(Uri.EscapeDataString(sala ?? ""));
+            sb.Append("&seq=").Append(seq);
+            sb.Append("&w=").Append(w);
+            sb.Append("&h=").Append(h);
+            if (rapido) sb.Append("&rapido=1");
+            sb.Append("&id=").Append(Uri.EscapeDataString(Id ?? ""));
+            return sb.ToString();
+        }
+
         static string VivoGet(string url, int timeoutMs)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
@@ -5310,6 +5324,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
             if (!okCierre) fallos++;
 
+            string uCuadro = UrlDeCuadro("sala-1", 24, 800, 600, true);
+            bool okUrl = uCuadro.Contains("&w=800&h=600&rapido=1") && !uCuadro.Contains("&h=0");
+            sb.AppendLine((okUrl ? "ok   " : "FALLO") + "  la direccion del cuadro lleva el ancho y el alto reales: " + uCuadro);
+            if (!okUrl) fallos++;
+            string uLento = UrlDeCuadro("sala-1", 7, 1280, 720, false);
+            bool okLento = uLento.Contains("&w=1280&h=720") && !uLento.Contains("rapido=1");
+            sb.AppendLine((okLento ? "ok   " : "FALLO") + "  el camino de antes no pide rapido: " + uLento);
+            if (!okLento) fallos++;
+
             string ritmo = RitmoDeVivo(334, 15, 33, 3, 83);
             sb.AppendLine("ok    " + ritmo);
             bool okRitmo = ritmo.Contains("antes") && ritmo.Contains("ahora") && ritmo.Contains("fps subidos");
@@ -5385,8 +5408,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     long t0 = Environment.TickCount;
                     try
                     {
-                        string urlR = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + seq
-                            + "&w=" + anchoActual + "&h=" + altoActual + "&rapido=1&id=" + Uri.EscapeDataString(Id);
+                        string urlR = UrlDeCuadro(sala, seq, anchoActual, altoActual, true);
                         string respR = VivoPost(urlR, j, 20000);
                         Dictionary<string, object> dR = Json(respR);
                         if (dR != null)
@@ -5448,12 +5470,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Thread.Sleep(700);
                     continue;
                 }
+                // La altura real del cuadro va en la direccion: llegaba en cero porque se
+                // perdio al reescribir el ciclo, y el portal la necesita para pintarlo.
+                altoActual = h;
                 n++;
                 if (!rapido)
                 {
                     // Camino de antes: subir el cuadro y esperar la respuesta, que trae los
                     // eventos. Es el que se usa si el portal todavia no tiene el camino nuevo.
-                    string url = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + n + "&w=" + w + "&h=" + h + "&id=" + Uri.EscapeDataString(Id);
+                    string url = UrlDeCuadro(sala, n, w, h, false);
                     string resp;
                     try { resp = VivoPost(url, jpg, 20000); }
                     catch (Exception e)
