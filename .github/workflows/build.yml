@@ -368,6 +368,18 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el guion de Office no trae la comprobacion de hoja vacia o el color por paso" }
 
+      - name: Probar que una hoja con texto no se escriba encima (ni cayendo al tecleo)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-hoja-no-blanca.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-hoja-no-blanca' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-hoja-no-blanca.txt" }
+          "### Hoja no blanca: no se escribe nada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "con un documento que ya tiene texto, el tecleo no se corta: podria escribir encima" }
+
       - name: Probar que el preview enseñe el plan completo al llegar
         timeout-minutes: 3
         shell: pwsh

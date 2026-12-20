@@ -102,6 +102,7 @@ namespace Visor
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
+            bool pruebaHojaNoBlanca = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -151,6 +152,7 @@ namespace Visor
                     if (args[i] == "--prueba-token") { pruebaToken = true; }
                     if (args[i] == "--prueba-office-color") { pruebaOfficeColor = true; }
                     if (args[i] == "--prueba-resumen-plan") { pruebaResumenPlan = true; }
+                    if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -204,6 +206,7 @@ namespace Visor
                 if (pruebaToken) { Environment.Exit(PruebaToken()); return; }
                 if (pruebaOfficeColor) { Environment.Exit(PruebaOfficeColor()); return; }
                 if (pruebaResumenPlan) { Environment.Exit(PruebaResumenPlan()); return; }
+                if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -2130,6 +2133,43 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
 
 
+
+        // Si Office se nego porque el documento ya trae texto, no se cae al tecleo a ciegas.
+        internal static bool DebeCortarElTecleo(string mensajeDeOffice)
+        {
+            string m = mensajeDeOffice ?? "";
+            return m.IndexOf("ya tiene texto") >= 0 || m.IndexOf("no escribo encima") >= 0;
+        }
+
+        internal static string AvisoDeNegativa(string mensajeDeOffice)
+        {
+            return "no escribi nada: " + Corto(mensajeDeOffice) +
+                ". Probablemente el paso que abre la hoja nueva no se completo y el documento que estaba abierto ya traia texto";
+        }
+
+        // Prueba de la regla: si Office dice que el documento ya tiene texto, el tecleo no
+        // cae al clic a ciegas. Se prueba la decision, no Word: la CI no tiene Word.
+        internal static int PruebaHojaNoBlanca()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA HOJA NO BLANCA " + DateTime.Now.ToString("s"));
+            string negativa = "no pude escribir en word por automatización: el documento \"Documento1\" ya tiene texto (DOOM); no escribo encima";
+            bool okCorta = DebeCortarElTecleo(negativa);
+            sb.AppendLine((okCorta ? "ok   " : "FALLO") + "  con documento con texto, el tecleo se corta y no escribe");
+            if (!okCorta) fallos++;
+            bool okOtra = !DebeCortarElTecleo("no pude escribir en word por automatización: no encuentro Word instalado");
+            sb.AppendLine((okOtra ? "ok   " : "FALLO") + "  con otro fallo de Office, si cae al clic (no es una negativa por contenido)");
+            if (!okOtra) fallos++;
+            string aviso = AvisoDeNegativa(negativa);
+            bool okAviso = aviso.IndexOf("no escribi nada") >= 0 && aviso.IndexOf("hoja nueva") >= 0;
+            sb.AppendLine((okAviso ? "ok   " : "FALLO") + "  el aviso dice que no se escribio y por que: " + aviso);
+            if (!okAviso) fallos++;
+            sb.AppendLine(fallos == 0 ? "PRUEBA HOJA NO BLANCA OK" : ("PRUEBA HOJA NO BLANCA FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-hoja-no-blanca.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
 
         // Prueba del resumen que va al preview: los tres pasos, y el color donde toca.
         internal static int PruebaResumenPlan()
@@ -4488,6 +4528,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         try { return Programa.EscribirPorOffice(progOffice, t); }
                         catch (Exception eo)
                         {
+                            // Si Office se nego porque el documento ya tenia texto, aqui se
+                            // acaba: caer al tecleo a ciegas era justo lo que escribia encima
+                            // del documento viejo cuando el paso de hoja nueva no se completo.
+                            if (DebeCortarElTecleo(eo.Message))
+                                throw new Exception(AvisoDeNegativa(eo.Message));
                             Programa.AnotarConsola("office: " + eo.Message + "; caigo al clic por accesibilidad");
                         }
                     }
