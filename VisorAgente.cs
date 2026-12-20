@@ -81,6 +81,7 @@ namespace Visor
             string textoObjetivo = "";
             bool ventana = false;
             bool vidrioPrueba = false;
+            bool ratonPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
             bool pruebaTareas = false;
@@ -139,6 +140,7 @@ namespace Visor
                     }
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-vidrio") vidrioPrueba = true;
+                    if (args[i] == "--prueba-mouse") ratonPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
@@ -199,6 +201,7 @@ namespace Visor
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (vidrioPrueba) { Environment.Exit(PruebaVidrio()); return; }
+                if (ratonPrueba) { string l = PruebaDeMovimientoDetallada(); Console.Write(l + Environment.NewLine); try { File.WriteAllText(Path.Combine(Carpeta, "prueba-mouse.txt"), l + Environment.NewLine); } catch { } Environment.Exit(0); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
@@ -4345,6 +4348,71 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return linea;
         }
 
+        // La misma pregunta, pero separando las tres vias y diciendo si el escritorio esta
+        // bloqueado. Su maquina contesto: sesion buena, entrada alcanzable, cursor visible,
+        // codigo 0 y el cursor no se movio. Con una sola via no se puede saber si el que
+        // falla es SetCursorPos, la inyeccion o el escritorio; con las tres, si.
+        // Se puede correr sola desde la bandeja, sin reiniciar nada, y espera un segundo
+        // antes de medir: un proceso recien nacido no es buena muestra.
+        internal static string PruebaDeMovimientoDetallada()
+        {
+            Thread.Sleep(1000);
+            string linea = "prueba de movimiento detallada: " + DiagnosticoDeSesion();
+            try
+            {
+                IntPtr d = OpenInputDesktop(0, false, 0x0100);
+                if (d == IntPtr.Zero)
+                {
+                    int e = Marshal.GetLastWin32Error();
+                    linea += " escritorio_bloqueado=si(codigo " + e + ")";
+                }
+                else
+                {
+                    linea += " escritorio_bloqueado=no";
+                    CloseDesktop(d);
+                }
+            }
+            catch { linea += " escritorio_bloqueado=?"; }
+            POINT antes;
+            bool hayAntes = GetCursorPos(out antes);
+            Rectangle v = SystemInformation.VirtualScreen;
+            int x = v.Left + v.Width / 2;
+            int y = v.Top + v.Height / 2;
+            int ca = MoverCursor(x, y);
+            Thread.Sleep(200);
+            POINT p1; bool h1 = GetCursorPos(out p1);
+            int cb = MoverEntrada(x, y);
+            Thread.Sleep(200);
+            POINT p2; bool h2 = GetCursorPos(out p2);
+            int cc = -9;
+            try
+            {
+                ENTRADA rel = new ENTRADA();
+                rel.type = 0;
+                rel.mi.dx = 30;
+                rel.mi.dy = 0;
+                rel.mi.dwFlags = 0x0001;          // MOUSEEVENTF_MOVE, relativo
+                cc = MandarEntrada(new ENTRADA[] { rel });
+            }
+            catch { }
+            Thread.Sleep(200);
+            POINT p3; bool h3 = GetCursorPos(out p3);
+            linea += " | SetCursorPos(" + x + "," + y + ") codigo=" + ca + " quedo=" + PuntoDe(h1, p1);
+            linea += " | SendInput absoluto codigo=" + cb + " quedo=" + PuntoDe(h2, p2);
+            linea += " | SendInput relativo +30 codigo=" + cc + " quedo=" + PuntoDe(h3, p3);
+            if (hayAntes)
+            {
+                MoverEntrada(antes.X, antes.Y);
+                linea += " | devuelto a " + antes.X + "," + antes.Y;
+            }
+            return linea;
+        }
+
+        static string PuntoDe(bool hay, POINT p)
+        {
+            return hay ? (p.X + "," + p.Y) : "?";
+        }
+
         static Bitmap FotoBitBlt(Rectangle r)
         {
             IntPtr pantalla = GetDC(IntPtr.Zero);
@@ -7486,6 +7554,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
                 menuBandeja.Items.Add("Pausar o reanudar", null, new EventHandler(delegate(object o, EventArgs e) { Pulsar(null, null); }));
                 menuBandeja.Items.Add("Actualizar", null, new EventHandler(delegate(object o, EventArgs e) { Programa.ForzarActualizacion(); }));
+                // Probar el mouse cuando el quiera, sin reiniciar nada: dice por separado que
+                // paso con SetCursorPos, con SendInput absoluto y con SendInput relativo, y si
+                // el escritorio esta bloqueado. El resultado va al registro y a la ventana.
+                menuBandeja.Items.Add("Probar el mouse", null, new EventHandler(delegate(object o, EventArgs e)
+                {
+                    Thread hilo = new Thread(delegate()
+                    {
+                        string l = Programa.PruebaDeMovimientoDetallada();
+                        try { Programa.Anotar(l); } catch { }
+                        try { Programa.AnotarConsola(l); } catch { }
+                        try { if (detalle != null && !detalle.IsDisposed) detalle.Invoke((MethodInvoker)delegate { detalle.Text = l; }); } catch { }
+                    });
+                    hilo.IsBackground = true;
+                    hilo.Start();
+                }));
                 itemModo = new ToolStripMenuItem("Modo: " + Programa.Modo());
                 itemModo.Click += new EventHandler(delegate(object o, EventArgs e)
                 {
