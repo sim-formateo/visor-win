@@ -3516,48 +3516,76 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // La prueba del plan usa una ventana PROPIA con un cuadro de texto y un botón de
+        // nombres conocidos. Antes abría el Bloc de notas y el Paint: esas apps cambian con
+        // Windows y la prueba terminó midiendo la app, no el Visor (el Bloc de notas nuevo
+        // expone el texto como solo lectura y el Paint nuevo ya no tiene un control "Elipse").
         static int PruebaPlanReal()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "plan.txt"), ""); } catch { }
             AttachConsole(-1);
             Escribir("PLAN inicio " + DateTime.Now.ToString("s"));
-            Dictionary<string, object> orden = new Dictionary<string, object>();
-            orden["id"] = "local";
-            List<object> pasos = new List<object>();
-            Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "notepad"; pasos.Add(p1);
-            // Se maximiza y se escribe una frase larga: el texto tiene que verse en la
-            // pantalla para poder comprobarlo mirando, que es lo que se hace cuando la app no
-            // expone su contenido por automatizacion.
-            Dictionary<string, object> pM = new Dictionary<string, object>(); pM["tipo"] = "maximizar"; pasos.Add(pM);
-            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola mundo esto es una prueba"; pasos.Add(p2);
-            Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = ""; pasos.Add(p3);
-            orden["pasos"] = pasos.ToArray();
-            int antes = 0;
-            try { antes = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")).Length; } catch { }
-            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: bloc de notas\n"); } catch { }
-            Plan(orden);
-            GuardarFoto("prueba-notepad.jpg");
-            GuardarFotoPortal("prueba", 1);
-            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1 terminado\n"); } catch { }
-            Dictionary<string, object> orden2 = new Dictionary<string, object>();
-            orden2["id"] = "local";
-            List<object> pasos2 = new List<object>();
-            Dictionary<string, object> q1 = new Dictionary<string, object>(); q1["tipo"] = "abrir"; q1["app"] = "paint"; pasos2.Add(q1);
-            // El Paint de Windows 11 nuevo ya no tiene un control llamado "Elipse": el nombre
-            // cambio con la app. La prueba se queda con el arrastre, que es lo que de verdad
-            // se usa en el lienzo.
-            Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "maximizar"; pasos2.Add(q2);
-            Dictionary<string, object> q3 = new Dictionary<string, object>(); q3["tipo"] = "arrastrar_en"; q3["elemento"] = ""; q3["x1"] = 30; q3["y1"] = 30; q3["x2"] = 70; q3["y2"] = 70; q3["modo"] = "mensajes"; pasos2.Add(q3);
-            orden2["pasos"] = pasos2.ToArray();
-            try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: paint\n"); } catch { }
-            Plan(orden2);
-            GuardarFoto("prueba-paint.jpg");
-            GuardarFotoPortal("prueba", 2);
+            string nombreBanco = "Visor banco de prueba";
+            Form banco = new Form();
+            banco.Text = nombreBanco;
+            banco.StartPosition = FormStartPosition.Manual;
+            banco.Location = new Point(60, 60);
+            banco.Size = new Size(560, 340);
+            TextBox caja = new TextBox();
+            caja.Name = "caja";
+            caja.AccessibleName = "caja";
+            caja.Multiline = true;
+            caja.SetBounds(16, 16, 510, 200);
+            banco.Controls.Add(caja);
+            Button boton = new Button();
+            boton.Name = "Elipse";
+            boton.Text = "Elipse";
+            boton.AccessibleName = "Elipse";
+            boton.SetBounds(16, 232, 130, 34);
+            banco.Controls.Add(boton);
+            Thread hilo = new Thread(delegate() { try { Application.Run(banco); } catch { } });
+            hilo.SetApartmentState(ApartmentState.STA);
+            hilo.IsBackground = true;
+            hilo.Start();
+            Thread.Sleep(1200);
+            bool todoOk = true;
+            try
+            {
+                // Escenario 1: escribir en el cuadro y comprobarlo leyendo el propio control.
+                Dictionary<string, object> orden = new Dictionary<string, object>();
+                orden["id"] = "local";
+                List<object> pasos = new List<object>();
+                Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "uia_escribir"; p1["texto"] = "hola"; p1["campo"] = "caja"; p1["ventana"] = nombreBanco; pasos.Add(p1);
+                Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "leer_uia"; p2["ventana"] = nombreBanco; pasos.Add(p2);
+                orden["pasos"] = pasos.ToArray();
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: ventana propia, escribir\n"); } catch { }
+                Plan(orden);
+                string dentro = "";
+                try { dentro = (string)banco.Invoke(new Func<string>(delegate() { return caja.Text; })); } catch { }
+                bool okEscribir = dentro != null && dentro.IndexOf("hola") >= 0;
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "comprobado en el cuadro: \"" + (dentro ?? "") + "\" -> " + (okEscribir ? "ok" : "FALLO") + "\n"); } catch { }
+                if (!okEscribir) todoOk = false;
+
+                // Escenario 2: pulsar el botón y arrastrar en la ventana.
+                Dictionary<string, object> orden2 = new Dictionary<string, object>();
+                orden2["id"] = "local";
+                List<object> pasos2 = new List<object>();
+                Dictionary<string, object> q1 = new Dictionary<string, object>(); q1["tipo"] = "uia_pulsar"; q1["nombre"] = "Elipse"; q1["ventana"] = nombreBanco; pasos2.Add(q1);
+                Dictionary<string, object> q2 = new Dictionary<string, object>(); q2["tipo"] = "arrastrar_en"; q2["elemento"] = "caja"; q2["x1"] = 20; q2["y1"] = 20; q2["x2"] = 60; q2["y2"] = 60; q2["ventana"] = nombreBanco; q2["modo"] = "mensajes"; pasos2.Add(q2);
+                orden2["pasos"] = pasos2.ToArray();
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: ventana propia, boton y arrastre\n"); } catch { }
+                Plan(orden2);
+                GuardarFoto("prueba-banco.jpg");
+            }
+            finally
+            {
+                try { banco.Invoke(new Action(delegate() { banco.Close(); })); } catch { }
+            }
             string todo = "";
             try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
             string uia = "";
             try { uia = File.ReadAllText(Path.Combine(Carpeta, "uia.txt")); } catch { }
-            bool fallo = todo.IndexOf("FALLO") >= 0 || uia.Length < 20;
+            bool fallo = !todoOk || todo.IndexOf("FALLO") >= 0 || uia.Length < 20;
             Escribir("PLAN volcado de controles " + uia.Split('\n').Length + " lineas");
             try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), fallo ? "PLAN FALLO\n" : "PLAN OK\n"); } catch { }
             try { File.WriteAllText(Path.Combine(Carpeta, "selftest.txt"), (fallo ? "PLAN FALLO" : "PLAN OK") + "\n" + todo + "\n--- controles ---\n" + uia); } catch { }
