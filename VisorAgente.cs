@@ -3701,20 +3701,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 {
                     W.DrawToBitmap(b, new Rectangle(0, 0, W.Width, W.Height));
                     b.Save(archivo, ImageFormat.Jpeg);
+                    // Con vidrio, la foto sale negra donde va el material: el vidrio del
+                    // sistema lo compone Windows por detras y DrawToBitmap no lo ve. Para
+                    // poder revisar como queda el texto y los botones encima de algo, se
+                    // compone la MISMA ventana sobre dos fondos simulados (claro y oscuro).
+                    // El fondo es de mentira; los colores de la ventana no.
+                    if (Vidrio.Activo)
+                    {
+                        RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-clara.jpg"), true);
+                        RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-oscura.jpg"), false);
+                        AnotarConsola("ventana: retratos sobre fondo simulado guardados (clara y oscura)");
+                    }
                 }
                 try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
                 AnotarConsola("ventana: retrato guardado en " + archivo);
-                // Con vidrio, la foto sale negra donde va el material: el vidrio del sistema
-                // lo compone Windows por detras y DrawToBitmap no lo ve. Para poder revisar
-                // como queda el texto y los botones encima de algo, se compone la MISMA
-                // ventana sobre dos fondos simulados (uno claro y uno oscuro) y se guardan
-                // aparte. El fondo es de mentira; los colores de la ventana no.
-                if (Vidrio.Activo)
-                {
-                    RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-clara.jpg"), true);
-                    RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-oscura.jpg"), false);
-                    AnotarConsola("ventana: retratos sobre fondo simulado guardados (clara y oscura)");
-                }
                 // Segunda foto: el dialogo para pegar el token, para verlo sin adivinar.
                 try
                 {
