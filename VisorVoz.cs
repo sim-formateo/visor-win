@@ -667,6 +667,8 @@ namespace Visor
             StringBuilder sb = new StringBuilder();
             int fallos = 0;
             sb.AppendLine("PRUEBA VOZ " + DateTime.Now.ToString("s"));
+            // Como venia el modo escucha de fabrica, antes de que la prueba lo toque.
+            bool escuchaDeFabrica = EscuchaSiempre;
             try
             {
                 ReadOnlyCollection<RecognizerInfo> lista = SpeechRecognitionEngine.InstalledRecognizers();
@@ -780,7 +782,8 @@ namespace Visor
             PalabraClave = antesPalabra;
             // El modo escucha arranca prendido: el aviso tiene que decir "esperando", no "en linea".
             CerrarVentana();
-            bool arrancaEscuchando = EscuchaSiempre && EstadoDeEscucha().StartsWith("esperando");
+            EscuchaSiempre = true;
+            bool arrancaEscuchando = escuchaDeFabrica && EstadoDeEscucha().StartsWith("esperando");
             sb.AppendLine((arrancaEscuchando ? "ok   " : "FALLO") + "  el modo escucha arranca prendido y el aviso dice " + EstadoDeEscucha());
             if (!arrancaEscuchando) fallos++;
 
