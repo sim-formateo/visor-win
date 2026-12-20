@@ -1805,7 +1805,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             cron.Stop();
             if (string.IsNullOrEmpty(visto) || visto.IndexOf(texto) < 0)
-                throw new Exception("pegue " + texto.Length + " caracteres pero no se leyeron de vuelta");
+            {
+                // Hay apps (el Bloc de notas nuevo) que no exponen su texto por automatizacion.
+                // Antes eso tumbaba el paso aunque el texto SI hubiera entrado. Se comprueba
+                // mirando la pantalla con OCR, que es lo que ve la persona.
+                string motivoOcr = "";
+                try { motivoOcr = VerificarOcr(texto, string.IsNullOrEmpty(ventana) ? "" : ventana); }
+                catch (Exception eOcr) { motivoOcr = "no pude mirar la pantalla: " + Corto(eOcr.Message); }
+                cron.Stop();
+                if (motivoOcr.Length == 0)
+                    return "inyecte " + texto.Length + " caracteres y los confirme mirando la pantalla, en " + cron.ElapsedMilliseconds + " ms";
+                throw new Exception("pegue " + texto.Length + " caracteres pero no los pude comprobar: " + motivoOcr);
+            }
             return "inyecte " + texto.Length + " caracteres de una sola vez y los verifique en " + cron.ElapsedMilliseconds + " ms";
         }
         finally
