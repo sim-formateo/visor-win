@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.46")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.46")]
+[assembly: System.Reflection.AssemblyVersion("2.3.47")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.47")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -814,6 +814,9 @@ namespace Visor
         static extern bool ScreenToClient(IntPtr h, ref POINT p);
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X; public int Y; }
+
+        [DllImport("user32.dll")]
+        static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")]
         static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
 
@@ -5049,6 +5052,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 return sr.ReadToEnd();
         }
 
+        // Donde queda el cursor al moverlo con un delta, recortado a la pantalla. Se prueba
+        // aparte del raton de verdad para poder medirlo en la CI.
+        internal static void PuntoRelativo(int x, int y, double dx, double dy, int izq, int arr, int der, int aba, out int nx, out int ny)
+        {
+            nx = (int)Math.Round(x + dx);
+            ny = (int)Math.Round(y + dy);
+            if (nx < izq) nx = izq;
+            if (ny < arr) ny = arr;
+            if (nx > der - 1) nx = der - 1;
+            if (ny > aba - 1) ny = aba - 1;
+        }
+
         // La direccion del cuadro, en un solo sitio para poder probarla: el ancho y el alto
         // son los reales del JPEG, y la altura en cero fue un defecto que el portal vio.
         internal static string UrlDeCuadro(string sala, int seq, int w, int h, bool rapido)
@@ -5151,7 +5166,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (px > v.Right - 1) px = v.Right - 1;
                 if (py > v.Bottom - 1) py = v.Bottom - 1;
             }
-            if (tipo == "mover")
+            // Movimiento relativo, tipo touchpad: el dedo avanza y el cursor avanza esa
+            // cantidad desde donde esta. El salto a la posicion del toque no le sirve: se le
+            // va el cursor y no puede seguir donde iba.
+            double dx = VivoNum(ev, "dx", 0), dy = VivoNum(ev, "dy", 0);
+            if (tipo == "mover" && (dx != 0 || dy != 0))
+            {
+                POINT actual;
+                if (GetCursorPos(out actual))
+                {
+                    Rectangle vv = SystemInformation.VirtualScreen;
+                    int nx2, ny2;
+                    PuntoRelativo(actual.X, actual.Y, dx, dy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
+                    Mover(nx2, ny2);
+                }
+            }
+            else if (tipo == "mover")
             {
                 if (hay) Mover(px, py);
             }
@@ -5323,6 +5353,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && cierre.Contains("\"ancho\":1024") && cierre.Contains("\"calidad\":50");
             sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
             if (!okCierre) fallos++;
+
+            int rx, ry;
+            PuntoRelativo(500, 400, 40, -25, 0, 0, 1920, 1080, out rx, out ry);
+            bool okRel = rx == 540 && ry == 375;
+            sb.AppendLine((okRel ? "ok   " : "FALLO") + "  movimiento relativo: de 500,400 con 40,-25 queda en " + rx + "," + ry);
+            if (!okRel) fallos++;
+            PuntoRelativo(10, 10, -50, -50, 0, 0, 1920, 1080, out rx, out ry);
+            bool okBorde = rx == 0 && ry == 0;
+            sb.AppendLine((okBorde ? "ok   " : "FALLO") + "  el movimiento relativo se recorta en el borde: " + rx + "," + ry);
+            if (!okBorde) fallos++;
+            PuntoRelativo(1910, 1070, 100, 100, 0, 0, 1920, 1080, out rx, out ry);
+            bool okBorde2 = rx == 1919 && ry == 1079;
+            sb.AppendLine((okBorde2 ? "ok   " : "FALLO") + "  y tambien en el borde de abajo a la derecha: " + rx + "," + ry);
+            if (!okBorde2) fallos++;
 
             string uCuadro = UrlDeCuadro("sala-1", 24, 800, 600, true);
             bool okUrl = uCuadro.Contains("&w=800&h=600&rapido=1") && !uCuadro.Contains("&h=0");
