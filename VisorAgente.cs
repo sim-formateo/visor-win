@@ -4142,10 +4142,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // true cuando el ultimo cuadro lleva el cursor del equipo dibujado dentro. Va en la
         // direccion del cuadro como cur=1, y el portal borra su flecha y su anillo solo entonces.
         internal static bool CursorDibujado = false;
+        // El sistema dijo que hay un cursor visible en ESTE escritorio. Si no lo dice (por
+        // ejemplo si el agente corriera en otra sesion), no hay cursor que dibujar ni posicion
+        // que valga: GetCursorPos devolveria la de otro escritorio y la flecha del portal
+        // apuntaria a una esquina.
+        internal static bool CursorVisible = false;
 
         internal static void DibujarCursor(Graphics g, Rectangle pantalla)
         {
             CursorDibujado = false;
+            CursorVisible = false;
             try
             {
                 CURSORINFO ci = new CURSORINFO();
@@ -4153,6 +4159,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (!GetCursorInfo(ref ci)) return;
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
+                CursorVisible = true;
                 int x = ci.ptScreenPos.X - pantalla.Left;
                 int y = ci.ptScreenPos.Y - pantalla.Top;
                 IntPtr dc = g.GetHdc();
@@ -6203,7 +6210,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 n++;
                 // El cursor real, en la escala del cuadro que se acaba de capturar.
                 POINT pcur;
-                if (GetCursorPos(out pcur))
+                if ((CursorVisible || CursorDibujado) && GetCursorPos(out pcur))
                 {
                     Rectangle vs = SystemInformation.VirtualScreen;
                     cursorCx = (int)Math.Round((pcur.X - vs.Left) * (double)w / Math.Max(1, vs.Width));
