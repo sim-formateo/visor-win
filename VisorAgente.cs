@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.61")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.61")]
+[assembly: System.Reflection.AssemblyVersion("2.3.62")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.62")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -617,6 +617,45 @@ namespace Visor
             return "{\"id\":\"" + Esc(id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
         }
 
+        // El cuerpo cuando van varias lineas juntas. "linea" se conserva con todas pegadas para
+        // que el portal no pierda nada aunque no conozca "lineas", y "lineas" va aparte para que
+        // las pueda separar sin partir texto.
+        internal static string CuerpoDeLog(string id, List<string> lineas)
+        {
+            if (lineas == null || lineas.Count == 0) return CuerpoDeLog(id, "");
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"id\":\"").Append(Esc(id)).Append("\",\"linea\":\"").Append(Esc(string.Join("\n", lineas.ToArray()))).Append("\"");
+            sb.Append(",\"lineas\":[");
+            for (int i = 0; i < lineas.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                sb.Append("\"").Append(Esc(lineas[i])).Append("\"");
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        static void EnviarLogLote(List<string> lineas)
+        {
+            try
+            {
+                if (lineas == null || lineas.Count == 0) return;
+                string cuerpo = CuerpoDeLog(Id, lineas);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Servidor + "/a/log");
+                PonerToken(req);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.UserAgent = "Visor/" + Version;
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
+                req.ContentLength = datos.Length;
+                using (Stream st = req.GetRequestStream()) st.Write(datos, 0, datos.Length);
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { r.Close(); }
+            }
+            catch { }
+        }
+
         static void Atajo()
         {
             try
@@ -725,9 +764,14 @@ namespace Visor
 
         // Si el portal retuvo la peticion, se reconecta de inmediato. Si contesto al instante,
         // 1 s de pausa: sin eso serian decenas de peticiones por segundo al worker.
+        // Cuanto esperar antes de volver a preguntar. Si el portal retuvo la peticion (long-poll)
+        // se pregunta de inmediato; si contesto al instante, antes se esperaba 1 s y encima habia
+        // otro medio segundo suelto, o sea un sondeo cada 1.6 s. Eso era gasto de cuota sin
+        // ganancia: para la persona la diferencia entre 1.6 y 3 s es imperceptible, y son 17
+        // peticiones por minuto menos en su maquina.
         internal static int PausaTrasPoll(int msPoll)
         {
-            return msPoll < 2000 ? 1000 : 0;
+            return msPoll < 2000 ? 3000 : 0;
         }
 
         static void Bucle()
@@ -5894,25 +5938,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Manda el registro en lotes: antes cada linea iba al portal en su propio viaje y eso
+        // eran unas 45 peticiones por minuto, el gasto grande de la cuota. Ahora se juntan y
+        // sale una sola peticion cada 5 s con todas dentro, sin perder ninguna.
         static void VaciarRemoto()
         {
             while (true)
             {
-                string linea = null;
+                List<string> lote = null;
                 int perdidas = 0;
                 lock (candadoRemoto)
                 {
                     if (colaRemota.Count > 0)
                     {
-                        linea = colaRemota.Dequeue();
+                        lote = new List<string>();
+                        while (colaRemota.Count > 0 && lote.Count < 60) lote.Add(colaRemota.Dequeue());
                         perdidas = descartadasRemoto;
                         descartadasRemoto = 0;
                     }
                 }
-                if (linea == null) { Thread.Sleep(120); continue; }
-                try { if (perdidas > 0) EnviarLog("vivo: se descartaron " + perdidas + " lineas por ir mas rapido que la red"); } catch { }
-                try { EnviarLog(linea); } catch { }
-                Thread.Sleep(200);
+                if (lote == null) { Thread.Sleep(150); continue; }
+                if (perdidas > 0) lote.Insert(0, "vivo: se descartaron " + perdidas + " lineas por ir mas rapido que la red");
+                try { EnviarLogLote(lote); } catch { }
+                Thread.Sleep(5000);
             }
         }
 
@@ -6334,6 +6382,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okCuerpo = cuerpo == "{\"id\":\"pc-1\",\"linea\":\"dijo \\\"hola\\\"\"}";
             sb.AppendLine((okCuerpo ? "ok   " : "FALLO") + "  el cuerpo de /a/log lleva el id y la linea escapada: " + cuerpo);
             if (!okCuerpo) fallos++;
+
+            // El lote: tres lineas en una sola peticion, con el texto junto y la lista aparte.
+            List<string> tres = new List<string>();
+            tres.Add("uno"); tres.Add("dos"); tres.Add("tres");
+            string cuerpoLote = CuerpoDeLog("pc-1", tres);
+            bool okLote = cuerpoLote.Contains("\"lineas\":[\"uno\",\"dos\",\"tres\"]") && cuerpoLote.Contains("uno\\ndos\\ntres");
+            sb.AppendLine((okLote ? "ok   " : "FALLO") + "  el cuerpo de /a/log junta varias lineas en una peticion: " + cuerpoLote);
+            if (!okLote) fallos++;
 
             // Probar el raton de verdad aqui no dice nada bueno ni malo: el runner no tiene
             // escritorio interactivo. Se informa el codigo y se prueba en su maquina.
