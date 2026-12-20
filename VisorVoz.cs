@@ -36,7 +36,9 @@ namespace Visor
         internal static double NivelVoz = 0.0;      // 0.0 a 1.0, nivel real del microfono
         internal static bool VozActiva = false;     // hay motor y microfono utilizables
         internal static string VozMotivo = "";      // por que no hay voz, en claro
-        internal static bool EscuchaSiempre = false;
+        // El modo escucha arranca PRENDIDO: el dice "en la pc no escucha, solo dice en linea".
+        // De fabrica queda esperando la palabra con el microfono oyendo; se puede apagar.
+        internal static bool EscuchaSiempre = true;
 
         // Palabra de activacion y ventana de escucha activa. La palabra se puede cambiar en
         // palabra.txt (en la carpeta del Visor). La ventana se abre al oir la palabra y se
@@ -236,6 +238,69 @@ namespace Visor
                 if (p.Length > 0) PalabraClave = p;
             }
             catch { }
+        }
+
+        // Una sola palabra, sin espacios y sin signos: se valida antes de guardarla, porque una
+        // palabra con espacios rompe la gramatica del motor y la activacion deja de oirse.
+        internal static bool PalabraValida(string p, out string motivo)
+        {
+            motivo = "";
+            if (p == null || p.Length == 0) { motivo = "vacia"; return false; }
+            if (p.Length < 3) { motivo = "muy corta (minimo 3 letras)"; return false; }
+            if (p.Length > 20) { motivo = "muy larga (maximo 20 letras)"; return false; }
+            for (int i = 0; i < p.Length; i++)
+            {
+                if (p[i] == ' ') { motivo = "tiene espacios"; return false; }
+                bool vale = (p[i] >= 'a' && p[i] <= 'z') || (p[i] >= '0' && p[i] <= '9');
+                if (!vale) { motivo = "tiene signos o acentos"; return false; }
+            }
+            return true;
+        }
+
+        // La gramatica se recarga en caliente: sin reiniciar el programa, la palabra nueva
+        // empieza a oirse en la siguiente frase.
+        internal static void RecargarGramaticas()
+        {
+            try
+            {
+                if (motorVoz == null) return;
+                System.Globalization.CultureInfo cultura = motorVoz.RecognizerInfo == null ? null : motorVoz.RecognizerInfo.Culture;
+                motorVoz.UnloadAllGrammars();
+                Grammar g = GramaticaDespierto(cultura);
+                if (g != null) motorVoz.LoadGrammar(g);
+                motorVoz.LoadGrammar(new DictationGrammar());
+                AnotarConsola("VOZ gramatica recargada con la palabra: " + PalabraClave);
+            }
+            catch (Exception e) { Anotar("voz: no pude recargar la gramatica: " + e.Message); }
+        }
+
+        // Orden del portal: cambiar la palabra de activacion, o contestarla si no trae ninguna.
+        internal static void Palabra(Dictionary<string, object> orden)
+        {
+            string nueva = "";
+            object v;
+            if (orden != null && orden.TryGetValue("palabra", out v) && v != null) nueva = v.ToString();
+            if (string.IsNullOrEmpty(nueva) || nueva.Trim().Length == 0)
+            {
+                AnotarRemoto("VOZ palabra de activacion: " + PalabraClave);
+                AnotarConsola("VOZ palabra de activacion: " + PalabraClave);
+                return;
+            }
+            string limpia = LimpiarDictado(nueva);
+            string motivo = "";
+            if (!PalabraValida(limpia, out motivo))
+            {
+                AnotarRemoto("VOZ palabra rechazada (" + motivo + "): " + nueva + " ; sigue siendo " + PalabraClave);
+                AnotarConsola("VOZ palabra rechazada (" + motivo + "): " + nueva);
+                return;
+            }
+            PalabraClave = limpia;
+            try { File.WriteAllText(Path.Combine(Carpeta, "palabra.txt"), limpia); } catch { }
+            RecargarGramaticas();
+            AnotarRemoto("VOZ palabra de activacion cambiada a: " + limpia);
+            AnotarConsola("VOZ palabra de activacion cambiada a: " + limpia);
+            EscribirVoz("palabra de activacion: " + limpia);
+            try { AvisoPoner(EstadoDeEscucha()); } catch { }
         }
 
         internal static bool VentanaAbierta()
@@ -694,6 +759,30 @@ namespace Visor
             sb.AppendLine((okOff ? "ok   " : "FALLO") + "  la orden del portal con on=false lo apaga");
             if (!okOff) fallos++;
             EscuchaSiempre = antesEscucha;
+
+            // La palabra configurable: lo que se acepta y lo que se rechaza, con su motivo.
+            string m1, m2, m3, m4, m5;
+            bool v1 = PalabraValida("computadora", out m1);
+            bool v2 = PalabraValida("te", out m2);
+            bool v3 = PalabraValida("dos palabras", out m3);
+            bool v4 = PalabraValida("visór", out m4);
+            bool v5 = PalabraValida("", out m5);
+            sb.AppendLine(((v1 && !v2 && !v3 && !v4 && !v5) ? "ok   " : "FALLO") + "  la palabra nueva se valida: larga bien (" + m1 + "), corta " + m2 + ", con espacios " + m3 + ", con signos " + m4 + ", vacia " + m5);
+            if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
+            // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
+            // "visor abre word" deja de entrar.
+            string antesPalabra = PalabraClave;
+            PalabraClave = "computadora";
+            CerrarVentana();
+            fallos += Caso(sb, "con la palabra nueva, la frase con ella entra", "computadora abre word", 0.90, false, true, true, "abre word", true);
+            CerrarVentana();
+            fallos += Caso(sb, "y la palabra vieja ya no abre nada", "visor abre word", 0.90, false, true, false, "", false);
+            PalabraClave = antesPalabra;
+            // El modo escucha arranca prendido: el aviso tiene que decir "esperando", no "en linea".
+            CerrarVentana();
+            bool arrancaEscuchando = EscuchaSiempre && EstadoDeEscucha().StartsWith("esperando");
+            sb.AppendLine((arrancaEscuchando ? "ok   " : "FALLO") + "  el modo escucha arranca prendido y el aviso dice " + EstadoDeEscucha());
+            if (!arrancaEscuchando) fallos++;
 
             sb.AppendLine(fallos == 0 ? "PRUEBA VOZ OK" : ("PRUEBA VOZ FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-voz.txt"), sb.ToString()); } catch { }

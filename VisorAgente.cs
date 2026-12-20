@@ -3825,10 +3825,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // ventana clara sobre un fondo oscuro, y eso no es lo que ve si elige oscuro.
                 if (Vidrio.Activo)
                 {
-                    bool antesTema = TemaClaro;
+                    bool antesTema = Ventana.TemaClaro;
                     try
                     {
-                        TemaClaro = false;
+                        Ventana.TemaClaro = false;
                         using (Ventana w2 = new Ventana())
                         {
                             w2.Show();
@@ -3845,7 +3845,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         AnotarConsola("ventana: retrato del tema oscuro de verdad guardado");
                     }
                     catch (Exception e3) { AnotarConsola("no pude retratar el tema oscuro: " + e3.Message); }
-                    finally { TemaClaro = antesTema; }
+                    finally { Ventana.TemaClaro = antesTema; }
                 }
                 // Segunda foto: el dialogo para pegar el token, para verlo sin adivinar.
                 try

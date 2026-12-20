@@ -107,6 +107,8 @@ namespace Visor
             // puntero por las tres vias y lo deja donde estaba. Antes esta orden caia en Plan
             // y el Visor hacia cosas en la pantalla en vez de medir.
             else if (Str(orden, "action") == "prueba_movimiento") PruebaMovimiento(orden);
+            // Cambiar la palabra de activacion desde el portal, o preguntarla si no trae ninguna.
+            else if (Str(orden, "action") == "palabra") Programa.Palabra(orden);
             else Plan(orden);
         }
 
