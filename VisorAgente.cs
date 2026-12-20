@@ -4395,6 +4395,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             public bool probada = false;
             public string probadaEn = "";
             public bool aprendida = false;   // salio de un video, no de la documentacion
+            public bool aprobada = false;    // la persona la reviso: se puede ejecutar una vez
+            public bool aprobadaTareas = false; // y ademas puede correr sola en una tarea
             public string origen = "";       // de que video salio y con que modelo
             public List<string> disparadores = new List<string>();
             public List<PasoReceta> pasos = new List<PasoReceta>();
@@ -4683,6 +4685,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     r.origen = Programa.Str(d, "origen");
                     object ap;
                     if (d.TryGetValue("aprendida", out ap) && ap is bool) r.aprendida = (bool)ap;
+                    object apb;
+                    if (d.TryGetValue("aprobada", out apb) && apb is bool) r.aprobada = (bool)apb;
+                    object apt;
+                    if (d.TryGetValue("aprobada_tareas", out apt) && apt is bool) r.aprobadaTareas = (bool)apt;
                     r.probadaEn = Programa.Str(d, "probado_en");
                     object pr;
                     if (d.TryGetValue("probada", out pr) && pr is bool) r.probada = (bool)pr;
@@ -4738,6 +4744,60 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 raiz["recetas"] = arr.ToArray();
                 try { File.WriteAllText(Archivo, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(raiz), new UTF8Encoding(false)); }
                 catch (Exception e) { return "no pude guardar la receta en " + Archivo + ": " + Programa.Corto(e.Message); }
+                lista = null;
+                return "";
+            }
+
+            // Aprueba una receta aprendida. Para tareas es otra decision, y se guarda aparte.
+            public static string Aprobar(string id, bool paraTareas)
+            {
+                return Cambiar(id, delegate(Dictionary<string, object> d)
+                {
+                    d["aprobada"] = true;
+                    if (paraTareas) d["aprobada_tareas"] = true;
+                    d["borrador"] = false;
+                    d["aprobada_en"] = DateTime.Now.ToString("s");
+                });
+            }
+
+            // Cuando la receta corrio y no se detuvo, queda probada y se dice donde.
+            public static void MarcarProbada(string id, string resultado)
+            {
+                string r = (resultado == null) ? "" : resultado.ToLowerInvariant();
+                if (r.IndexOf("fallo") >= 0 || r.IndexOf("me detuve") >= 0 || r.IndexOf("error") >= 0) return;
+                Cambiar(id, delegate(Dictionary<string, object> d)
+                {
+                    d["probada"] = true;
+                    d["probado_en"] = DateTime.Now.ToString("s") + ", esta maquina";
+                });
+            }
+
+            // Toca un solo campo de una receta guardada y la vuelve a escribir entera.
+            static string Cambiar(string id, Action<Dictionary<string, object>> que)
+            {
+                if (string.IsNullOrEmpty(id)) return "sin id";
+                string txt = null;
+                try { if (File.Exists(Archivo)) txt = File.ReadAllText(Archivo); } catch { }
+                if (string.IsNullOrEmpty(txt)) txt = Incluidas;
+                Dictionary<string, object> raiz = null;
+                try { raiz = Programa.Json(txt); } catch { raiz = null; }
+                if (raiz == null) return "no pude leer el recetario";
+                object listaObj;
+                if (!raiz.TryGetValue("recetas", out listaObj) || !(listaObj is object[])) return "el recetario no tiene recetas";
+                object[] arr = (object[])listaObj;
+                bool toco = false;
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    Dictionary<string, object> d = arr[i] as Dictionary<string, object>;
+                    if (d == null || Programa.Str(d, "id") != id) continue;
+                    que(d);
+                    toco = true;
+                    break;
+                }
+                if (!toco) return "no encontré la receta " + id;
+                raiz["recetas"] = arr;
+                try { File.WriteAllText(Archivo, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(raiz), new UTF8Encoding(false)); }
+                catch (Exception e) { return "no pude guardar: " + Programa.Corto(e.Message); }
                 lista = null;
                 return "";
             }

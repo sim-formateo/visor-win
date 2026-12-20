@@ -189,6 +189,9 @@ namespace Visor
                             Dictionary<string, object> o = new Dictionary<string, object>();
                             o["id"] = "local";
                             o["prompt"] = t.texto;
+                            // Marca de origen: una receta aprendida necesita su propia
+                            // aprobacion para correr sola en una tarea programada.
+                            o["tarea"] = t.nombre;
                             Plan(o);
                             AnotarTarea("termino: " + t.nombre);
                         }

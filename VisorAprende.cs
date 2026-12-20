@@ -175,6 +175,12 @@ namespace Visor
                 return mal;
             }
 
+            // Retencion: el video que bajamos y los cuadros no se quedan en la maquina.
+            // Se queda la receta, que es lo que sirve. Si el video era un archivo suyo, no se toca.
+            bool eraDescarga = false;
+            try { eraDescarga = ruta.StartsWith(Path.Combine(Carpeta, "videos")); } catch { }
+            if (eraDescarga) { try { File.Delete(ruta); } catch { } }
+            try { Directory.Delete(Path.Combine(Carpeta, "cuadros"), true); } catch { }
             string guardado = Recetario.Agregar(r);
             if (guardado.Length > 0) dudas.Add(guardado);
             string alPortal = PublicarAprendida(orden, r);
@@ -183,7 +189,8 @@ namespace Visor
             resumen.Append("aprendí ").Append(r.pasos.Count).Append(r.pasos.Count == 1 ? " paso" : " pasos");
             resumen.Append(" del video. Receta: ").Append(r.id);
             if (dudas.Count > 0) resumen.Append(". Dudas: ").Append(string.Join("; ", dudas.ToArray()));
-            resumen.Append(". Se aplica pidiéndomela por su nombre o como paso de una tarea.");
+            resumen.Append(". Es un borrador: no la ejecuto hasta que la apruebes. Se aplica pidiéndomela por su nombre o como paso de una tarea aprobada.");
+            if (eraDescarga) resumen.Append(" Borré el video de la máquina.");
             if (bitacora) Paso(orden, cuadros.Count + 2, cuadros.Count + 2, resumen.ToString(), "ok", true, null);
             Anotar("APRENDER " + r.id + " con " + r.pasos.Count + " pasos" + (alPortal.Length > 0 ? " · " + alPortal : ""));
             return resumen.ToString();
@@ -218,6 +225,7 @@ namespace Visor
                     req.Timeout = 60000;
                     req.ReadWriteTimeout = 120000;
                     req.AllowAutoRedirect = true;
+                    PonerToken(req);
                     using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
                     using (Stream s = r.GetResponseStream())
                     using (FileStream f = new FileStream(destino, FileMode.Create, FileAccess.Write))
@@ -614,6 +622,8 @@ namespace Visor
             r.fuente = video;
             r.probada = false;
             r.aprendida = true;
+            r.aprobada = false;
+            r.aprobadaTareas = false;
             r.origen = video + " · " + total + " cuadros · " + modelo + " · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             string firmaAntes = "";
             Dictionary<string, int> cuentaApp = new Dictionary<string, int>();
@@ -696,6 +706,9 @@ namespace Visor
             d["fuente"] = r.fuente;
             d["probada"] = r.probada;
             d["aprendida"] = true;
+            d["borrador"] = !r.aprobada;
+            d["aprobada"] = r.aprobada;
+            d["aprobada_tareas"] = r.aprobadaTareas;
             d["origen"] = r.origen;
             d["disparadores"] = r.disparadores.ToArray();
             List<object> pasos = new List<object>();
@@ -729,6 +742,9 @@ namespace Visor
             string nombre = Str(orden, "videoNombre");
             string prompt = Str(orden, "prompt");
             if (prompt.Length == 0) prompt = Str(orden, "objetivo");
+            // Una tarea programada corre sin nadie mirando: si la receta salio de un video,
+            // necesita su propia aprobacion, aparte de la de una ejecucion suelta.
+            bool esTarea = Str(orden, "tarea").Length > 0;
             if (video.Length == 0)
             {
                 string v2, n2;
@@ -743,12 +759,47 @@ namespace Visor
                 AnotarConsola("APRENDER " + res);
                 return true;
             }
-            return UsarAprendida(prompt, id);
+            if (AprobarSiLoPide(prompt, id, esTarea)) return true;
+            return UsarAprendida(prompt, id, esTarea);
+        }
+
+        // Lo ultimo que se le dijo a la persona cuando una receta aprendida no se ejecuto.
+        internal static string UltimoAvisoAprender = "";
+
+        // Aprobar es de la persona, no del agente: la frase sale de su boca y queda escrita.
+        // "aprueba la receta <id>" aprueba una ejecucion; "... para tareas" aprueba ademas que
+        // corra sola en una tarea programada, que es otra decision.
+        internal static bool AprobarSiLoPide(string prompt, string ordenId, bool esTarea)
+        {
+            string t = (prompt == null) ? "" : prompt.ToLowerInvariant().Trim();
+            if (t.Length < 8) return false;
+            bool pide = t.IndexOf("aprueba") >= 0 || t.IndexOf("aprobar") >= 0 || t.IndexOf("apruebo") >= 0;
+            if (!pide) return false;
+            bool paraTareas = t.IndexOf("tarea") >= 0 || t.IndexOf("programada") >= 0;
+            List<Receta> todas = Recetario.Todas();
+            for (int i = 0; i < todas.Count; i++)
+            {
+                Receta r = todas[i];
+                if (r == null || !r.aprendida || string.IsNullOrEmpty(r.id)) continue;
+                if (t.IndexOf(r.id.ToLowerInvariant()) < 0) continue;
+                string mal = Recetario.Aprobar(r.id, paraTareas);
+                string aviso = mal.Length > 0
+                    ? "no pude aprobar " + r.id + ": " + mal
+                    : "aprobada " + r.id + (paraTareas ? " para una ejecucion y para tareas programadas" : " para una ejecucion");
+                UltimoAvisoAprender = aviso;
+                Anotar("APRENDER " + aviso);
+                AnotarConsola("APRENDER " + aviso);
+                if (ordenId != null && ordenId != "local") Paso(ordenId, 1, 1, aviso, mal.Length > 0 ? "error" : "ok", true, null);
+                return true;
+            }
+            return false;
         }
 
         // "usa la receta aprendida <id>", "haz lo que aprendiste del video", o el nombre de la
         // receta tal cual. Solo mira las recetas aprendidas: las escritas a mano siguen su camino.
-        internal static bool UsarAprendida(string prompt, string ordenId)
+        // Una receta aprendida es un borrador hasta que la persona la aprueba; y para correr
+        // dentro de una tarea programada necesita otra aprobacion aparte.
+        internal static bool UsarAprendida(string prompt, string ordenId, bool esTarea)
         {
             string t = (prompt == null) ? "" : prompt.ToLowerInvariant().Trim();
             if (t.Length < 4) return false;
@@ -765,7 +816,21 @@ namespace Visor
                     if (tit.Length >= 6 && t.IndexOf(tit) >= 0) laNombra = true;
                 }
                 if (!laNombra) continue;
+                string no = "";
+                if (!r.aprobada)
+                    no = "la receta " + r.id + " salió de un video y es un borrador: no la ejecuto hasta que la revises y me digas \"aprueba la receta " + r.id + "\".";
+                else if (esTarea && !r.aprobadaTareas)
+                    no = "la receta " + r.id + " está aprobada para una ejecución, no para una tarea programada. Si quieres que corra sola, dime \"aprueba la receta " + r.id + " para tareas\".";
+                if (no.Length > 0)
+                {
+                    UltimoAvisoAprender = no;
+                    Anotar("APRENDER " + no);
+                    AnotarConsola("APRENDER " + no);
+                    if (ordenId != null && ordenId != "local") Paso(ordenId, 1, 1, no, "error", true, null);
+                    return true;
+                }
                 string hecho = Recetario.Correr(r.id, prompt, ordenId);
+                Recetario.MarcarProbada(r.id, hecho);
                 Anotar("APRENDER usar " + r.id + ": " + Corto(hecho));
                 return true;
             }
@@ -898,6 +963,35 @@ namespace Visor
                     else sb.AppendLine("5.2 receta " + nueva.id + " con " + nueva.pasos.Count + " pasos · app=" + nueva.app + " · origen=" + nueva.origen);
                 }
                 else { avisos++; sb.AppendLine("5.0 sin video de prueba: el camino completo NO se probó aquí"); }
+
+                // 5.3 Una receta aprendida nace como borrador y no corre hasta que la persona
+                // la apruebe; en una tarea programada necesita otra aprobacion aparte.
+                Receta rb = new Receta();
+                rb.id = "aprendida-prueba-borrador";
+                rb.titulo = "prueba borrador";
+                rb.aprendida = true;
+                rb.aprobada = false;
+                rb.aprobadaTareas = false;
+                PasoReceta pe = new PasoReceta();
+                pe.n = 1; pe.tipo = "esperar"; pe.segundos = 1; pe.que = "espera corta";
+                rb.pasos.Add(pe);
+                string gm = Recetario.Agregar(rb);
+                UltimoAvisoAprender = "";
+                bool u1 = UsarAprendida("usa la receta aprendida " + rb.id, "local", false);
+                sb.AppendLine("5.3 sin aprobar no corre: " + u1 + " · aviso: " + UltimoAvisoAprender);
+                if (gm.Length > 0 || !u1 || UltimoAvisoAprender.IndexOf("borrador") < 0) { fallos++; sb.AppendLine("   FALLO: una receta sin aprobar se ejecutó o no avisó"); }
+                bool a1 = AprobarSiLoPide("aprueba la receta " + rb.id, "local", false);
+                Receta r1 = Recetario.PorId(rb.id);
+                sb.AppendLine("5.4 aprobada para una ejecucion: " + (a1 && r1 != null && r1.aprobada && !r1.aprobadaTareas));
+                if (!(a1 && r1 != null && r1.aprobada && !r1.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: aprobar no dejó la receta aprobada solo para una ejecución"); }
+                UltimoAvisoAprender = "";
+                bool u2 = UsarAprendida("usa la receta aprendida " + rb.id, "local", true);
+                sb.AppendLine("5.5 en una tarea programada, sin aprobacion aparte no corre: " + u2 + " · aviso: " + UltimoAvisoAprender);
+                if (!u2 || UltimoAvisoAprender.IndexOf("tarea programada") < 0) { fallos++; sb.AppendLine("   FALLO: corrió en una tarea sin su aprobación"); }
+                bool a2 = AprobarSiLoPide("aprueba la receta " + rb.id + " para tareas", "local", false);
+                Receta r2 = Recetario.PorId(rb.id);
+                sb.AppendLine("5.6 aprobada tambien para tareas: " + (a2 && r2 != null && r2.aprobadaTareas));
+                if (!(a2 && r2 != null && r2.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: la aprobación para tareas no quedó guardada aparte"); }
 
                 // 6. Honestidad: un archivo que no es un video no puede terminar en receta.
                 string basura = Path.Combine(Carpeta, "prueba-aprender", "basura.mp4");
