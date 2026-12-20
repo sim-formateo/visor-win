@@ -3525,7 +3525,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             orden["id"] = "local";
             List<object> pasos = new List<object>();
             Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "abrir"; p1["app"] = "notepad"; pasos.Add(p1);
-            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola"; pasos.Add(p2);
+            // Se maximiza y se escribe una frase larga: el texto tiene que verse en la
+            // pantalla para poder comprobarlo mirando, que es lo que se hace cuando la app no
+            // expone su contenido por automatizacion.
+            Dictionary<string, object> pM = new Dictionary<string, object>(); pM["tipo"] = "maximizar"; pasos.Add(pM);
+            Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "uia_escribir"; p2["texto"] = "hola mundo esto es una prueba"; pasos.Add(p2);
             Dictionary<string, object> p3 = new Dictionary<string, object>(); p3["tipo"] = "leer_uia"; p3["ventana"] = ""; pasos.Add(p3);
             orden["pasos"] = pasos.ToArray();
             int antes = 0;
