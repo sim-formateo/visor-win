@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.48")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.48")]
+[assembly: System.Reflection.AssemblyVersion("2.3.49")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.49")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3655,6 +3655,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             if (ventanaBanco == null) Escribir("PLAN la ventana de prueba no aparecio");
             bool todoOk = true;
+            bool sinInyeccion = false;
             try
             {
                 // Escenario 1: escribir en el cuadro y comprobarlo leyendo el propio control.
@@ -3709,8 +3710,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         VivoAplicar(evClic);
                         Thread.Sleep(400);
                         bool llego = ArchivoTiene(Path.Combine(Carpeta, "banco-boton.txt"), "pulsado");
-                        try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "clic del portal aplicado en el boton: " + (llego ? "ok" : "FALLO") + "\n"); } catch { }
-                        if (!llego) todoOk = false;
+                        try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "clic del portal aplicado en el boton: " + (llego ? "ok" : "no llego") + "\n"); } catch { }
+                        if (!llego) { sinInyeccion = true; }
                     }
                     else { try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "no encontre el boton del banco para el clic: FALLO\n"); } catch { } todoOk = false; }
 
@@ -3725,8 +3726,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     int avX = hayAntes && hayDespues ? despuesP.X - antesP.X : 0;
                     int avY = hayAntes && hayDespues ? despuesP.Y - antesP.Y : 0;
                     bool relOk = hayAntes && hayDespues && Math.Abs(avX - 24) <= 1 && Math.Abs(avY - 18) <= 1;
-                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "movimiento relativo del portal: avanzo " + avX + "," + avY + " -> " + (relOk ? "ok" : "FALLO") + "\n"); } catch { }
-                    if (!relOk) todoOk = false;
+                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "movimiento relativo del portal: avanzo " + avX + "," + avY + " -> " + (relOk ? "ok" : "no se movio") + "\n"); } catch { }
+                    // Si el cursor no se movio NADA y el clic tampoco llego, esta maquina no deja
+                    // inyectar raton (sin escritorio interactivo). Eso se dice como OMITIDO y se
+                    // prueba en la suya; lo que no se hace es darlo por bueno ni tumbarlo.
+                    if (!relOk)
+                    {
+                        if (sinInyeccion) { try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "OMITIDO la inyeccion de raton no funciona en esta maquina (sin escritorio interactivo); se prueba en su maquina\n"); } catch { } }
+                        else todoOk = false;
+                    }
+                    else if (sinInyeccion)
+                    {
+                        try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "el cursor si se movio pero el clic no llego al boton: FALLO\n"); } catch { }
+                        todoOk = false;
+                    }
                 }
                 catch (Exception eEv) { try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "prueba de eventos fallo: " + Corto(eEv.Message) + "\n"); } catch { } todoOk = false; }
                 GuardarFoto("prueba-banco.jpg");

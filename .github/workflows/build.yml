@@ -121,7 +121,6 @@ jobs:
 
       - name: Probar el plan (abrir, escribir, leer controles)
         timeout-minutes: 5
-        continue-on-error: true
         shell: pwsh
         run: |
           $pl = Join-Path $env:LOCALAPPDATA 'Visor\plan.txt'
