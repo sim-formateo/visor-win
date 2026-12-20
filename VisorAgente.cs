@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.44")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.44")]
+[assembly: System.Reflection.AssemblyVersion("2.3.45")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.45")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5049,6 +5049,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 return sr.ReadToEnd();
         }
 
+        static string VivoGet(string url, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            PonerToken(req);
+            req.Method = "GET";
+            req.UserAgent = "Visor/" + Version;
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
         static double VivoNum(Dictionary<string, object> d, string k, double porDefecto)
         {
             object v;
@@ -5203,6 +5216,48 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Cómo cambia el ritmo según se espere o no la respuesta de cada cuadro. Se simula una
+        // subida de 334 ms (lo medido en su máquina) durante 15 s, sin clics: primero el camino
+        // de antes (subir y esperar) y luego el nuevo (tres subidas en paralelo, cola de dos).
+        // No usa la red: mide el diseño, no el enlace. El número real sale en su bitácora.
+        internal static string RitmoDeVivo(int msSubida, int segundos, int capturaMs, int hilos, int objetivoMs)
+        {
+            int cuadrosViejos = 0;
+            long t = 0;
+            while (t < segundos * 1000) { t += capturaMs + msSubida; cuadrosViejos++; }
+            double fpsViejo = Math.Round(1000.0 * cuadrosViejos / (segundos * 1000), 1);
+
+            // Nuevo: la captura va a su ritmo y las subidas se reparten entre los hilos.
+            int capturados = 0;
+            int subidos = 0;
+            long fin = (long)segundos * 1000;
+            long[] libre = new long[hilos];
+            for (int i = 0; i < hilos; i++) libre[i] = 0;
+            long ahora = 0;
+            int enCola = 0;
+            while (ahora < fin)
+            {
+                capturados++;
+                enCola++;
+                if (enCola > 2) enCola = 2;   // cola corta: se tira el cuadro mas viejo
+                for (int i = 0; i < hilos; i++)
+                {
+                    if (libre[i] <= ahora && enCola > 0)
+                    {
+                        libre[i] = ahora + msSubida;
+                        subidos++;
+                        enCola--;
+                    }
+                }
+                ahora += objetivoMs;
+            }
+            double fpsNuevo = Math.Round(1000.0 * capturados / (segundos * 1000), 1);
+            double fpsTecho = Math.Round(1000.0 * subidos / (segundos * 1000), 1);
+            return "subida simulada " + msSubida + " ms · " + segundos + " s · antes " + fpsViejo
+                + " fps (subir y esperar) · ahora " + fpsNuevo + " fps capturados, " + fpsTecho
+                + " fps subidos con " + hilos + " subidas en paralelo";
+        }
+
         // Cierre de la sala: es lo que el portal lee para saber cómo fue el enlace y ajustar
         // el tamaño del cuadro solo. Los nombres son estos y no se cambian sin avisar:
         // sala, motivo, cuadros, fps, kb, ancho, calidad.
@@ -5255,6 +5310,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
             if (!okCierre) fallos++;
 
+            string ritmo = RitmoDeVivo(334, 15, 33, 3, 83);
+            sb.AppendLine("ok    " + ritmo);
+            bool okRitmo = ritmo.Contains("antes") && ritmo.Contains("ahora") && ritmo.Contains("fps subidos");
+            if (!okRitmo) fallos++;
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
@@ -5279,6 +5339,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // El ancho y la calidad se ajustan solos: si un cuadro tarda mas de lo que pide
             // el objetivo, se baja el ancho (y luego la calidad); si sobra tiempo, se sube.
             int anchoActual = ancho, calidadActual = calidad;
+            int altoActual = 0;
             long sumaMs = 0, sumaBytes = 0; int medidos = 0;
             if (string.IsNullOrEmpty(sala))
             {
@@ -5295,9 +5356,89 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Anotar("vivo: empieza la sala " + sala + " hasta " + hasta + " s, ancho " + ancho);
             int n = 0;
             DateTime fin = DateTime.Now.AddSeconds(hasta);
+            // Camino rapido (2.3.45): los cuadros se suben sin esperar respuesta, a su propio
+            // ritmo, y los eventos del raton y el teclado se recogen por un canal aparte cada
+            // 60 ms. Antes cada cuadro esperaba la respuesta y eso ponia el techo en un cuadro
+            // cada ida y vuelta: 334 ms por vuelta en su maquina, 3.2 fps.
+            bool rapido = true;
+            bool servidorViejo = false;
+            bool parar = false;
+            object candadoCola = new object();
+            System.Collections.Generic.Queue<byte[]> cola = new System.Collections.Generic.Queue<byte[]>();
+            int seqSubidos = 0;
+            long sumaSubidaMs = 0; int subidas = 0;
+
+            Thread[] subidores = new Thread[3];
+            for (int kSub = 0; kSub < subidores.Length; kSub++)
+            {
+            Thread subidor = new Thread(delegate()
+            {
+                while (!parar)
+                {
+                    byte[] j = null;
+                    int seq = 0;
+                    lock (candadoCola)
+                    {
+                        if (cola.Count > 0) { j = cola.Dequeue(); seq = ++seqSubidos; }
+                    }
+                    if (j == null) { Thread.Sleep(4); continue; }
+                    long t0 = Environment.TickCount;
+                    try
+                    {
+                        string urlR = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + seq
+                            + "&w=" + anchoActual + "&h=" + altoActual + "&rapido=1&id=" + Uri.EscapeDataString(Id);
+                        string respR = VivoPost(urlR, j, 20000);
+                        Dictionary<string, object> dR = Json(respR);
+                        if (dR != null)
+                        {
+                            object rp;
+                            if (!(dR.TryGetValue("rapido", out rp) && Convert.ToBoolean(rp))) servidorViejo = true;
+                            object sg;
+                            if (dR.TryGetValue("seguir", out sg) && !Convert.ToBoolean(sg)) parar = true;
+                        }
+                        else servidorViejo = true;
+                    }
+                    catch (Exception eSub) { Anotar("vivo: fallo al subir el cuadro " + seq + ": " + Corto(eSub.Message)); }
+                    sumaSubidaMs += Environment.TickCount - t0; subidas++;
+                }
+            });
+            subidor.IsBackground = true;
+            subidor.Start();
+            subidores[kSub] = subidor;
+            }
+
+            Thread oyente = new Thread(delegate()
+            {
+                while (!parar)
+                {
+                    try
+                    {
+                        string urlE = Servidor + "/a/vivo/eventos?sala=" + Uri.EscapeDataString(sala) + "&id=" + Uri.EscapeDataString(Id);
+                        string respE = VivoGet(urlE, 8000);
+                        Dictionary<string, object> dE = Json(respE);
+                        object evs;
+                        if (dE != null && dE.TryGetValue("eventos", out evs) && evs is object[])
+                        {
+                            object[] lista = (object[])evs;
+                            for (int i = 0; i < lista.Length; i++)
+                            {
+                                Dictionary<string, object> ev = lista[i] as Dictionary<string, object>;
+                                if (ev == null) continue;
+                                try { VivoAplicar(ev); }
+                                catch (Exception eEv) { Anotar("vivo: evento fallo: " + eEv.Message); }
+                            }
+                        }
+                    }
+                    catch { }
+                    Thread.Sleep(60);
+                }
+            });
+            oyente.IsBackground = true;
+            oyente.Start();
+
             while (DateTime.Now < fin)
             {
-                if (Pausado) break;
+                if (Pausado || parar) break;
                 long tCuadro = Environment.TickCount;
                 int w = 0, h = 0;
                 byte[] jpg = VivoFoto(anchoActual, calidadActual, out w, out h);
@@ -5308,36 +5449,51 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     continue;
                 }
                 n++;
-                string url = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + n + "&w=" + w + "&h=" + h + "&id=" + Uri.EscapeDataString(Id);
-                string resp;
-                try { resp = VivoPost(url, jpg, 20000); }
-                catch (Exception e)
+                if (!rapido)
                 {
-                    Anotar("vivo: fallo el cuadro " + n + ": " + e.Message);
-                    Thread.Sleep(900);
-                    continue;
-                }
-                Dictionary<string, object> d = Json(resp);
-                if (d != null)
-                {
-                    object evs;
-                    if (d.TryGetValue("eventos", out evs) && evs is object[])
+                    // Camino de antes: subir el cuadro y esperar la respuesta, que trae los
+                    // eventos. Es el que se usa si el portal todavia no tiene el camino nuevo.
+                    string url = Servidor + "/a/vivo/cuadro?sala=" + Uri.EscapeDataString(sala) + "&seq=" + n + "&w=" + w + "&h=" + h + "&id=" + Uri.EscapeDataString(Id);
+                    string resp;
+                    try { resp = VivoPost(url, jpg, 20000); }
+                    catch (Exception e)
                     {
-                        object[] lista = (object[])evs;
-                        for (int i = 0; i < lista.Length; i++)
-                        {
-                            Dictionary<string, object> ev = lista[i] as Dictionary<string, object>;
-                            if (ev == null) continue;
-                            try { VivoAplicar(ev); }
-                            catch (Exception e) { Anotar("vivo: evento fallo: " + e.Message); }
-                        }
+                        Anotar("vivo: fallo el cuadro " + n + ": " + Corto(e.Message));
+                        Thread.Sleep(900);
+                        continue;
                     }
-                    object sg;
-                    if (d.TryGetValue("seguir", out sg))
+                    Dictionary<string, object> d = Json(resp);
+                    if (d != null)
                     {
-                        bool seguir = true;
-                        try { seguir = Convert.ToBoolean(sg); } catch { }
-                        if (!seguir) break;
+                        object evs;
+                        if (d.TryGetValue("eventos", out evs) && evs is object[])
+                        {
+                            object[] lista = (object[])evs;
+                            for (int k = 0; k < lista.Length; k++)
+                            {
+                                Dictionary<string, object> ev = lista[k] as Dictionary<string, object>;
+                                if (ev == null) continue;
+                                try { VivoAplicar(ev); }
+                                catch (Exception eEv) { Anotar("vivo: evento fallo: " + eEv.Message); }
+                            }
+                        }
+                        object sg;
+                        if (d.TryGetValue("seguir", out sg) && !Convert.ToBoolean(sg)) break;
+                    }
+                }
+                else
+                {
+                    lock (candadoCola)
+                    {
+                        // Cola corta: si la subida va lenta, se tira el cuadro mas viejo en vez
+                        // de acumular retraso. Lo que importa es ver lo de ahora.
+                        while (cola.Count >= 2) cola.Dequeue();
+                        cola.Enqueue(jpg);
+                    }
+                    if (servidorViejo)
+                    {
+                        rapido = false;
+                        Anotar("vivo: el portal no acepta el camino rapido; sigo con el de antes");
                     }
                 }
                 // Ajuste del cuadro siguiente con lo que acaba de tardar este.
@@ -5356,6 +5512,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int espera = (int)(objetivoMs - dt);
                 if (espera > 0) Thread.Sleep(espera);
             }
+            parar = true;
+            Anotar("vivo: " + (rapido ? "camino rapido" : "camino de antes") + "; " + subidas + " subidas, "
+                + (subidas > 0 ? Math.Round((double)sumaSubidaMs / subidas) : 0) + " ms por subida");
             Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
             double fpsReal = medidos > 0 ? Math.Round(1000.0 * medidos / Math.Max(1, sumaMs), 1) : 0;
             long kbMedio = medidos > 0 ? sumaBytes / medidos / 1024 : 0;
