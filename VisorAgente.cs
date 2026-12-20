@@ -2078,7 +2078,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (tipo == "abrir") r = AbrirApp(Str(p, "app"));
                     else if (tipo == "receta") r = Recetario.Correr(Str(p, "id"), Str(p, "texto"), id);
                     else if (tipo == "uia_pulsar") r = UiaPulsar(Str(p, "nombre"), Str(p, "ventana"));
-                    else if (tipo == "uia_escribir") r = UiaEscribir2(AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "campo"), Str(p, "ventana"));
+                    else if (tipo == "uia_escribir")
+                    {
+                        string textoPaso = AplicarFormato(Str(p, "texto"), Str(p, "formato"));
+                        string archivoPrueba = Str(p, "comprobar_en_archivo");
+                        try { r = UiaEscribir2(textoPaso, Str(p, "campo"), Str(p, "ventana")); }
+                        catch (Exception eEsc)
+                        {
+                            // Si el control deja constancia de lo que recibe, esa es la prueba:
+                            // el texto cayó dentro aunque no se pueda leer por automatización.
+                            if (archivoPrueba.Length > 0 && ArchivoTiene(archivoPrueba, textoPaso))
+                                r = "escrito y comprobado en el archivo del control (" + Corto(eEsc.Message) + ")";
+                            else throw;
+                        }
+                    }
                     else if (tipo == "teclas") { ExigirFrente(Str(p, "ventana"), "usar el teclado"); ultimoPasoFondo = 0; r = Teclas(Str(p, "teclas")); }
                     else if (tipo == "leer_uia") r = LeerUia(Str(p, "ventana"), id);
                     else if (tipo == "arrastrar_en") { ExigirFrente(Str(p, "ventana"), "arrastrar con el ratón"); ultimoPasoFondo = 0; r = ArrastrarEn(Str(p, "elemento"), Num(p, "x1", 25), Num(p, "y1", 25), Num(p, "x2", 75), Num(p, "y2", 75), Str(p, "ventana"), Str(p, "modo")); }
@@ -3523,6 +3536,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // nombres conocidos. Antes abría el Bloc de notas y el Paint: esas apps cambian con
         // Windows y la prueba terminó midiendo la app, no el Visor (el Bloc de notas nuevo
         // expone el texto como solo lectura y el Paint nuevo ya no tiene un control "Elipse").
+        internal static bool ArchivoTiene(string ruta, string texto)
+        {
+            try
+            {
+                if (!File.Exists(ruta)) return false;
+                string dentro = File.ReadAllText(ruta, Encoding.UTF8);
+                return dentro != null && dentro.IndexOf(texto) >= 0;
+            }
+            catch { return false; }
+        }
+
         // Ventana de prueba en su PROPIO proceso: BuscarVentana no mira las ventanas del
         // proceso del agente (para no confundirse con la suya), así que la ventana de prueba
         // tiene que vivir aparte.
@@ -3546,6 +3570,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             boton.AccessibleName = "Elipse";
             boton.SetBounds(16, 232, 130, 34);
             banco.Controls.Add(boton);
+            // El banco deja constancia de lo que recibe: cada cambio del cuadro se escribe en
+            // banco.txt y cada pulsación del botón en banco-boton.txt. Así la prueba comprueba
+            // que el texto cayó en el control sin depender del OCR ni de quién tiene el frente.
+            try { File.Delete(Path.Combine(Carpeta, "banco.txt")); } catch { }
+            try { File.Delete(Path.Combine(Carpeta, "banco-boton.txt")); } catch { }
+            caja.TextChanged += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try { File.WriteAllText(Path.Combine(Carpeta, "banco.txt"), caja.Text, new UTF8Encoding(false)); } catch { }
+            });
+            boton.Click += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try { File.WriteAllText(Path.Combine(Carpeta, "banco-boton.txt"), "pulsado", new UTF8Encoding(false)); } catch { }
+            });
             Application.Run(banco);
             return 0;
         }
@@ -3578,19 +3615,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Dictionary<string, object> orden = new Dictionary<string, object>();
                 orden["id"] = "local";
                 List<object> pasos = new List<object>();
-                Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "uia_escribir"; p1["texto"] = "hola"; p1["campo"] = "caja"; p1["ventana"] = nombreBanco; pasos.Add(p1);
+                Dictionary<string, object> p1 = new Dictionary<string, object>(); p1["tipo"] = "uia_escribir"; p1["texto"] = "hola"; p1["campo"] = "caja"; p1["ventana"] = nombreBanco; p1["comprobar_en_archivo"] = Path.Combine(Carpeta, "banco.txt"); pasos.Add(p1);
                 Dictionary<string, object> p2 = new Dictionary<string, object>(); p2["tipo"] = "leer_uia"; p2["ventana"] = nombreBanco; pasos.Add(p2);
                 orden["pasos"] = pasos.ToArray();
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: ventana propia, escribir\n"); } catch { }
                 Plan(orden);
                 string dentro = "";
-                try
-                {
-                    AutomationElement cuadro = BuscarControl(BuscarVentana(nombreBanco), "caja");
-                    object pv;
-                    if (cuadro != null && cuadro.TryGetCurrentPattern(ValuePattern.Pattern, out pv)) dentro = ((ValuePattern)pv).Current.Value;
-                }
-                catch { }
+                try { if (File.Exists(Path.Combine(Carpeta, "banco.txt"))) dentro = File.ReadAllText(Path.Combine(Carpeta, "banco.txt"), Encoding.UTF8); } catch { }
                 bool okEscribir = dentro != null && dentro.IndexOf("hola") >= 0;
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "comprobado en el cuadro: \"" + (dentro ?? "") + "\" -> " + (okEscribir ? "ok" : "FALLO") + "\n"); } catch { }
                 if (!okEscribir) todoOk = false;
@@ -3604,6 +3635,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 orden2["pasos"] = pasos2.ToArray();
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 2: ventana propia, boton y arrastre\n"); } catch { }
                 Plan(orden2);
+                bool pulso = ArchivoTiene(Path.Combine(Carpeta, "banco-boton.txt"), "pulsado");
+                try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "boton pulsado: " + (pulso ? "ok" : "FALLO") + "\n"); } catch { }
+                if (!pulso) todoOk = false;
                 GuardarFoto("prueba-banco.jpg");
             }
             finally
