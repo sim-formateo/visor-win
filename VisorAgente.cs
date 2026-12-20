@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.60")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.60")]
+[assembly: System.Reflection.AssemblyVersion("2.3.61")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.61")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7162,7 +7162,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Label sub = new Label();
             sub.Text = "agente de vision y accion";
             sub.BackColor = Color.Transparent;
-            sub.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(126, 144, 172);
+            sub.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
             Controls.Add(sub);
@@ -7179,7 +7179,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sesion.Text = "";
             sesion.Font = new Font("Segoe UI", 8f);
             sesion.BackColor = Color.Transparent;
-            sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
+            sesion.ForeColor = TemaClaro ? Color.FromArgb(150, 80, 14) : Color.FromArgb(255, 180, 120);
             sesion.Location = new Point(20, 110);
             sesion.Size = new Size(360, 28);
             Controls.Add(sesion);
@@ -7187,7 +7187,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             detalle = new Label();
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(126, 144, 172);
+            detalle.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
             Controls.Add(detalle);
@@ -7530,12 +7530,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (sesion == null) return;
             if (!pantallaOk)
             {
-                sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
+                sesion.ForeColor = TemaClaro ? Color.FromArgb(150, 80, 14) : Color.FromArgb(255, 180, 120);
                 sesion.Text = "sin pantalla: reconecta el Escritorio Remoto o espera el traspaso a la consola";
             }
             else if (textoEstado != "")
             {
-                sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
+                sesion.ForeColor = TemaClaro ? Color.FromArgb(150, 80, 14) : Color.FromArgb(255, 180, 120);
                 sesion.Text = textoEstado;
             }
             else

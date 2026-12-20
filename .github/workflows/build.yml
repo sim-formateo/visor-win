@@ -893,7 +893,9 @@ jobs:
           }
           $medidas += ExigirContraste "titulo VISOR" 14 10 150 42 4.5
           $medidas += ExigirContraste "linea de estado" 16 66 330 92 4.5
+          $medidas += ExigirContraste "subtitulo" 16 36 260 60 4.5
           $medidas += ExigirContraste "detalle del equipo" 16 92 380 126 4.5
+          $medidas += ExigirContraste "linea del token" 16 128 380 142 4.5
           $medidas += ExigirContraste "boton Salir" 152 174 248 204 4.5
           $medidas += ExigirContraste "boton del token" 22 252 217 277 4.5
           $medidas += ExigirContraste "X de cerrar" 384 10 410 36 3.0
