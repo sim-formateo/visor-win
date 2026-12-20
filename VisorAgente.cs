@@ -105,6 +105,7 @@ namespace Visor
             bool pruebaHojaNoBlanca = false;
             bool pruebaBucle = false;
             bool pruebaVivo = false;
+            bool bancoPrueba = false;
             string bucleObjetivo = null;
             bool verInstaladores = false;
             string instalarNombre = "";
@@ -158,6 +159,7 @@ namespace Visor
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
+                    if (args[i] == "--banco") { bancoPrueba = true; }
                     if (args[i] == "--bucle") { bucleObjetivo = (i + 1 < args.Length) ? args[i + 1] : ""; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
@@ -215,6 +217,7 @@ namespace Visor
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
+                if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
                 if (!string.IsNullOrEmpty(bucleObjetivo)) { Console.Write(BucleLocal(bucleObjetivo, ModeloElegido(), "local", 12)); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
@@ -3520,47 +3523,54 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // nombres conocidos. Antes abría el Bloc de notas y el Paint: esas apps cambian con
         // Windows y la prueba terminó midiendo la app, no el Visor (el Bloc de notas nuevo
         // expone el texto como solo lectura y el Paint nuevo ya no tiene un control "Elipse").
+        // Ventana de prueba en su PROPIO proceso: BuscarVentana no mira las ventanas del
+        // proceso del agente (para no confundirse con la suya), así que la ventana de prueba
+        // tiene que vivir aparte.
+        internal static int BancoDePrueba()
+        {
+            Application.EnableVisualStyles();
+            Form banco = new Form();
+            banco.Text = "Visor banco de prueba";
+            banco.StartPosition = FormStartPosition.Manual;
+            banco.Location = new Point(60, 60);
+            banco.Size = new Size(560, 340);
+            TextBox caja = new TextBox();
+            caja.Name = "caja";
+            caja.AccessibleName = "caja";
+            caja.Multiline = true;
+            caja.SetBounds(16, 16, 510, 200);
+            banco.Controls.Add(caja);
+            Button boton = new Button();
+            boton.Name = "Elipse";
+            boton.Text = "Elipse";
+            boton.AccessibleName = "Elipse";
+            boton.SetBounds(16, 232, 130, 34);
+            banco.Controls.Add(boton);
+            Application.Run(banco);
+            return 0;
+        }
+
         static int PruebaPlanReal()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "plan.txt"), ""); } catch { }
             AttachConsole(-1);
             Escribir("PLAN inicio " + DateTime.Now.ToString("s"));
             string nombreBanco = "Visor banco de prueba";
-            // La ventana se crea DENTRO del hilo que la va a correr: un Form creado en un hilo
-            // y ejecutado en otro no existe para Windows y la prueba no encontraba la ventana.
-            Form banco = null;
-            TextBox caja = null;
-            Thread hilo = new Thread(delegate()
+            System.Diagnostics.Process bancoProc = null;
+            try
             {
-                try
-                {
-                    banco = new Form();
-                    banco.Text = nombreBanco;
-                    banco.StartPosition = FormStartPosition.Manual;
-                    banco.Location = new Point(60, 60);
-                    banco.Size = new Size(560, 340);
-                    caja = new TextBox();
-                    caja.Name = "caja";
-                    caja.AccessibleName = "caja";
-                    caja.Multiline = true;
-                    caja.SetBounds(16, 16, 510, 200);
-                    banco.Controls.Add(caja);
-                    Button boton = new Button();
-                    boton.Name = "Elipse";
-                    boton.Text = "Elipse";
-                    boton.AccessibleName = "Elipse";
-                    boton.SetBounds(16, 232, 130, 34);
-                    banco.Controls.Add(boton);
-                    Application.Run(banco);
-                }
-                catch (Exception eBanco) { Escribir("PLAN banco de prueba no arranco: " + Corto(eBanco.Message)); }
-            });
-            hilo.SetApartmentState(ApartmentState.STA);
-            hilo.IsBackground = true;
-            hilo.Start();
-            DateTime topeBanco = DateTime.Now.AddSeconds(8);
-            while (DateTime.Now < topeBanco && (banco == null || !banco.IsHandleCreated)) Thread.Sleep(150);
-            Thread.Sleep(500);
+                bancoProc = System.Diagnostics.Process.Start(Application.ExecutablePath, "--banco");
+            }
+            catch (Exception eBanco) { Escribir("PLAN no pude abrir la ventana de prueba: " + Corto(eBanco.Message)); }
+            DateTime topeBanco = DateTime.Now.AddSeconds(12);
+            AutomationElement ventanaBanco = null;
+            while (DateTime.Now < topeBanco)
+            {
+                try { ventanaBanco = BuscarVentana(nombreBanco); } catch { }
+                if (ventanaBanco != null) break;
+                Thread.Sleep(200);
+            }
+            if (ventanaBanco == null) Escribir("PLAN la ventana de prueba no aparecio");
             bool todoOk = true;
             try
             {
@@ -3574,7 +3584,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "escenario 1: ventana propia, escribir\n"); } catch { }
                 Plan(orden);
                 string dentro = "";
-                try { dentro = (string)banco.Invoke(new Func<string>(delegate() { return caja.Text; })); } catch { }
+                try
+                {
+                    AutomationElement cuadro = BuscarControl(BuscarVentana(nombreBanco), "caja");
+                    object pv;
+                    if (cuadro != null && cuadro.TryGetCurrentPattern(ValuePattern.Pattern, out pv)) dentro = ((ValuePattern)pv).Current.Value;
+                }
+                catch { }
                 bool okEscribir = dentro != null && dentro.IndexOf("hola") >= 0;
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "comprobado en el cuadro: \"" + (dentro ?? "") + "\" -> " + (okEscribir ? "ok" : "FALLO") + "\n"); } catch { }
                 if (!okEscribir) todoOk = false;
@@ -3592,7 +3608,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             finally
             {
-                try { banco.Invoke(new Action(delegate() { banco.Close(); })); } catch { }
+                try { if (bancoProc != null && !bancoProc.HasExited) bancoProc.Kill(); } catch { }
             }
             string todo = "";
             try { todo = File.ReadAllText(Path.Combine(Carpeta, "plan.txt")); } catch { }
