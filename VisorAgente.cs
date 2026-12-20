@@ -2181,7 +2181,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
                 // 2b) Guardar desde la pantalla: válido escribe, corto no toca el archivo.
                 string errG;
-                bool okGuarda = GuardarTokenMaquina("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abc", out errG);
+                bool okGuarda = GuardarTokenMaquina("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd", out errG);
                 sb.AppendLine((okGuarda ? "ok   " : "FALLO") + "  guarda el token pegado en pantalla" + (okGuarda ? "" : ": " + errG));
                 if (!okGuarda) fallos++;
                 string errC;
