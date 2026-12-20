@@ -7228,6 +7228,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             equis.Font = new Font("Segoe UI", 11f);
             // En tema claro este gris casi no se veia: la X necesita contraste.
             equis.ForeColor = TemaClaro ? Color.FromArgb(86, 98, 118) : Color.FromArgb(190, 205, 225);
+            // Con vidrio, la X va sobre el mismo tinte de material que sus dos vecinas de al
+            // lado: un glifo suelto sobre el vidrio se pierde cuando lo de atras es oscuro
+            // (medido: 2.64 sobre negro). Con el tinte detras, el glifo da 5.8 siempre.
+            if (Vidrio.Activo)
+            {
+                equis.BackColor = Material(TemaClaro);
+                using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, equis.Width, equis.Height), 8)) equis.Region = new Region(re);
+            }
             equis.TextAlign = ContentAlignment.MiddleCenter;
             equis.Location = new Point(384, 10);
             equis.Size = new Size(26, 26);
