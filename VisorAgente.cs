@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.59")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.59")]
+[assembly: System.Reflection.AssemblyVersion("2.3.60")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.60")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7045,8 +7045,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { }
             try
             {
-                int v = 3;                           // DWMSBT_TRANSIENTWINDOW (acrilico)
+                // Mica primero: es el material que Windows usa justo para esto, dejar intuir el
+                // fondo sin comerse el texto. Si el sistema no lo acepta, se prueba acrilico.
+                int v = 2;                           // DWMSBT_MAINWINDOW (mica)
                 acrilico = DwmSetWindowAttribute(h, 38, ref v, sizeof(int));
+                if (acrilico != 0)
+                {
+                    int v2 = 3;                      // DWMSBT_TRANSIENTWINDOW (acrilico)
+                    acrilico = DwmSetWindowAttribute(h, 38, ref v2, sizeof(int));
+                }
             }
             catch { }
             try
@@ -7473,8 +7480,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                // Con vidrio no se pinta el fondo: cualquier color tapa el material. Solo va
-                // el borde de un pixel, que es lo que hace que el vidrio se lea como ventana.
+                // Con vidrio, el material del sistema queda detras y encima va una superficie
+                // estable del color del tema, con un margen para que el vidrio asome en el
+                // borde. Sin esa capa el texto queda encima de lo que haya detras y no hay
+                // contraste que aguante: se probo y la ventana se leia como una mancha.
+                // En WinForms la capa no puede ser translucida de verdad (lo que el programa
+                // pinta se compone opaco), asi que es una superficie solida con el vidrio
+                // alrededor, que es como lo hacen las propias ventanas de Windows.
+                if (Vidrio.Activo)
+                {
+                    int m = 8;
+                    Rectangle dentro = new Rectangle(m, m, Width - 2 * m, Height - 2 * m);
+                    using (GraphicsPath pi = Overlay.Redondo(dentro, 12))
+                    {
+                        using (SolidBrush relleno = new SolidBrush(TemaClaro ? Color.FromArgb(246, 248, 252) : Color.FromArgb(28, 34, 46)))
+                            g.FillPath(relleno, pi);
+                    }
+                }
                 if (!Vidrio.Activo)
                 {
                     using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))

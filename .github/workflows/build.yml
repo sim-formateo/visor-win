@@ -858,66 +858,47 @@ jobs:
               $c = $bmp.GetPixel($x, $y); $colores["$($c.R),$($c.G),$($c.B)"] = 1
             }
           }
-          $fy1 = [int]($H * 0.55)
-          $fondo = ColorDominante 4 60 ($W - 5) $fy1
-          $pctFondo = [Math]::Round(100.0 * $fondo.n / (($W - 9) * ($fy1 - 59)), 1)
-          Write-Host "fondo de la ventana: $($fondo.texto) ($pctFondo% de la zona) ; colores distintos: $($colores.Keys.Count)"
           if ($colores.Keys.Count -lt 100) { throw "la foto tiene solo $($colores.Keys.Count) colores distintos: salio vacia o en blanco" }
-          if ($pctFondo -gt 85) { throw "el $pctFondo% de la foto es un solo color ($($fondo.texto)): no se dibujo la ventana" }
-          # Con vidrio, el programa NO pinta el fondo: tiene que salir negro, porque lo que
-          # pinte tapa el material de atras. Sin vidrio, el fondo tiene que ser claro.
           $vidrio = ''
           if (Test-Path 'prueba-vidrio.txt') { $vidrio = (Get-Content 'prueba-vidrio.txt' -Raw).Trim() }
-          if ($vidrio -match 'vidrio=1') {
-            if ($fondo.color.R -gt 60 -or $fondo.color.G -gt 60 -or $fondo.color.B -gt 60) {
-              throw "hay vidrio y el fondo sale pintado: $($fondo.texto). Algo esta tapando el material de atras."
+          $hayVidrio = ($vidrio -match 'vidrio=1')
+          # El fondo: con vidrio, el borde tiene que salir negro (ahi no se pinta nada y se ve
+          # el material) y la superficie del contenido tiene que ser del color del tema. Sin
+          # vidrio, el fondo entero tiene que ser claro.
+          $fondo = ColorDominante 4 60 ($W - 5) ([int]($H * 0.55))
+          $borde = $bmp.GetPixel(2, [int]($H / 2))
+          Write-Host "fondo: $($fondo.texto) ; borde izquierdo: $($borde.R),$($borde.G),$($borde.B) ; vidrio=$hayVidrio"
+          if ($hayVidrio) {
+            if ($borde.R -gt 40 -or $borde.G -gt 40 -or $borde.B -gt 40) {
+              throw "con vidrio el borde tiene que salir sin pintar (negro en la foto) y salio $($borde.R),$($borde.G),$($borde.B): se esta tapando el material"
             }
-            Write-Host "vidrio activo: el fondo sale negro porque no se pinta nada, como debe ser"
+            if ($fondo.color.R -lt 200 -or $fondo.color.G -lt 200 -or $fondo.color.B -lt 200) {
+              throw "la superficie del contenido no es clara: $($fondo.texto). El texto no se va a leer."
+            }
           } else {
             if ($fondo.color.R -lt 200 -or $fondo.color.G -lt 200 -or $fondo.color.B -lt 200) {
-              throw "el fondo de la ventana no es claro: $($fondo.texto) (tiene que ser 200 o mas en cada canal). El tema de omision es el claro."
+              throw "el fondo de la ventana no es claro: $($fondo.texto) (200 o mas en cada canal)"
             }
           }
-          # El boton del token, abajo a la izquierda. Fue un bloque cafe (120,73,31) con
-          # texto oscuro encima; ahora es claro con el aviso en ambar.
-          $tx0 = [int]($W * 0.048); $tx1 = [int]($W * 0.521)
-          $ty0 = [int]($H * 0.856); $ty1 = [int]($H * 0.955)
-          $token = ColorDominante $tx0 $ty0 $tx1 $ty1
-          $tokenTexto = MasDistinto $tx0 $ty0 $tx1 $ty1 $token.color
-          $ct = Contraste $token.color $tokenTexto
-          Write-Host "boton del token: fondo $($token.texto) ; texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B) ; contraste $ct"
-          if ($token.color.R -lt 180 -or $token.color.G -lt 180 -or $token.color.B -lt 180) {
-            throw "el boton del token sigue oscuro: fondo $($token.texto) (tiene que ser 180 o mas en cada canal)"
+          # El criterio que manda: cada texto tiene que tener contraste contra EL PIXEL QUE
+          # TIENE DETRAS en la foto, sea el que sea. Si no llega, truena y no se publica.
+          $medidas = @()
+          function ExigirContraste($nombre, $x0, $y0, $x1, $y1, $minimo) {
+            $f = ColorDominante $x0 $y0 $x1 $y1
+            $t = MasDistinto $x0 $y0 $x1 $y1 $f.color
+            $k = Contraste $f.color $t
+            Write-Host "$($nombre): detras $($f.texto) ; texto $($t.R),$($t.G),$($t.B) ; contraste $k"
+            if ($k -lt $minimo) { throw "$($nombre) no se lee: contraste $k contra $($f.texto) (minimo $minimo)" }
+            return "$($nombre): contraste $k contra $($f.texto) (minimo $minimo)"
           }
-          if ($ct -lt 4.5) { throw "el texto del boton del token no se lee: contraste $ct (minimo 4.5)" }
-          # La X de cerrar, arriba a la derecha: icono de interfaz, minimo 3.0.
-          $xx0 = [int]($W * 0.914); $xx1 = [int]($W * 0.969)
-          $xy0 = [int]($H * 0.030); $xy1 = [int]($H * 0.140)
-          $equis = ColorDominante $xx0 $xy0 $xx1 $xy1
-          $equisTexto = MasDistinto $xx0 $xy0 $xx1 $xy1 $equis.color
-          $cx = Contraste $equis.color $equisTexto
-          Write-Host "X de cerrar: fondo $($equis.texto) ; glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) ; contraste $cx"
-          if ($cx -lt 3.0) { throw "la X de cerrar no se ve: contraste $cx (minimo 3.0 para un icono de interfaz)" }
-          # Con vidrio, el texto va sobre el material: se mide el titulo sobre el retrato de
-          # fondo simulado claro. Es la unica forma de comprobar que se lee sobre algo.
-          $titulo = ''
-          if (Test-Path 'prueba-vidrio-clara.jpg') {
-            $bmp2 = [System.Drawing.Bitmap]::FromFile((Resolve-Path 'prueba-vidrio-clara.jpg'))
-            $t = ColorDominante 14 8 ([int]($bmp2.Width * 0.5)) 44
-            $tt = MasDistinto 14 8 ([int]($bmp2.Width * 0.5)) 44 $t.color
-            $ctit = Contraste $t.color $tt
-            $bmp2.Dispose()
-            Write-Host "titulo sobre fondo simulado claro: fondo $($t.texto) ; texto $($tt.R),$($tt.G),$($tt.B) ; contraste $ctit"
-            if ($ctit -lt 4.5) { throw "el titulo no se lee sobre el material: contraste $ctit (minimo 4.5)" }
-            $titulo = "titulo sobre fondo simulado claro: contraste $ctit (minimo 4.5)"
-          }
+          $medidas += ExigirContraste "titulo VISOR" 14 10 150 42 4.5
+          $medidas += ExigirContraste "linea de estado" 16 66 330 92 4.5
+          $medidas += ExigirContraste "detalle del equipo" 16 92 380 126 4.5
+          $medidas += ExigirContraste "boton Salir" 152 174 248 204 4.5
+          $medidas += ExigirContraste "boton del token" 22 252 217 277 4.5
+          $medidas += ExigirContraste "X de cerrar" 384 10 410 36 3.0
           $bmp.Dispose()
-          @(
-            "fondo de la ventana: $($fondo.texto) ($(if ($vidrio -match 'vidrio=1') { 'negro, porque hay vidrio y no se pinta nada' } else { 'claro, 200 o mas por canal' }))",
-            "boton del token: fondo $($token.texto), texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B), contraste $ct (minimo 4.5)",
-            "X de cerrar: glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) sobre $($equis.texto), contraste $cx (minimo 3.0)",
-            $titulo
-          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          @($medidas) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Guardar las capturas de la prueba
         uses: actions/upload-artifact@v4
