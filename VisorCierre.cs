@@ -102,6 +102,7 @@ namespace Visor
             else if (Str(orden, "action") == "actualizar") Actualizar(orden);
             else if (Str(orden, "action") == "prueba") Peticion(orden);
             else if (Str(orden, "action") == "vivo") Vivo(orden);
+            else if (Str(orden, "action") == "escucha") Escucha(orden);
             else Plan(orden);
         }
 

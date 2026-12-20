@@ -252,6 +252,7 @@ namespace Visor
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                     AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
                     AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor());
+                    AnotarConsola(PruebaDeMovimiento());
                 }
                 catch { }
                 try { RevisarMarca(); } catch { }
@@ -4203,6 +4204,34 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return "cursor_visible=" + (visible ? "si" : "no") + " drawiconex=" + (dibujado ? "si" : "no");
         }
 
+        // Prueba de movimiento: pide una coordenada conocida, la manda y lee donde quedo. Es lo
+        // que separa "no se mueve" de "se mueve y cae en otro lado" sin que nadie abra nada.
+        // Al final devuelve el cursor a donde estaba, para no dejarle el puntero movido.
+        internal static string PruebaDeMovimiento()
+        {
+            POINT antes;
+            bool hayAntes = GetCursorPos(out antes);
+            Rectangle v = SystemInformation.VirtualScreen;
+            int objetivoX = v.Left + v.Width / 2;
+            int objetivoY = v.Top + v.Height / 2;
+            int codigo = MoverEntrada(objetivoX, objetivoY);
+            Thread.Sleep(150);
+            POINT quedo;
+            bool hayQuedo = GetCursorPos(out quedo);
+            bool movio = hayAntes && hayQuedo && (Math.Abs(quedo.X - antes.X) > 2 || Math.Abs(quedo.Y - antes.Y) > 2);
+            bool cayo = hayQuedo && Math.Abs(quedo.X - objetivoX) <= 2 && Math.Abs(quedo.Y - objetivoY) <= 2;
+            string linea = "prueba de movimiento: pedi " + objetivoX + "," + objetivoY + " codigo=" + codigo
+                + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
+                + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
+                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"));
+            if (hayAntes)
+            {
+                int volvio = MoverEntrada(antes.X, antes.Y);
+                linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
+            }
+            return linea;
+        }
+
         static Bitmap FotoBitBlt(Rectangle r)
         {
             IntPtr pantalla = GetDC(IntPtr.Zero);
@@ -6132,6 +6161,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // portal porque su maquina no se puede leer desde fuera, y sin esto el clic
             // muerto se diagnostica a ciegas.
             AnotarConsola("vivo: " + DiagnosticoDeSesion());
+            AnotarConsola("vivo: " + PruebaDeMovimiento());
             ultimoAvisoMovimiento = 0;
             ultimoResumenMovimiento = Environment.TickCount;
             movimientosAplicados = 0;

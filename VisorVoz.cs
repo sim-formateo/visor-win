@@ -441,6 +441,31 @@ namespace Visor
             h.Start();
         }
 
+        // Interruptor del modo escucha desde el portal, para que lo pueda prender desde el
+        // telefono y no tenga que buscar el boton en la ventana del escritorio. Con "on" lo
+        // pone; sin "on" solo contesta como esta, para preguntar sin adivinar.
+        internal static void Escucha(Dictionary<string, object> orden)
+        {
+            bool hayOn = false, on = false;
+            object v;
+            if (orden != null && orden.TryGetValue("on", out v) && v != null)
+            {
+                try { on = Convert.ToBoolean(v); hayOn = true; }
+                catch { hayOn = false; }
+            }
+            if (hayOn && EscuchaSiempre != on)
+            {
+                EscuchaSiempre = on;
+                PrimeraFraseEscucha = on;
+                AvisoPoner(on ? "escuchando" : "en línea");
+            }
+            string linea = "escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada")
+                + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
+            AnotarConsola("VOZ " + linea);
+            AnotarRemoto("VOZ " + linea);
+            EscribirVoz(linea);
+        }
+
         // ---------- registro ----------
 
         internal static void EscribirVoz(string linea)
