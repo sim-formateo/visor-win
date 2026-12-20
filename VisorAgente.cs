@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.58")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.58")]
+[assembly: System.Reflection.AssemblyVersion("2.3.59")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.59")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -781,6 +781,22 @@ namespace Visor
                         if (orden.TryGetValue("fondo", out fOrden) && fOrden != null)
                         {
                             try { fondoOrden = Convert.ToBoolean(fOrden); } catch { }
+                        }
+                        // Que quede en el registro del portal que la orden LLEGO, con su id y
+                        // su verbo. Sin esta linea no se puede distinguir "el portal no me la
+                        // entrego" de "la recibi y no la cerre", que es justo lo que se esta
+                        // investigando. Y si llega sin id, se dice fuerte: los pasos irian a un
+                        // id vacio y el portal la dejaria "ejecutando" para siempre.
+                        string idLlegada = Str(orden, "id");
+                        string accionLlegada = Str(orden, "action");
+                        if (idLlegada.Length == 0)
+                        {
+                            try { AnotarRemoto("ORDEN SIN ID: llego una orden sin id y sus pasos no se pueden cerrar. accion=" + accionLlegada + " ver=" + Version); } catch { }
+                            Anotar("orden sin id: accion=" + accionLlegada);
+                        }
+                        else
+                        {
+                            try { AnotarRemoto("ORDEN recibida id=" + idLlegada + " accion=" + (accionLlegada.Length > 0 ? accionLlegada : "(sin action)") + " ver=" + Version); } catch { }
                         }
                         if (Pausado) Paso(Str(orden, "id"), 0, 1, "El agente esta en pausa", "error", true, null);
                         else
