@@ -788,6 +788,13 @@ jobs:
           $f2 = Join-Path $env:LOCALAPPDATA 'Visor\prueba-token-ventana.jpg'
           if (!(Test-Path $f2)) { throw "el agente no escribio prueba-token-ventana.jpg" }
           Copy-Item $f2 . -Force; Get-ChildItem prueba-token-ventana.jpg | Format-List Name,Length
+          # Con vidrio, la foto de la ventana sale negra donde va el material (Windows lo
+          # compone por detras). Estos dos retratos son la misma ventana compuesta sobre un
+          # fondo simulado, claro y oscuro, para poder juzgar el texto encima de algo.
+          foreach ($extra in @('prueba-vidrio-clara.jpg', 'prueba-vidrio-oscura.jpg')) {
+            $fe = Join-Path $env:LOCALAPPDATA ('Visor\' + $extra)
+            if (Test-Path $fe) { Copy-Item $fe . -Force; Write-Host ("retrato sobre fondo simulado: " + $extra) }
+          }
           "### Ventana" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Medir la ventana (fondo claro, boton del token y contraste de la X)
@@ -831,15 +838,18 @@ jobs:
             $q = $mejor.Split(','); $col = [System.Drawing.Color]::FromArgb([int]$q[0], [int]$q[1], [int]$q[2])
             return @{ color = $col; texto = $mejor; n = $n }
           }
-          function MasOscuro($x0, $y0, $x1, $y1) {
-            $min = $null; $mb = 1000.0
+          # El pixel que MAS contrasta con el fondo de la zona: con el boton pintado es el
+          # texto, y con el boton transparente sobre el vidrio es el glifo. Buscar "el mas
+          # oscuro" no sirve con vidrio: ahi el fondo ya es negro y el glifo es mas claro.
+          function MasDistinto($x0, $y0, $x1, $y1, $base) {
+            $mejor = $null; $mc = 0.0
             for ($y = $y0; $y -le $y1; $y++) {
               for ($x = $x0; $x -le $x1; $x++) {
-                $c = $bmp.GetPixel($x, $y); $br = ($c.R + $c.G + $c.B) / 3.0
-                if ($br -lt $mb) { $mb = $br; $min = $c }
+                $c = $bmp.GetPixel($x, $y); $k = Contraste $base $c
+                if ($k -gt $mc) { $mc = $k; $mejor = $c }
               }
             }
-            return $min
+            return $mejor
           }
           # Nada de foto en blanco: un jpg vacio pasaria todos los umbrales de color.
           $colores = @{}
@@ -873,7 +883,7 @@ jobs:
           $tx0 = [int]($W * 0.048); $tx1 = [int]($W * 0.521)
           $ty0 = [int]($H * 0.856); $ty1 = [int]($H * 0.955)
           $token = ColorDominante $tx0 $ty0 $tx1 $ty1
-          $tokenTexto = MasOscuro $tx0 $ty0 $tx1 $ty1
+          $tokenTexto = MasDistinto $tx0 $ty0 $tx1 $ty1 $token.color
           $ct = Contraste $token.color $tokenTexto
           Write-Host "boton del token: fondo $($token.texto) ; texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B) ; contraste $ct"
           if ($token.color.R -lt 180 -or $token.color.G -lt 180 -or $token.color.B -lt 180) {
@@ -884,15 +894,29 @@ jobs:
           $xx0 = [int]($W * 0.914); $xx1 = [int]($W * 0.969)
           $xy0 = [int]($H * 0.030); $xy1 = [int]($H * 0.140)
           $equis = ColorDominante $xx0 $xy0 $xx1 $xy1
-          $equisTexto = MasOscuro $xx0 $xy0 $xx1 $xy1
+          $equisTexto = MasDistinto $xx0 $xy0 $xx1 $xy1 $equis.color
           $cx = Contraste $equis.color $equisTexto
           Write-Host "X de cerrar: fondo $($equis.texto) ; glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) ; contraste $cx"
           if ($cx -lt 3.0) { throw "la X de cerrar no se ve: contraste $cx (minimo 3.0 para un icono de interfaz)" }
+          # Con vidrio, el texto va sobre el material: se mide el titulo sobre el retrato de
+          # fondo simulado claro. Es la unica forma de comprobar que se lee sobre algo.
+          $titulo = ''
+          if (Test-Path 'prueba-vidrio-clara.jpg') {
+            $bmp2 = [System.Drawing.Bitmap]::FromFile((Resolve-Path 'prueba-vidrio-clara.jpg'))
+            $t = ColorDominante 14 8 ([int]($bmp2.Width * 0.5)) 44
+            $tt = MasDistinto 14 8 ([int]($bmp2.Width * 0.5)) 44 $t.color
+            $ctit = Contraste $t.color $tt
+            $bmp2.Dispose()
+            Write-Host "titulo sobre fondo simulado claro: fondo $($t.texto) ; texto $($tt.R),$($tt.G),$($tt.B) ; contraste $ctit"
+            if ($ctit -lt 4.5) { throw "el titulo no se lee sobre el material: contraste $ctit (minimo 4.5)" }
+            $titulo = "titulo sobre fondo simulado claro: contraste $ctit (minimo 4.5)"
+          }
           $bmp.Dispose()
           @(
             "fondo de la ventana: $($fondo.texto) ($(if ($vidrio -match 'vidrio=1') { 'negro, porque hay vidrio y no se pinta nada' } else { 'claro, 200 o mas por canal' }))",
             "boton del token: fondo $($token.texto), texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B), contraste $ct (minimo 4.5)",
-            "X de cerrar: glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) sobre $($equis.texto), contraste $cx (minimo 3.0)"
+            "X de cerrar: glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) sobre $($equis.texto), contraste $cx (minimo 3.0)",
+            $titulo
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Guardar las capturas de la prueba

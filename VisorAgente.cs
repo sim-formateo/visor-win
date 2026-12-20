@@ -3629,6 +3629,35 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Dice, sin adivinar, si Windows dio el vidrio en esta maquina: la version de
         // Windows, el resultado de extender el marco, el del atributo 38, el del borde
         // redondeado y por cual via quedo. En el runner no hay vidrio y tiene que decirlo.
+        static void RetratoSobreFondo(Bitmap ventana, string archivo, bool claro)
+        {
+            try
+            {
+                using (Bitmap l = new Bitmap(ventana.Width, ventana.Height))
+                {
+                    Rectangle todo = new Rectangle(0, 0, l.Width, l.Height);
+                    using (Graphics g = Graphics.FromImage(l))
+                    {
+                        using (LinearGradientBrush br = new LinearGradientBrush(todo, claro ? Color.FromArgb(246, 248, 252) : Color.FromArgb(38, 44, 58), claro ? Color.FromArgb(206, 218, 236) : Color.FromArgb(18, 22, 32), LinearGradientMode.Vertical)) g.FillRectangle(br, todo);
+                        using (SolidBrush s1 = new SolidBrush(claro ? Color.FromArgb(214, 224, 240) : Color.FromArgb(60, 70, 92))) g.FillRectangle(s1, new Rectangle(0, 150, l.Width, 44));
+                        using (SolidBrush s2 = new SolidBrush(claro ? Color.FromArgb(180, 196, 220) : Color.FromArgb(28, 34, 48))) g.FillRectangle(s2, new Rectangle(250, 0, l.Width - 250, 48));
+                    }
+                    for (int y = 0; y < ventana.Height; y++)
+                    {
+                        for (int x = 0; x < ventana.Width; x++)
+                        {
+                            Color c = ventana.GetPixel(x, y);
+                            // Negro puro = el programa no pinto nada ahi: se ve el fondo.
+                            if (c.R < 6 && c.G < 6 && c.B < 6) continue;
+                            l.SetPixel(x, y, c);
+                        }
+                    }
+                    l.Save(archivo, ImageFormat.Jpeg);
+                }
+            }
+            catch (Exception e) { try { AnotarConsola("no pude componer la ventana sobre el fondo simulado: " + e.Message); } catch { } }
+        }
+
         static int PruebaVidrio()
         {
             try
@@ -3675,6 +3704,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 try { Subir("ventana", 1, File.ReadAllBytes(archivo)); } catch { }
                 AnotarConsola("ventana: retrato guardado en " + archivo);
+                // Con vidrio, la foto sale negra donde va el material: el vidrio del sistema
+                // lo compone Windows por detras y DrawToBitmap no lo ve. Para poder revisar
+                // como queda el texto y los botones encima de algo, se compone la MISMA
+                // ventana sobre dos fondos simulados (uno claro y uno oscuro) y se guardan
+                // aparte. El fondo es de mentira; los colores de la ventana no.
+                if (Vidrio.Activo)
+                {
+                    RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-clara.jpg"), true);
+                    RetratoSobreFondo(b, Path.Combine(Carpeta, "prueba-vidrio-oscura.jpg"), false);
+                    AnotarConsola("ventana: retratos sobre fondo simulado guardados (clara y oscura)");
+                }
                 // Segunda foto: el dialogo para pegar el token, para verlo sin adivinar.
                 try
                 {
