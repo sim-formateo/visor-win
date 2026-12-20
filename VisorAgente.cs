@@ -2203,7 +2203,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine((okRaro ? "ok   " : "FALLO") + "  40 caracteres con uno que no va tampoco cuentan");
                 if (!okRaro) fallos++;
 
-                // 2c) Lo que dice la ventana: con token y sin token.
+                // 2c) Lo que dice la ventana: con token y sin token. Antes se vuelve a dejar
+                // un token bueno, porque las pruebas de arriba dejaron el archivo con basura.
+                string errR;
+                GuardarTokenMaquina("ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyxw", out errR);
                 bool okCon = TextoEstadoToken().Contains("con token (40 caracteres)");
                 sb.AppendLine((okCon ? "ok   " : "FALLO") + "  con token la ventana dice: " + TextoEstadoToken());
                 if (!okCon) fallos++;
