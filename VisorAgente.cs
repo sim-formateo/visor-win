@@ -250,7 +250,7 @@ namespace Visor
                 // Si no hay token, se le pide una sola vez en pantalla: pegar y guardar.
                 if (TokenMaquina.Length == 0 && !ArrancaEnBandeja())
                 {
-                    try { using (FormToken ft = new FormToken()) ft.ShowDialog(W); } catch (Exception e) { AnotarConsola("no pude mostrar el campo del token: " + Corto(e.Message)); }
+                    try { using (Ventana.FormToken ft = new Ventana.FormToken()) ft.ShowDialog(W); } catch (Exception e) { AnotarConsola("no pude mostrar el campo del token: " + Corto(e.Message)); }
                 }
                 if (ArrancaEnBandeja()) Application.Run();
                 else Application.Run(W);
