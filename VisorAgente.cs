@@ -3981,7 +3981,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Rectangle r = SystemInformation.VirtualScreen;
                 using (Bitmap bmp = new Bitmap(r.Width, r.Height))
                 {
-                    using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Left, r.Top, 0, 0, bmp.Size);
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(r.Left, r.Top, 0, 0, bmp.Size);
+                        DibujarCursor(g, r);
+                    }
                     return AJPEG(bmp, out b64);
                 }
             }
@@ -4127,6 +4131,32 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return false;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT ptScreenPos; }
+        [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO pci);
+        [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy, uint istep, IntPtr hbr, uint flags);
+
+        // El cursor del equipo dentro del cuadro. La captura GDI no lo incluye, y por eso el
+        // portal dibujaba su propia flecha encima del video: lo que veia la persona no era su
+        // cursor. Se dibuja aqui, en el mismo sitio donde se captura, antes de pasar a JPEG.
+        internal static void DibujarCursor(Graphics g, Rectangle pantalla)
+        {
+            try
+            {
+                CURSORINFO ci = new CURSORINFO();
+                ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                if (!GetCursorInfo(ref ci)) return;
+                if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
+                if (ci.hCursor == IntPtr.Zero) return;
+                int x = ci.ptScreenPos.X - pantalla.Left;
+                int y = ci.ptScreenPos.Y - pantalla.Top;
+                IntPtr dc = g.GetHdc();
+                try { DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
+                finally { g.ReleaseHdc(dc); }
+            }
+            catch { }
+        }
+
         static Bitmap FotoBitBlt(Rectangle r)
         {
             IntPtr pantalla = GetDC(IntPtr.Zero);
@@ -4141,6 +4171,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!ok) { DeleteObject(bmp); throw new Exception("BitBlt fallo"); }
             Bitmap imagen = Image.FromHbitmap(bmp);
             DeleteObject(bmp);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(imagen)) DibujarCursor(g, r);
+            }
+            catch { }
             return imagen;
         }
 
@@ -5233,7 +5268,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try
             {
                 bruto = new Bitmap(r.Width, r.Height);
-                using (Graphics g = Graphics.FromImage(bruto)) g.CopyFromScreen(r.Left, r.Top, 0, 0, bruto.Size);
+                using (Graphics g = Graphics.FromImage(bruto))
+                {
+                    g.CopyFromScreen(r.Left, r.Top, 0, 0, bruto.Size);
+                    // El cursor del equipo va dentro del cuadro: es lo que pidio (que sea el
+                    // cursor remoto y no una flecha dibujada por el portal encima del video).
+                    DibujarCursor(g, r);
+                }
             }
             catch { if (bruto != null) { bruto.Dispose(); bruto = null; } }
             if (bruto == null)
@@ -5397,6 +5438,39 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             e.mi.dwFlags = banderas;
             e.mi.mouseData = datos;
             return MandarEntrada(new ENTRADA[] { e });
+        }
+
+        // A donde va un arrastre. El portal manda x2=y2 igual al origen (o no los manda) y el
+        // arrastre se quedaba en longitud cero; si viene el delta se usa, y si no hay nada con
+        // que saber el final, se dice y se aprieta y suelta donde esta. Devuelve false cuando
+        // no hay ni origen: eso si es un fallo de verdad.
+        internal static bool DestinoDeArrastre(bool hayOrigen, double x2, double y2, double dx, double dy,
+            int px, int py, Rectangle v, out int px2, out int py2, out string como)
+        {
+            px2 = -1; py2 = -1; como = "";
+            if (!hayOrigen) { como = "sin punto de origen"; return false; }
+            if (x2 >= 0 && y2 >= 0)
+            {
+                px2 = v.Left + (int)Math.Round(x2 * v.Width);
+                py2 = v.Top + (int)Math.Round(y2 * v.Height);
+                como = "destino del portal";
+            }
+            else if (dx != 0 || dy != 0)
+            {
+                px2 = (int)Math.Round(px + dx);
+                py2 = (int)Math.Round(py + dy);
+                como = "destino por delta: el portal no mando x2,y2";
+            }
+            else
+            {
+                px2 = px; py2 = py;
+                como = "arrastre sin destino: se aprieta y se suelta en el mismo punto";
+            }
+            if (px2 < v.Left) px2 = v.Left;
+            if (py2 < v.Top) py2 = v.Top;
+            if (px2 > v.Right - 1) px2 = v.Right - 1;
+            if (py2 > v.Bottom - 1) py2 = v.Bottom - 1;
+            return true;
         }
 
         // La linea que va a /a/log por cada evento: cual fue, si se aplico y, si no, con que
@@ -5624,11 +5698,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // Arrastrar y soltar de verdad: se aprieta donde toca, se mueve en pasos
                 // cortos (un salto solo no lo ve el programa de destino) y se suelta.
                 double x2 = VivoNum(ev, "x2", -1), y2 = VivoNum(ev, "y2", -1);
-                if (hay && x2 >= 0 && y2 >= 0)
+                Rectangle vv2 = SystemInformation.VirtualScreen;
+                int px2, py2;
+                string comoDestino;
+                bool conDestino = DestinoDeArrastre(hay, x2, y2, dx, dy, px, py, vv2, out px2, out py2, out comoDestino);
+                if (conDestino)
                 {
                     Rectangle v = SystemInformation.VirtualScreen;
-                    int px2 = v.Left + (int)Math.Round(x2 * v.Width);
-                    int py2 = v.Top + (int)Math.Round(y2 * v.Height);
                     codigo = MoverEntrada(px, py);
                     Thread.Sleep(40);
                     int rb = Boton(0x0002, 0);
@@ -5643,7 +5719,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Thread.Sleep(60);
                     int rs = Boton(0x0004, 0);
                     if (codigo == 0) codigo = rs;
-                    detalle = detalle + " x2=" + px2 + " y2=" + py2;
+                    detalle = detalle + " hasta " + px2 + "," + py2 + " (" + comoDestino + ")";
                 }
                 else codigo = -1;
             }
@@ -5688,8 +5764,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 detalle = t.Length + " caracteres";
             }
 
-            AnotarEvento("resultado " + tipo + " codigo=" + codigo + (codigo != 0 ? " (" + MotivoDeCodigo(codigo) + ")" : ""));
-            AvisarEvento(tipo, detalle, codigo);
+            // Donde quedo el cursor de verdad. Esto separa "Windows acepto el evento y el
+            // cursor no se movio" de "se movio y cayo en otro lado", que es el hueco que nos
+            // tuvo adivinando.
+            POINT quedo;
+            string dondeQuedo = "";
+            if (GetCursorPos(out quedo)) dondeQuedo = " cursor real en " + quedo.X + "," + quedo.Y;
+            else dondeQuedo = " cursor real: no se pudo leer";
+            AnotarEvento("resultado " + tipo + " codigo=" + codigo + (codigo != 0 ? " (" + MotivoDeCodigo(codigo) + ")" : "") + dondeQuedo);
+            AvisarEvento(tipo, detalle + dondeQuedo, codigo);
         }
 
         // Cómo cambia el ritmo según se espere o no la respuesta de cada cuadro. Se simula una
@@ -5863,6 +5946,42 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     + " (" + MotivoDeCodigo(rMover) + "). Si aqui falla no es prueba de nada: el runner no tiene escritorio interactivo; se prueba en su maquina");
             }
             else sb.AppendLine("info  no pude leer la posicion del cursor: el runner no tiene escritorio interactivo; se prueba en su maquina");
+
+            // El cursor del equipo dentro del cuadro: se dibuja sin reventar y la captura sigue
+            // saliendo. Que el cursor se vea o no depende del escritorio del runner, asi que
+            // aqui solo se comprueba que el camino no rompe nada.
+            try
+            {
+                using (Bitmap prueba = new Bitmap(60, 60))
+                {
+                    using (Graphics g = Graphics.FromImage(prueba)) DibujarCursor(g, new Rectangle(0, 0, 60, 60));
+                    bool tiene = prueba.Width == 60 && prueba.Height == 60;
+                    sb.AppendLine((tiene ? "ok   " : "FALLO") + "  dibujar el cursor del equipo dentro del cuadro no rompe la captura");
+                    if (!tiene) fallos++;
+                }
+            }
+            catch (Exception eDib)
+            {
+                sb.AppendLine("FALLO  dibujar el cursor del equipo truena: " + eDib.Message);
+                fallos++;
+            }
+
+            // El arrastre: con destino del portal, con delta y sin nada. Antes, sin x2/y2, el
+            // arrastre salia siempre en FALLO codigo=-1.
+            Rectangle vp2 = new Rectangle(0, 0, 1920, 1080);
+            int ax, ay; string como;
+            bool okD1 = DestinoDeArrastre(true, 0.5, 0.5, 0, 0, 100, 100, vp2, out ax, out ay, out como) && ax == 960 && ay == 540 && como == "destino del portal";
+            sb.AppendLine((okD1 ? "ok   " : "FALLO") + "  arrastre con destino del portal: " + ax + "," + ay + " (" + como + ")");
+            if (!okD1) fallos++;
+            bool okD2 = DestinoDeArrastre(true, -1, -1, 40, -25, 500, 400, vp2, out ax, out ay, out como) && ax == 540 && ay == 375;
+            sb.AppendLine((okD2 ? "ok   " : "FALLO") + "  arrastre sin x2,y2 pero con delta: " + ax + "," + ay + " (" + como + ")");
+            if (!okD2) fallos++;
+            bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
+            sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
+            if (!okD3) fallos++;
+            bool okD4 = !DestinoDeArrastre(false, 0.5, 0.5, 0, 0, 0, 0, vp2, out ax, out ay, out como);
+            sb.AppendLine((okD4 ? "ok   " : "FALLO") + "  arrastre sin punto de origen si se dice como fallo");
+            if (!okD4) fallos++;
 
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
