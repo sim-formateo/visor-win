@@ -4908,20 +4908,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try { enganche = SetWindowsHookEx(14, proc, IntPtr.Zero, 0); } catch { }
         }
 
-        // Cada vez que el panel aparece sin token válido, se pide: pegar y guardar. Antes
-        // estaba atado al arranque y con el arranque en bandeja no salía nunca.
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            ActualizarEstadoToken();
-            if (Programa.TokenMaquina.Length > 0) return;
-            try
-            {
-                using (FormToken ft = new FormToken()) ft.ShowDialog(this);
-                ActualizarEstadoToken();
-            }
-            catch (Exception ex) { try { Programa.AnotarConsola("no pude mostrar el campo del token: " + ex.Message); } catch { } }
-        }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
@@ -5307,6 +5293,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 PintarPantalla();
             }
             catch { }
+        }
+
+        // Cada vez que el panel aparece sin token válido, se pide: pegar y guardar. Antes
+        // estaba atado al arranque y con el arranque en bandeja no salía nunca.
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActualizarEstadoToken();
+            if (Programa.TokenMaquina.Length > 0) return;
+            try
+            {
+                using (FormToken ft = new FormToken()) ft.ShowDialog(this);
+                ActualizarEstadoToken();
+            }
+            catch (Exception ex) { try { Programa.AnotarConsola("no pude mostrar el campo del token: " + ex.Message); } catch { } }
         }
 
         public void ActualizarEstadoToken()
