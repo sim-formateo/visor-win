@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.47")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.47")]
+[assembly: System.Reflection.AssemblyVersion("2.3.48")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.48")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3689,6 +3689,46 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 bool pulso = ArchivoTiene(Path.Combine(Carpeta, "banco-boton.txt"), "pulsado");
                 try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "boton pulsado: " + (pulso ? "ok" : "FALLO") + "\n"); } catch { }
                 if (!pulso) todoOk = false;
+
+                // Aqui se prueba lo que el usuario juzga: que un evento del portal, aplicado por
+                // el mismo camino que usa la vista en vivo, llegue de verdad al control. Se pulsa
+                // el boton del banco con un clic normalizado y se comprueba su archivo.
+                try
+                {
+                    AutomationElement wb = BuscarVentana(nombreBanco);
+                    AutomationElement btn = wb == null ? null : BuscarControl(wb, "Elipse");
+                    if (btn != null)
+                    {
+                        System.Windows.Rect rb = btn.Current.BoundingRectangle;
+                        Rectangle vp = SystemInformation.VirtualScreen;
+                        double nx = (rb.Left + rb.Width / 2 - vp.Left) / vp.Width;
+                        double ny = (rb.Top + rb.Height / 2 - vp.Top) / vp.Height;
+                        try { File.Delete(Path.Combine(Carpeta, "banco-boton.txt")); } catch { }
+                        Dictionary<string, object> evClic = new Dictionary<string, object>();
+                        evClic["tipo"] = "clic"; evClic["x"] = nx; evClic["y"] = ny;
+                        VivoAplicar(evClic);
+                        Thread.Sleep(400);
+                        bool llego = ArchivoTiene(Path.Combine(Carpeta, "banco-boton.txt"), "pulsado");
+                        try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "clic del portal aplicado en el boton: " + (llego ? "ok" : "FALLO") + "\n"); } catch { }
+                        if (!llego) todoOk = false;
+                    }
+                    else { try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "no encontre el boton del banco para el clic: FALLO\n"); } catch { } todoOk = false; }
+
+                    // Movimiento relativo: el cursor avanza lo que dice el delta, desde donde esta.
+                    POINT antesP, despuesP;
+                    bool hayAntes = GetCursorPos(out antesP);
+                    Dictionary<string, object> evMov = new Dictionary<string, object>();
+                    evMov["tipo"] = "mover"; evMov["dx"] = 24.0; evMov["dy"] = 18.0;
+                    VivoAplicar(evMov);
+                    Thread.Sleep(150);
+                    bool hayDespues = GetCursorPos(out despuesP);
+                    int avX = hayAntes && hayDespues ? despuesP.X - antesP.X : 0;
+                    int avY = hayAntes && hayDespues ? despuesP.Y - antesP.Y : 0;
+                    bool relOk = hayAntes && hayDespues && Math.Abs(avX - 24) <= 1 && Math.Abs(avY - 18) <= 1;
+                    try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "movimiento relativo del portal: avanzo " + avX + "," + avY + " -> " + (relOk ? "ok" : "FALLO") + "\n"); } catch { }
+                    if (!relOk) todoOk = false;
+                }
+                catch (Exception eEv) { try { File.AppendAllText(Path.Combine(Carpeta, "plan.txt"), "prueba de eventos fallo: " + Corto(eEv.Message) + "\n"); } catch { } todoOk = false; }
                 GuardarFoto("prueba-banco.jpg");
             }
             finally
@@ -5150,9 +5190,35 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         // Un evento del portal se convierte en raton o teclado de verdad.
         // Las coordenadas llegan normalizadas (0 a 1) sobre la pantalla virtual.
+        // Un evento puede llegar con el nombre en ingles o en espanol. Se pasa a un nombre
+        // canonico antes de hacer nada: si no, el evento llega, no coincide con ninguno de los
+        // casos y se ignora en silencio, que es justo lo que se vio en su maquina.
+        internal static string TipoDeEvento(string tipo)
+        {
+            string t = (tipo ?? "").Trim().ToLowerInvariant();
+            if (t == "abajo" || t == "down" || t == "mousedown" || t == "press" || t == "pointerdown") return "abajo";
+            if (t == "arriba" || t == "up" || t == "mouseup" || t == "release" || t == "pointerup") return "arriba";
+            if (t == "clic" || t == "click" || t == "tap" || t == "toque") return "abajo_arriba";
+            if (t == "doble" || t == "double" || t == "dblclick" || t == "doubleclick") return "doble";
+            if (t == "arrastrar" || t == "drag") return "arrastrar";
+            if (t == "soltar" || t == "drop") return "soltar";
+            if (t == "mover" || t == "move" || t == "mousemove" || t == "pointermove") return "mover";
+            if (t == "rueda" || t == "scroll" || t == "wheel") return "rueda";
+            if (t == "clic_der" || t == "right" || t == "rightclick" || t == "contextmenu") return "clic_der";
+            if (t == "tecla" || t == "key" || t == "keydown" || t == "keypress") return "tecla";
+            if (t == "texto" || t == "text" || t == "type" || t == "write") return "texto";
+            return t;
+        }
+
+        // Deja constancia de cada evento: cual fue, si se aplico y, si no, por que.
+        static void AnotarEvento(string linea)
+        {
+            try { File.AppendAllText(Path.Combine(Carpeta, "vivo-eventos.txt"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + linea + Environment.NewLine); } catch { }
+        }
+
         static void VivoAplicar(Dictionary<string, object> ev)
         {
-            string tipo = Str(ev, "tipo");
+            string tipo = TipoDeEvento(Str(ev, "tipo"));
             double nx = VivoNum(ev, "x", -1), ny = VivoNum(ev, "y", -1);
             bool hay = nx >= 0 && ny >= 0;
             int px = 0, py = 0;
@@ -5170,6 +5236,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // cantidad desde donde esta. El salto a la posicion del toque no le sirve: se le
             // va el cursor y no puede seguir donde iba.
             double dx = VivoNum(ev, "dx", 0), dy = VivoNum(ev, "dy", 0);
+            AnotarEvento("tipo=" + Str(ev, "tipo") + " -> " + tipo + (hay ? (" x=" + px + " y=" + py) : "") +
+                (dx != 0 || dy != 0 ? (" dx=" + dx + " dy=" + dy) : ""));
+            if (tipo != "mover" && tipo != "abajo" && tipo != "arriba" && tipo != "abajo_arriba" && tipo != "doble"
+                && tipo != "arrastrar" && tipo != "soltar" && tipo != "rueda" && tipo != "tecla" && tipo != "texto" && tipo != "clic_der")
+                AnotarConsola("vivo: evento que no se aplicar (tipo " + Str(ev, "tipo") + ")");
+
             if (tipo == "mover" && (dx != 0 || dy != 0))
             {
                 POINT actual;
@@ -5235,6 +5307,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Thread.Sleep(60);
                     mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
                 }
+            }
+            else if (tipo == "abajo_arriba")
+            {
+                if (hay) { Mover(px, py); Thread.Sleep(20); }
+                mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                Thread.Sleep(30);
+                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
             }
             else if (tipo == "soltar")
             {
@@ -5353,6 +5432,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && cierre.Contains("\"ancho\":1024") && cierre.Contains("\"calidad\":50");
             sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
             if (!okCierre) fallos++;
+
+            bool okAlias = TipoDeEvento("click") == "abajo_arriba" && TipoDeEvento("down") == "abajo" && TipoDeEvento("up") == "arriba"
+                && TipoDeEvento("double") == "doble" && TipoDeEvento("drag") == "arrastrar" && TipoDeEvento("drop") == "soltar"
+                && TipoDeEvento("move") == "mover" && TipoDeEvento("scroll") == "rueda" && TipoDeEvento("key") == "tecla"
+                && TipoDeEvento("text") == "texto" && TipoDeEvento("abajo") == "abajo" && TipoDeEvento("inventado") == "inventado";
+            sb.AppendLine((okAlias ? "ok   " : "FALLO") + "  los nombres de evento en ingles y en espanol caen en el mismo caso");
+            if (!okAlias) fallos++;
 
             int rx, ry;
             PuntoRelativo(500, 400, 40, -25, 0, 0, 1920, 1080, out rx, out ry);
