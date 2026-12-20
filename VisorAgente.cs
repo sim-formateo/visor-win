@@ -267,7 +267,7 @@ namespace Visor
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Ventana.LeerTema();
+                LeerTema();
                 W = new Ventana();
                 try
                 {
@@ -4087,6 +4087,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr h);
 
+        // El tema de la ventana: claro por omision, y se acuerda entre arranques.
+        internal static void LeerTema()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "tema.txt");
+                if (File.Exists(f))
+                {
+                    string t = File.ReadAllText(f).Trim().ToLower();
+                    Ventana.TemaClaro = t != "oscuro";
+                }
+            }
+            catch { }
+        }
+
+        internal static void GuardarTema()
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "tema.txt"), Ventana.TemaClaro ? "claro" : "oscuro"); } catch { }
+        }
+
         // Interruptor de arranque: "bandeja" (por defecto) o "ventana".
         // Vive en la carpeta del agente y lo va a controlar el engrane.
         public static bool ArrancaEnBandeja()
@@ -6750,28 +6770,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
     class Ventana : Form
     {
+        // (LeerTema y GuardarTema viven en Programa, que es quien conoce la carpeta.)
         // El tema claro es el de omision; el oscuro queda como opcion con el boton de tema.
         // Se guarda en tema.txt para que se acuerde entre arranques.
         internal static bool TemaClaro = true;
-
-        internal static void LeerTema()
-        {
-            try
-            {
-                string f = Path.Combine(Carpeta, "tema.txt");
-                if (File.Exists(f))
-                {
-                    string t = File.ReadAllText(f).Trim().ToLower();
-                    TemaClaro = t != "oscuro";
-                }
-            }
-            catch { }
-        }
-
-        internal static void GuardarTema()
-        {
-            try { File.WriteAllText(Path.Combine(Carpeta, "tema.txt"), TemaClaro ? "claro" : "oscuro"); } catch { }
-        }
 
         Label titulo, linea, detalle, sesion;
         Button botonToken;
@@ -6883,7 +6885,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             using (GraphicsPath rt = Overlay.Redondo(new Rectangle(0, 0, tema.Width, tema.Height), 8)) tema.Region = new Region(rt);
             tema.Click += new EventHandler(delegate(object o, EventArgs e)
             {
-                TemaClaro = !TemaClaro;
+                Ventana.TemaClaro = !Ventana.TemaClaro;
                 GuardarTema();
                 Programa.Anotar("tema cambiado a " + (TemaClaro ? "claro" : "oscuro"));
                 // Se rehace la ventana para que todo quede con el tema nuevo de una vez.
