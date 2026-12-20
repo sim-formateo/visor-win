@@ -4156,9 +4156,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int x = ci.ptScreenPos.X - pantalla.Left;
                 int y = ci.ptScreenPos.Y - pantalla.Top;
                 IntPtr dc = g.GetHdc();
-                try { DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
+                bool dibujo = false;
+                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
                 finally { g.ReleaseHdc(dc); }
-                CursorDibujado = true;
+                // Solo se dice que el cursor va en el cuadro si DrawIconEx lo dibujo de verdad.
+                // Si mintieramos, el portal borraria su flecha y la persona se quedaria sin
+                // ninguna senal de donde esta el puntero.
+                CursorDibujado = dibujo;
             }
             catch { }
         }

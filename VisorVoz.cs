@@ -358,6 +358,16 @@ namespace Visor
             }
             AvisoPoner("te oi");
             AnotarConsola("VOZ orden" + (ambiente ? " (ambiente, decide el modelo)" : "") + ": " + orden);
+            // La decision va en su propio hilo. La llamada al portal puede tardar hasta 15 s
+            // (es su tope), y si se hiciera en el hilo del motor de voz, una frase lenta dejaria
+            // sorda la maquina justo cuando la persona esta hablando.
+            Thread hiloOrden = new Thread(delegate() { ResolverOrdenVoz(orden, ambiente, confianza); });
+            hiloOrden.IsBackground = true;
+            hiloOrden.Start();
+        }
+
+        static void ResolverOrdenVoz(string orden, bool ambiente, double confianza)
+        {
             string respuesta = "";
             if (!ambiente && Tareas.IntentarOrden(orden, out respuesta))
             {
