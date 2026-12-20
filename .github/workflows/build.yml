@@ -753,7 +753,8 @@ jobs:
       - name: Retratar la ventana
         # Un retrato de la ventana para revisar jerarquia y legibilidad sin depender
         # de la pantalla de nadie. El vidrio del sistema no sale en esta foto.
-        continue-on-error: true
+        # Sin continue-on-error: si la foto no se puede dibujar, el CI se pone rojo y
+        # lo dice. Un verde con la foto rota es peor que un rojo.
         timeout-minutes: 3
         shell: pwsh
         run: |
@@ -762,14 +763,114 @@ jobs:
             $vivo = Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
             if ($vivo) { $agente = $vivo }
           }
-          if (!(Test-Path $agente)) { Write-Host "::warning::no encuentro el agente instalado para retratar la ventana"; exit 0 }
+          if (!(Test-Path $agente)) { throw "no encuentro el agente instalado para retratar la ventana" }
+          # El retrato tiene que ser del tema de omision (claro). Si una prueba anterior
+          # dejo tema.txt en "oscuro", se borra: la foto es la del camino que usa la persona.
+          $tema = Join-Path $env:LOCALAPPDATA 'Visor\tema.txt'
+          if (Test-Path $tema) { Remove-Item $tema -Force }
           $p = Start-Process -FilePath $agente -ArgumentList '--prueba-ventana' -PassThru
-          if (!$p.WaitForExit(60000)) { Write-Host "::warning::el retrato de la ventana se colgo"; try { $p.Kill() } catch {} }
+          if (!$p.WaitForExit(60000)) { try { $p.Kill() } catch {}; throw "el retrato de la ventana se colgo y no dejo foto" }
           $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ventana.jpg'
-          if (Test-Path $f) { Copy-Item $f . -Force; Get-ChildItem prueba-ventana.jpg | Format-List Name,Length }
+          if (!(Test-Path $f)) { throw "el agente no escribio prueba-ventana.jpg" }
+          Copy-Item $f . -Force; Get-ChildItem prueba-ventana.jpg | Format-List Name,Length
           $f2 = Join-Path $env:LOCALAPPDATA 'Visor\prueba-token-ventana.jpg'
-          if (Test-Path $f2) { Copy-Item $f2 . -Force; Get-ChildItem prueba-token-ventana.jpg | Format-List Name,Length }
+          if (!(Test-Path $f2)) { throw "el agente no escribio prueba-token-ventana.jpg" }
+          Copy-Item $f2 . -Force; Get-ChildItem prueba-token-ventana.jpg | Format-List Name,Length
           "### Ventana" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Medir la ventana (fondo claro, boton del token y contraste de la X)
+        # La foto no se mira a ojo: se mide, con umbrales. Tres cosas que ya fallaron
+        # una vez, y cada una truena con el numero medido en el mensaje:
+        #   1. el fondo de la ventana tiene que ser claro (tema claro por omision)
+        #   2. el boton del token no puede ser un bloque oscuro (fue cafe 120,73,31)
+        #   3. la X tiene que tener contraste 3.0 o mas (estuvo en 1.40)
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ventana.jpg'
+          if (!(Test-Path $f)) { throw "no hay foto que medir: $f" }
+          $bmp = [System.Drawing.Bitmap]::FromFile($f)
+          $W = $bmp.Width; $H = $bmp.Height
+          Write-Host "foto: $W x $H"
+          if ($W -lt 300 -or $H -lt 200) { throw "la foto salio en $($W)x$($H): la ventana no se dibujo" }
+          function Lum($c) {
+            $r = $c.R / 255.0; $g = $c.G / 255.0; $b = $c.B / 255.0
+            if ($r -le 0.04045) { $r = $r / 12.92 } else { $r = [Math]::Pow((($r + 0.055) / 1.055), 2.4) }
+            if ($g -le 0.04045) { $g = $g / 12.92 } else { $g = [Math]::Pow((($g + 0.055) / 1.055), 2.4) }
+            if ($b -le 0.04045) { $b = $b / 12.92 } else { $b = [Math]::Pow((($b + 0.055) / 1.055), 2.4) }
+            return 0.2126 * $r + 0.7152 * $g + 0.0722 * $b
+          }
+          function Contraste($a, $b) {
+            $la = Lum $a; $lb = Lum $b
+            $hi = [Math]::Max($la, $lb); $lo = [Math]::Min($la, $lb)
+            return [Math]::Round((($hi + 0.05) / ($lo + 0.05)), 2)
+          }
+          function ColorDominante($x0, $y0, $x1, $y1) {
+            $cuenta = @{}
+            for ($y = $y0; $y -le $y1; $y++) {
+              for ($x = $x0; $x -le $x1; $x++) {
+                $c = $bmp.GetPixel($x, $y); $k = "$($c.R),$($c.G),$($c.B)"
+                if ($cuenta.ContainsKey($k)) { $cuenta[$k]++ } else { $cuenta[$k] = 1 }
+              }
+            }
+            $mejor = $null; $n = -1
+            foreach ($k in $cuenta.Keys) { if ($cuenta[$k] -gt $n) { $n = $cuenta[$k]; $mejor = $k } }
+            $q = $mejor.Split(','); $col = [System.Drawing.Color]::FromArgb([int]$q[0], [int]$q[1], [int]$q[2])
+            return @{ color = $col; texto = $mejor; n = $n }
+          }
+          function MasOscuro($x0, $y0, $x1, $y1) {
+            $min = $null; $mb = 1000.0
+            for ($y = $y0; $y -le $y1; $y++) {
+              for ($x = $x0; $x -le $x1; $x++) {
+                $c = $bmp.GetPixel($x, $y); $br = ($c.R + $c.G + $c.B) / 3.0
+                if ($br -lt $mb) { $mb = $br; $min = $c }
+              }
+            }
+            return $min
+          }
+          # Nada de foto en blanco: un jpg vacio pasaria todos los umbrales de color.
+          $colores = @{}
+          for ($y = 0; $y -lt $H; $y += 2) {
+            for ($x = 0; $x -lt $W; $x += 2) {
+              $c = $bmp.GetPixel($x, $y); $colores["$($c.R),$($c.G),$($c.B)"] = 1
+            }
+          }
+          $fy1 = [int]($H * 0.55)
+          $fondo = ColorDominante 4 60 ($W - 5) $fy1
+          $pctFondo = [Math]::Round(100.0 * $fondo.n / (($W - 9) * ($fy1 - 59)), 1)
+          Write-Host "fondo de la ventana: $($fondo.texto) ($pctFondo% de la zona) ; colores distintos: $($colores.Keys.Count)"
+          if ($colores.Keys.Count -lt 100) { throw "la foto tiene solo $($colores.Keys.Count) colores distintos: salio vacia o en blanco" }
+          if ($pctFondo -gt 85) { throw "el $pctFondo% de la foto es un solo color ($($fondo.texto)): no se dibujo la ventana" }
+          if ($fondo.color.R -lt 200 -or $fondo.color.G -lt 200 -or $fondo.color.B -lt 200) {
+            throw "el fondo de la ventana no es claro: $($fondo.texto) (tiene que ser 200 o mas en cada canal). El tema de omision es el claro."
+          }
+          # El boton del token, abajo a la izquierda. Fue un bloque cafe (120,73,31) con
+          # texto oscuro encima; ahora es claro con el aviso en ambar.
+          $tx0 = [int]($W * 0.048); $tx1 = [int]($W * 0.521)
+          $ty0 = [int]($H * 0.856); $ty1 = [int]($H * 0.955)
+          $token = ColorDominante $tx0 $ty0 $tx1 $ty1
+          $tokenTexto = MasOscuro $tx0 $ty0 $tx1 $ty1
+          $ct = Contraste $token.color $tokenTexto
+          Write-Host "boton del token: fondo $($token.texto) ; texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B) ; contraste $ct"
+          if ($token.color.R -lt 180 -or $token.color.G -lt 180 -or $token.color.B -lt 180) {
+            throw "el boton del token sigue oscuro: fondo $($token.texto) (tiene que ser 180 o mas en cada canal)"
+          }
+          if ($ct -lt 4.5) { throw "el texto del boton del token no se lee: contraste $ct (minimo 4.5)" }
+          # La X de cerrar, arriba a la derecha: icono de interfaz, minimo 3.0.
+          $xx0 = [int]($W * 0.914); $xx1 = [int]($W * 0.969)
+          $xy0 = [int]($H * 0.030); $xy1 = [int]($H * 0.140)
+          $equis = ColorDominante $xx0 $xy0 $xx1 $xy1
+          $equisTexto = MasOscuro $xx0 $xy0 $xx1 $xy1
+          $cx = Contraste $equis.color $equisTexto
+          Write-Host "X de cerrar: fondo $($equis.texto) ; glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) ; contraste $cx"
+          if ($cx -lt 3.0) { throw "la X de cerrar no se ve: contraste $cx (minimo 3.0 para un icono de interfaz)" }
+          $bmp.Dispose()
+          @(
+            "fondo de la ventana: $($fondo.texto) (claro, 200 o mas por canal)",
+            "boton del token: fondo $($token.texto), texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B), contraste $ct (minimo 4.5)",
+            "X de cerrar: glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) sobre $($equis.texto), contraste $cx (minimo 3.0)"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Guardar las capturas de la prueba
         uses: actions/upload-artifact@v4
