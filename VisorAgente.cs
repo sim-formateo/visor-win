@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.54")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.54")]
+[assembly: System.Reflection.AssemblyVersion("2.3.55")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.55")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -6718,6 +6718,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
     // (backdrop acrilico). En Windows 10 el acrilico clasico ya se pide en Overlay.Acrilico.
     static class Vidrio
     {
+
         [StructLayout(LayoutKind.Sequential)]
         struct MARGINS { public int Left; public int Right; public int Top; public int Bottom; }
 
@@ -6734,7 +6735,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // Sin extender el marco: al extenderlo Windows pinta negro donde el
                 // compositor no dibuja material, y eso son los bordes negros que se veian.
                 // En Windows 11 el acrilico se aplica a la ventana entera sin extender nada.
-                int oscuro = 1;                       // DWMWA_USE_IMMERSIVE_DARK_MODE
+                // En CLARO: con 1 Windows pinta el marco y el fondo en modo oscuro, y eso es
+                // lo que se veia como bordes negros alrededor de la ventana.
+                int oscuro = Ventana.TemaClaro ? 0 : 1;   // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
                 int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
                 int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
@@ -6746,6 +6749,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
     class Ventana : Form
     {
+        // El tema claro es el de omision; el oscuro queda como opcion con el boton de tema.
+        // Se guarda en tema.txt para que se acuerde entre arranques.
+        internal static bool TemaClaro = true;
+
+        internal static void LeerTema()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "tema.txt");
+                if (File.Exists(f))
+                {
+                    string t = File.ReadAllText(f).Trim().ToLower();
+                    TemaClaro = t != "oscuro";
+                }
+            }
+            catch { }
+        }
+
+        internal static void GuardarTema()
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "tema.txt"), TemaClaro ? "claro" : "oscuro"); } catch { }
+        }
+
         Label titulo, linea, detalle, sesion;
         Button botonToken;
         Button botonModelo;
@@ -6765,10 +6791,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Size = new Size(420, 292);
             TopMost = true;
             ShowInTaskbar = true;
-            // Base oscura y casi opaca: el texto nunca compite con lo que hay detras.
-            // El vidrio (desenfoque real) se pide aparte al sistema y se pinta encima.
-            BackColor = Color.FromArgb(18, 25, 38);
-            ForeColor = Color.FromArgb(234, 240, 250);
+            // Tema CLARO por omision (lo pidio: "el Glass sea transparente claro no obscuro").
+            // El oscuro queda como opcion con el boton de tema.
+            BackColor = TemaClaro ? Color.FromArgb(238, 242, 248) : Color.FromArgb(18, 25, 38);
+            ForeColor = TemaClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
             Font = new Font("Segoe UI", 9f);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -6786,7 +6812,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             titulo.Text = "VISOR";
             titulo.Font = new Font("Segoe UI Semibold", 15f);
             titulo.BackColor = Color.Transparent;
-            titulo.ForeColor = Color.FromArgb(234, 240, 250);
+            titulo.ForeColor = TemaClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
             titulo.Location = new Point(18, 12);
             titulo.Size = new Size(200, 28);
             Controls.Add(titulo);
@@ -6794,7 +6820,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Label sub = new Label();
             sub.Text = "agente de vision y accion";
             sub.BackColor = Color.Transparent;
-            sub.ForeColor = Color.FromArgb(126, 144, 172);
+            sub.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(126, 144, 172);
             sub.Location = new Point(20, 40);
             sub.Size = new Size(240, 18);
             Controls.Add(sub);
@@ -6802,7 +6828,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             linea = new Label();
             linea.Text = "iniciando";
             linea.BackColor = Color.Transparent;
-            linea.ForeColor = Color.FromArgb(220, 230, 245);
+            linea.ForeColor = TemaClaro ? Color.FromArgb(40, 50, 68) : Color.FromArgb(220, 230, 245);
             linea.Location = new Point(20, 72);
             linea.Size = new Size(350, 20);
             Controls.Add(linea);
@@ -6811,7 +6837,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sesion.Text = "";
             sesion.Font = new Font("Segoe UI", 8f);
             sesion.BackColor = Color.Transparent;
-            sesion.ForeColor = Color.FromArgb(255, 180, 120);
+            sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
             sesion.Location = new Point(20, 110);
             sesion.Size = new Size(360, 28);
             Controls.Add(sesion);
@@ -6819,10 +6845,58 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             detalle = new Label();
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = Color.FromArgb(126, 144, 172);
+            detalle.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(126, 144, 172);
             detalle.Location = new Point(20, 94);
             detalle.Size = new Size(360, 34);
             Controls.Add(detalle);
+
+            // Dos botones junto a la X: minimizar (deja el icono en la bandeja) y tema
+            // claro/oscuro. Es lo que pidio con "el boton de mini solar".
+            Button mini = new Button();
+            mini.Text = "–";
+            mini.Location = new Point(300, 12);
+            mini.Size = new Size(34, 28);
+            mini.FlatStyle = FlatStyle.Flat;
+            mini.FlatAppearance.BorderSize = 0;
+            mini.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
+            mini.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 230, 245);
+            mini.Font = new Font("Segoe UI Semibold", 11f);
+            mini.Cursor = Cursors.Hand;
+            using (GraphicsPath rm = Overlay.Redondo(new Rectangle(0, 0, mini.Width, mini.Height), 8)) mini.Region = new Region(rm);
+            mini.Click += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try { Hide(); ShowInTaskbar = false; } catch { }
+            });
+            Controls.Add(mini);
+
+            Button tema = new Button();
+            tema.Text = TemaClaro ? "☾" : "☀";
+            tema.Location = new Point(262, 12);
+            tema.Size = new Size(34, 28);
+            tema.FlatStyle = FlatStyle.Flat;
+            tema.FlatAppearance.BorderSize = 0;
+            tema.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
+            tema.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 230, 245);
+            tema.Font = new Font("Segoe UI Semibold", 11f);
+            tema.Cursor = Cursors.Hand;
+            using (GraphicsPath rt = Overlay.Redondo(new Rectangle(0, 0, tema.Width, tema.Height), 8)) tema.Region = new Region(rt);
+            tema.Click += new EventHandler(delegate(object o, EventArgs e)
+            {
+                TemaClaro = !TemaClaro;
+                GuardarTema();
+                Programa.Anotar("tema cambiado a " + (TemaClaro ? "claro" : "oscuro"));
+                // Se rehace la ventana para que todo quede con el tema nuevo de una vez.
+                try
+                {
+                    Point donde = Location;
+                    if (Programa.W != null) { Programa.W.Close(); }
+                    Programa.W = new Ventana();
+                    Programa.W.Location = donde;
+                    Programa.W.Show();
+                }
+                catch (Exception ex) { Programa.Anotar("no pude cambiar el tema: " + ex.Message); }
+            });
+            Controls.Add(tema);
 
             boton = new Button();
             boton.Text = "Pausar";
@@ -6848,8 +6922,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             cerrar.FlatAppearance.BorderSize = 0;
             // Era casi negro (18,25,38) y en pantalla se veia como un bloque negro pegado a
             // los otros botones. Ahora va en el mismo tono que Actualizar.
-            cerrar.BackColor = Color.FromArgb(44, 52, 70);
-            cerrar.ForeColor = Color.FromArgb(210, 222, 240);
+            cerrar.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(44, 52, 70);
+            cerrar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(210, 222, 240);
             cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
             cerrar.Cursor = Cursors.Hand;
             using (GraphicsPath rc = Overlay.Redondo(new Rectangle(0, 0, cerrar.Width, cerrar.Height), 10)) cerrar.Region = new Region(rc);
@@ -6864,8 +6938,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             actualizar.Size = new Size(140, 34);
             actualizar.FlatStyle = FlatStyle.Flat;
             actualizar.FlatAppearance.BorderSize = 0;
-            actualizar.BackColor = Color.FromArgb(44, 52, 70);
-            actualizar.ForeColor = Color.FromArgb(230, 238, 250);
+            actualizar.BackColor = TemaClaro ? Color.FromArgb(214, 222, 234) : Color.FromArgb(44, 52, 70);
+            actualizar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(230, 238, 250);
             actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
             actualizar.Cursor = Cursors.Hand;
             using (GraphicsPath ra = Overlay.Redondo(new Rectangle(0, 0, actualizar.Width, actualizar.Height), 10)) actualizar.Region = new Region(ra);
@@ -6901,8 +6975,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             botonModelo.Size = new Size(168, 30);
             botonModelo.FlatStyle = FlatStyle.Flat;
             botonModelo.FlatAppearance.BorderSize = 0;
-            botonModelo.BackColor = Color.FromArgb(32, 42, 62);
-            botonModelo.ForeColor = Color.FromArgb(220, 232, 248);
+            botonModelo.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(32, 42, 62);
+            botonModelo.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 232, 248);
             botonModelo.Font = new Font("Segoe UI", 8.5f);
             botonModelo.Cursor = Cursors.Hand;
             botonModelo.Text = Programa.TextoDelModelo(Programa.ModeloElegido());
@@ -6912,8 +6986,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 try
                 {
                     ContextMenuStrip menu = new ContextMenuStrip();
-                    menu.BackColor = Color.FromArgb(26, 34, 50);
-                    menu.ForeColor = Color.FromArgb(234, 240, 250);
+                    menu.BackColor = TemaClaro ? Color.FromArgb(250, 251, 253) : Color.FromArgb(26, 34, 50);
+                    menu.ForeColor = TemaClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
                     menu.Renderer = new ToolStripProfessionalRenderer(new MenuOscuro());
                     string error;
                     System.Collections.Generic.List<string> ms = Programa.ModelosLocales(out error);
@@ -6950,7 +7024,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             tokenEstado = new Label();
             tokenEstado.Font = new Font("Segoe UI", 8f);
             tokenEstado.BackColor = Color.Transparent;
-            tokenEstado.ForeColor = Color.FromArgb(150, 168, 196);
+            tokenEstado.ForeColor = TemaClaro ? Color.FromArgb(110, 124, 148) : Color.FromArgb(150, 168, 196);
             tokenEstado.Location = new Point(20, 144);
             tokenEstado.Size = new Size(380, 20);
             Controls.Add(tokenEstado);
@@ -6977,8 +7051,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             escuchar.Size = new Size(220, 30);
             escuchar.FlatStyle = FlatStyle.Flat;
             escuchar.FlatAppearance.BorderSize = 0;
-            escuchar.BackColor = Color.FromArgb(36, 44, 62);
-            escuchar.ForeColor = Color.FromArgb(226, 232, 244);
+            escuchar.BackColor = TemaClaro ? Color.FromArgb(222, 228, 238) : Color.FromArgb(36, 44, 62);
+            escuchar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244);
             escuchar.Font = new Font("Segoe UI Semibold", 9f);
             escuchar.Cursor = Cursors.Hand;
             using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, escuchar.Width, escuchar.Height), 10)) escuchar.Region = new Region(re);
@@ -7066,12 +7140,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (sesion == null) return;
             if (!pantallaOk)
             {
-                sesion.ForeColor = Color.FromArgb(255, 180, 120);
+                sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
                 sesion.Text = "sin pantalla: reconecta el Escritorio Remoto o espera el traspaso a la consola";
             }
             else if (textoEstado != "")
             {
-                sesion.ForeColor = Color.FromArgb(255, 180, 120);
+                sesion.ForeColor = TemaClaro ? Color.FromArgb(176, 96, 24) : Color.FromArgb(255, 180, 120);
                 sesion.Text = textoEstado;
             }
             else
