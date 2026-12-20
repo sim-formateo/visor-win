@@ -6886,7 +6886,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             tema.Click += new EventHandler(delegate(object o, EventArgs e)
             {
                 Ventana.TemaClaro = !Ventana.TemaClaro;
-                GuardarTema();
+                Programa.GuardarTema();
                 Programa.Anotar("tema cambiado a " + (TemaClaro ? "claro" : "oscuro"));
                 // Se rehace la ventana para que todo quede con el tema nuevo de una vez.
                 try
