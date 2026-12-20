@@ -87,7 +87,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -379,6 +379,18 @@ jobs:
           "### Hoja no blanca: no se escribe nada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "con un documento que ya tiene texto, el tecleo no se corta: podria escribir encima" }
+
+      - name: Probar el bucle de vision (una accion por vuelta y nada de capturas fuera)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-bucle.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-bucle' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-bucle.txt" }
+          "### Bucle de vision" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el bucle acepta varias acciones, no respeta el terminado, o manda capturas fuera de la maquina" }
 
       - name: Probar que el preview enseñe el plan completo al llegar
         timeout-minutes: 3

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.36")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.36")]
+[assembly: System.Reflection.AssemblyVersion("2.3.37")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.37")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -103,6 +103,8 @@ namespace Visor
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
             bool pruebaHojaNoBlanca = false;
+            bool pruebaBucle = false;
+            string bucleObjetivo = null;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -153,6 +155,8 @@ namespace Visor
                     if (args[i] == "--prueba-office-color") { pruebaOfficeColor = true; }
                     if (args[i] == "--prueba-resumen-plan") { pruebaResumenPlan = true; }
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
+                    if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
+                    if (args[i] == "--bucle") { bucleObjetivo = (i + 1 < args.Length) ? args[i + 1] : ""; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -207,6 +211,8 @@ namespace Visor
                 if (pruebaOfficeColor) { Environment.Exit(PruebaOfficeColor()); return; }
                 if (pruebaResumenPlan) { Environment.Exit(PruebaResumenPlan()); return; }
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
+                if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
+                if (!string.IsNullOrEmpty(bucleObjetivo)) { Console.Write(BucleLocal(bucleObjetivo, ModeloElegido(), "local", 12)); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -5191,6 +5197,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
     {
         Label titulo, linea, detalle, sesion;
         Button botonToken;
+        ComboBox modeloBox;
         Label tokenEstado;
         Button boton;
         NotifyIcon bandeja = null;
@@ -5332,6 +5339,45 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 ActualizarEstadoToken();
             });
             Controls.Add(botonToken);
+
+            // Selector del modelo de visión. Se llena al abrirlo, para no dejar la ventana
+            // esperando a Ollama al arrancar, y lo elegido se recuerda en modelo.txt.
+            modeloBox = new ComboBox();
+            modeloBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            modeloBox.FlatStyle = FlatStyle.Flat;
+            modeloBox.BackColor = Color.FromArgb(26, 34, 50);
+            modeloBox.ForeColor = Color.FromArgb(234, 240, 250);
+            modeloBox.Font = new Font("Segoe UI", 8.5f);
+            modeloBox.Location = new Point(232, 250);
+            modeloBox.Size = new Size(168, 26);
+            modeloBox.Items.Add(Programa.ModeloElegido());
+            modeloBox.SelectedIndex = 0;
+            modeloBox.DropDown += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try
+                {
+                    string error;
+                    System.Collections.Generic.List<string> ms = Programa.ModelosLocales(out error);
+                    string elegido = Programa.ModeloElegido();
+                    modeloBox.Items.Clear();
+                    modeloBox.Items.Add(elegido);
+                    for (int i = 0; i < ms.Count; i++)
+                    {
+                        string soloNombre = ms[i];
+                        int par = soloNombre.IndexOf(" (");
+                        if (par > 0) soloNombre = soloNombre.Substring(0, par);
+                        if (soloNombre == elegido) continue;
+                        modeloBox.Items.Add(soloNombre);
+                    }
+                    modeloBox.SelectedIndex = 0;
+                }
+                catch { }
+            });
+            modeloBox.SelectedIndexChanged += new EventHandler(delegate(object o, EventArgs e)
+            {
+                try { if (modeloBox.SelectedItem != null) Programa.GuardarModelo(modeloBox.SelectedItem.ToString()); } catch { }
+            });
+            Controls.Add(modeloBox);
 
             tokenEstado = new Label();
             tokenEstado.Font = new Font("Segoe UI", 8f);
