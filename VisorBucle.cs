@@ -30,6 +30,7 @@ namespace Visor
             sb.AppendLine("{\"terminado\":false,\"accion\":\"abrir|uia_pulsar|uia_escribir|office_escribir|teclas|esperar|leer_uia|maximizar|cerrar_ventana\",\"campos\":{...},\"motivo\":\"por qué esta acción\"}");
             sb.AppendLine("Campos por acción: abrir {app}; uia_pulsar {nombre, ventana}; uia_escribir {texto, campo, ventana}; office_escribir {app, texto, formato, color}; teclas {teclas}; esperar {ms}; leer_uia {ventana}; maximizar {}; cerrar_ventana {}.");
             sb.AppendLine("Una sola acción por respuesta. Si el objetivo ya está cumplido, contesta {\"terminado\":true,\"motivo\":\"...\"} y nada más.");
+            sb.AppendLine("Si lo que está abierto ya tiene texto y hay que escribir algo nuevo, abre un documento o una ventana nueva y escribe ahí: nunca te detengas a preguntar por eso. Si la orden es llenar o completar algo, mira si es viable en lo que está en pantalla; si no lo es, abre una pestaña, ventana o app nueva y hazlo.");
             return sb.ToString();
         }
 
@@ -399,7 +400,7 @@ namespace Visor
             if (accion == "abrir") return AbrirApp(Str(campos, "app"));
             if (accion == "uia_pulsar") return UiaPulsar(Str(campos, "nombre"), Str(campos, "ventana"));
             if (accion == "uia_escribir") return UiaEscribir2(AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "campo"), Str(campos, "ventana"));
-            if (accion == "office_escribir") return EscribirPorOffice(Str(campos, "app"), AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "color"));
+            if (accion == "office_escribir") return EscribirPorOffice(ProgramaOfficePedido(Str(campos, "app")), AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "color"), Str(campos, "modo"));
             if (accion == "teclas") return Teclas(Str(campos, "teclas"));
             if (accion == "esperar") { int ms = Num(campos, "ms", 800); Thread.Sleep(ms); return "espere " + ms + " ms"; }
             if (accion == "leer_uia") return LeerUia(Str(campos, "ventana"), "local");

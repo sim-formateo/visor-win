@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.40")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.40")]
+[assembly: System.Reflection.AssemblyVersion("2.3.41")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.41")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2065,7 +2065,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
-                    else if (tipo == "office_escribir") r = EscribirPorOffice(Str(p, "app"), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"));
+                    else if (tipo == "office_escribir") r = EscribirPorOffice(ProgramaOfficePedido(Str(p, "app")), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"), Str(p, "modo"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
@@ -2170,6 +2170,36 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
 
 
+        // Si la orden no dice en qué programa escribir, se escribe donde sea viable: el
+        // Office que esté al frente; si no hay ninguno, Word. Nunca se queda sin hacer nada.
+        internal static string ProgramaOfficePedido(string pedido)
+        {
+            string p = (pedido ?? "").Trim().ToLowerInvariant();
+            if (p.Length > 0)
+            {
+                if (p.IndexOf("excel") >= 0 || p.IndexOf("hoja") >= 0) return "excel";
+                if (p.IndexOf("powerpoint") >= 0 || p.IndexOf("presenta") >= 0) return "powerpoint";
+                if (p.IndexOf("word") >= 0 || p.IndexOf("documento") >= 0 || p.IndexOf("texto") >= 0) return "word";
+                return p;
+            }
+            try
+            {
+                IntPtr h = GetForegroundWindow();
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid != 0)
+                {
+                    string exe = "";
+                    try { exe = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
+                    if (exe == "winword") return "word";
+                    if (exe == "excel") return "excel";
+                    if (exe == "powerpnt") return "powerpoint";
+                }
+            }
+            catch { }
+            return "word";
+        }
+
         // Si Office se nego porque el documento ya trae texto, no se cae al tecleo a ciegas.
         internal static bool DebeCortarElTecleo(string mensajeDeOffice)
         {
@@ -2180,7 +2210,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         internal static string AvisoDeNegativa(string mensajeDeOffice)
         {
             return "no escribi nada: " + Corto(mensajeDeOffice) +
-                ". Probablemente el paso que abre la hoja nueva no se completo y el documento que estaba abierto ya traia texto";
+                ". El guion de Office debio abrir un documento nuevo; si no pudo, no se escribe a ciegas";
         }
 
         // Prueba de la regla: si Office dice que el documento ya tiene texto, el tecleo no
@@ -2190,17 +2220,25 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             StringBuilder sb = new StringBuilder();
             int fallos = 0;
             sb.AppendLine("PRUEBA HOJA NO BLANCA " + DateTime.Now.ToString("s"));
-            string negativa = "no pude escribir en word por automatización: el documento \"Documento1\" ya tiene texto (DOOM); no escribo encima";
-            bool okCorta = DebeCortarElTecleo(negativa);
-            sb.AppendLine((okCorta ? "ok   " : "FALLO") + "  con documento con texto, el tecleo se corta y no escribe");
-            if (!okCorta) fallos++;
-            bool okOtra = !DebeCortarElTecleo("no pude escribir en word por automatización: no encuentro Word instalado");
-            sb.AppendLine((okOtra ? "ok   " : "FALLO") + "  con otro fallo de Office, si cae al clic (no es una negativa por contenido)");
-            if (!okOtra) fallos++;
-            string aviso = AvisoDeNegativa(negativa);
-            bool okAviso = aviso.IndexOf("no escribi nada") >= 0 && aviso.IndexOf("hoja nueva") >= 0;
-            sb.AppendLine((okAviso ? "ok   " : "FALLO") + "  el aviso dice que no se escribio y por que: " + aviso);
-            if (!okAviso) fallos++;
+            // Lo que se prueba ahora es lo contrario de antes: si el documento abierto ya
+            // tiene texto, el guion abre uno NUEVO y escribe ahi. Negarse era un fracaso.
+            string guion = GuionOffice;
+            bool okNuevo = guion.Contains("$modo -ne 'agregar'") && guion.Contains("$app.Documents.Add()")
+                && guion.Contains("abri un documento nuevo porque");
+            sb.AppendLine((okNuevo ? "ok   " : "FALLO") + "  con documento con texto, el guion abre documento nuevo en vez de negarse");
+            if (!okNuevo) fallos++;
+            bool okAgregar = guion.Contains("[string]$modo = 'nuevo'");
+            sb.AppendLine((okAgregar ? "ok   " : "FALLO") + "  el modo agregar sigue existiendo para cuando la orden lo pida");
+            if (!okAgregar) fallos++;
+            bool okSinTexto = guion.IndexOf("no escribo encima") < 0;
+            sb.AppendLine((okSinTexto ? "ok   " : "FALLO") + "  ya no hay ninguna negativa por hoja con texto");
+            if (!okSinTexto) fallos++;
+            string pedidoVacio = ProgramaOfficePedido("");
+            string pedidoWord = ProgramaOfficePedido("Word");
+            string pedidoExcel = ProgramaOfficePedido("Excel");
+            bool okPedido = pedidoWord == "word" && pedidoExcel == "excel" && (pedidoVacio == "word" || pedidoVacio == "excel" || pedidoVacio == "powerpoint");
+            sb.AppendLine((okPedido ? "ok   " : "FALLO") + "  si la orden no dice programa, se escribe donde sea viable: vacío->" + pedidoVacio + ", Word->" + pedidoWord + ", Excel->" + pedidoExcel);
+            if (!okPedido) fallos++;
             sb.AppendLine(fallos == 0 ? "PRUEBA HOJA NO BLANCA OK" : ("PRUEBA HOJA NO BLANCA FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-hoja-no-blanca.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());

@@ -29,7 +29,7 @@ namespace Visor
     {
         // El guion que habla con Office. Va aqui dentro, como el de la camara y el del OCR.
         // Devuelve por la salida el nombre del documento y el texto leido de vuelta.
-        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0)
+        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0, [string]$modo = 'nuevo')
 $ErrorActionPreference = 'Stop'
 function Fallo($m) { Write-Output ('ERROR ' + $m); exit 1 }
 function Enganchar($id) {
@@ -52,8 +52,15 @@ try {
     # Escribir encima de lo que habia fue lo que mezclo el texto viejo con la orden nueva.
     $previo = ''
     try { $previo = [string]$doc.Content.Text } catch { $previo = '' }
-    if ($texto -and $previo.Trim().Length -gt 0) {
-      Fallo ('el documento ' + [char]34 + [string]$doc.Name + [char]34 + ' ya tiene texto (' + [char]34 + $previo.Trim().Substring(0, [Math]::Min(40, $previo.Trim().Length)) + [char]34 + '); no escribo encima')
+    if ($texto -and $previo.Trim().Length -gt 0 -and $modo -ne 'agregar') {
+      # Si el documento abierto ya tiene texto y la orden no es agregar, se abre uno NUEVO
+      # y se escribe ahi. Negarse era un fracaso para el usuario: el trabajo hay que hacerlo.
+      $viejo = [string]$doc.Name
+      $doc = $app.Documents.Add()
+      try { $doc.Saved = $true } catch { }
+      $creada = 'si'
+      Write-Output ('AVISO abri un documento nuevo porque ' + [char]34 + $viejo + [char]34 + ' ya tenia texto')
+      $previo = ''
     }
     if ($texto) {
       $rng = $doc.Content
@@ -127,12 +134,19 @@ try {
         // Devuelve el texto leido de vuelta; deja en documento el nombre del documento.
         internal static string OfficeEscribir(string programa, string texto, out string error, out long ms, out string documento, out bool creada)
         {
-            return OfficeEscribir(programa, texto, 0, out error, out ms, out documento, out creada);
+            return OfficeEscribir(programa, texto, 0, "nuevo", out error, out ms, out documento, out creada);
         }
 
         internal static string OfficeEscribir(string programa, string texto, int color, out string error, out long ms, out string documento, out bool creada)
         {
-            error = ""; ms = 0; documento = ""; creada = false;
+            return OfficeEscribir(programa, texto, color, "nuevo", out error, out ms, out documento, out creada);
+        }
+
+        internal static string avisoOffice = "";
+
+        internal static string OfficeEscribir(string programa, string texto, int color, string modo, out string error, out long ms, out string documento, out bool creada)
+        {
+            error = ""; ms = 0; documento = ""; creada = false; aviso = "";
             DateTime t0 = DateTime.Now;
             try
             {
@@ -142,7 +156,8 @@ try {
                 ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + RutaGuionOffice() +
                     "\" -programa \"" + programa + "\" -texto \"" + (texto == null ? "" : texto.Replace("\"", "'")) +
-                    "\" -salida \"" + salida + "\"" + (color != 0 ? " -color " + color : ""));
+                    "\" -salida \"" + salida + "\"" + (color != 0 ? " -color " + color : "") +
+                    " -modo \"" + (modo == null || modo.Length == 0 ? "nuevo" : modo) + "\"");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -166,6 +181,7 @@ try {
                     foreach (string linea in dicho.Split('\n'))
                     {
                         string l = linea.Trim();
+                        if (l.StartsWith("AVISO ")) { avisoOffice = l.Substring(6); continue; }
                         if (l.StartsWith("DOC "))
                         {
                             string[] partes = l.Substring(4).Split('|');
@@ -247,8 +263,13 @@ try {
 
         internal static string EscribirPorOffice(string programa, string texto, string color)
         {
+            return EscribirPorOffice(programa, texto, color, "nuevo");
+        }
+
+        internal static string EscribirPorOffice(string programa, string texto, string color, string modo)
+        {
             string error; long ms; string documento; bool creada;
-            string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), out error, out ms, out documento, out creada);
+            string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), modo, out error, out ms, out documento, out creada);
             if (leido == null)
                 throw new Exception("no pude escribir en " + programa + " por automatización: " + error);
 
@@ -292,6 +313,7 @@ try {
             int palabrasOk = -1;
             ContarPalabrasDeLaVentana(h, out palabrasOk);
             return "escribí " + texto.Length + " caracteres en " + programa + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
+                (avisoOffice.Length > 0 ? "; " + avisoOffice : "") +
                 "); leí de vuelta \"" + vistoTexto + "\"; la ventana \"" + titulo + "\"" +
                 (palabrasOk >= 0 ? " marca " + palabrasOk + " palabras" : "") + " (" + ms + " ms)";
         }
