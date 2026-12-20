@@ -38,6 +38,14 @@ namespace Visor
         internal static string VozMotivo = "";      // por que no hay voz, en claro
         internal static bool EscuchaSiempre = false;
 
+        // Palabra de activacion y ventana de escucha activa. La palabra se puede cambiar en
+        // palabra.txt (en la carpeta del Visor). La ventana se abre al oir la palabra y se
+        // renueva con cada accion ejecutada, para poder dar varias ordenes seguidas sin
+        // repetirla. Fuera de la ventana, lo que no empieza con la palabra es ambiente.
+        internal static string PalabraClave = "visor";
+        internal static int SegundosDeVentana = 45;
+        static DateTime ventanaHasta = DateTime.MinValue;
+
         static SpeechRecognitionEngine motorVoz = null;
         static bool pttApretado = false;
         static DateTime pttDesde = DateTime.MinValue;
@@ -54,6 +62,7 @@ namespace Visor
 
         internal static void IniciarVoz()
         {
+            LeerPalabraClave();
             try
             {
                 if (motorVoz != null) return;
@@ -142,7 +151,10 @@ namespace Visor
             {
                 GrammarBuilder gb = new GrammarBuilder();
                 if (cultura != null) gb.Culture = cultura;
-                Choices arranque = new Choices(new string[] { "Visor", "Oye Visor", "Hey Visor", "Oiga Visor" });
+                // La palabra configurada, con las formas de llamarla que la gente usa.
+                string pal = PalabraClave;
+                string mayus = pal.Length > 0 ? (char.ToUpper(pal[0]).ToString() + (pal.Length > 1 ? pal.Substring(1) : "")) : pal;
+                Choices arranque = new Choices(new string[] { mayus, "Oye " + mayus, "Hey " + mayus, "Oiga " + mayus });
                 gb.Append(arranque);
                 gb.AppendDictation();
                 Grammar g = new Grammar(gb);
@@ -214,6 +226,83 @@ namespace Visor
             catch (Exception ex) { Anotar("voz: fallo al atender lo reconocido: " + ex.Message); }
         }
 
+        internal static void LeerPalabraClave()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "palabra.txt");
+                if (!File.Exists(f)) return;
+                string p = LimpiarDictado(File.ReadAllText(f));
+                if (p.Length > 0) PalabraClave = p;
+            }
+            catch { }
+        }
+
+        internal static bool VentanaAbierta()
+        {
+            return DateTime.Now < ventanaHasta;
+        }
+
+        internal static void AbrirVentana()
+        {
+            ventanaHasta = DateTime.Now.AddSeconds(SegundosDeVentana);
+        }
+
+        internal static void CerrarVentana()
+        {
+            ventanaHasta = DateTime.MinValue;
+        }
+
+        internal static int SegundosQueQuedan()
+        {
+            double s = (ventanaHasta - DateTime.Now).TotalSeconds;
+            return s > 0 ? (int)Math.Ceiling(s) : 0;
+        }
+
+        // Se llama al ejecutar una orden: cada accion renovada la ventana, para poder seguir
+        // hablandole sin repetir la palabra.
+        internal static void VentanaTrasEjecutar()
+        {
+            if (EscuchaSiempre) AbrirVentana();
+        }
+
+        // Lo que dice el aviso flotante y la ventana. Sin ambiguedad: si el motor esta oyendo
+        // pero no espera ordenes, lo dice. Ese fue el engano que vio: "en linea" con las
+        // barras moviendose.
+        internal static string EstadoDeEscucha()
+        {
+            if (pttApretado) return "escuchando (boton)";
+            if (!EscuchaSiempre) return "en linea";
+            if (VentanaAbierta()) return "escuchando " + SegundosQueQuedan() + "s";
+            return "esperando " + PalabraClave;
+        }
+
+        // La frase empieza con la palabra de activacion (o con "oye/hey/oiga" delante).
+        internal static bool EmpiezaConPalabra(string limpio)
+        {
+            if (string.IsNullOrEmpty(limpio)) return false;
+            string[] prefijos = new string[] { "oye " + PalabraClave, "hey " + PalabraClave, "oiga " + PalabraClave, PalabraClave };
+            for (int i = 0; i < prefijos.Length; i++)
+            {
+                if (limpio == prefijos[i]) return true;
+                if (limpio.StartsWith(prefijos[i] + " ")) return true;
+            }
+            return false;
+        }
+
+        // La frase sin la palabra de activacion delante.
+        internal static string SinPalabra(string limpio)
+        {
+            string r = limpio == null ? "" : limpio;
+            string[] prefijos = new string[] { "oye " + PalabraClave + " ", "hey " + PalabraClave + " ", "oiga " + PalabraClave + " ", PalabraClave + " " };
+            for (int i = 0; i < prefijos.Length; i++)
+            {
+                if (r.StartsWith(prefijos[i])) { r = r.Substring(prefijos[i].Length); break; }
+            }
+            if (r == PalabraClave) r = "";
+            return r.Trim();
+        }
+
         // La decision, en una sola funcion pura para poder probarla sin microfono.
         // Devuelve la orden a ejecutar, o "" con el motivo.
         internal static string DecidirVoz(string texto, double confianza, bool empujando, bool permanente, bool esDespierto, out string motivo)
@@ -237,12 +326,30 @@ namespace Visor
                 return SinDespertador(limpio);
             }
             if (!permanente) { motivo = "no estaba escuchando"; return ""; }
-            // Con el modo escucha prendido, toda frase va al modelo con su confianza. Solo se
-            // tira lo que es ruido para el propio motor de voz, y se anota el motivo.
-            if (confianza < 0.20) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
-            ambiente = true;
-            string sin = SinDespertador(limpio);
-            return sin.Length > 0 ? sin : limpio;
+            // Con el modo escucha prendido hay dos puertas: la palabra de activacion y la
+            // ventana que deja abierta. Dentro de la ventana no hace falta repetirla. Fuera de
+            // la ventana y sin la palabra, la frase es ambiente: se tira y se anota por que.
+            if (EmpiezaConPalabra(limpio))
+            {
+                if (confianza < 0.20) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+                string sin = SinPalabra(limpio);
+                if (sin.Length == 0)
+                {
+                    AbrirVentana();
+                    motivo = "solo la palabra: ventana abierta " + SegundosDeVentana + " s";
+                    return "";
+                }
+                ambiente = true;
+                return sin;
+            }
+            if (VentanaAbierta())
+            {
+                if (confianza < 0.20) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+                ambiente = true;
+                return limpio;
+            }
+            motivo = "ambiente: sin la palabra y sin ventana abierta";
+            return "";
         }
 
         // Quita puntuacion sobrante y espacios repetidos, y pasa a minusculas sin acentos.
@@ -278,20 +385,12 @@ namespace Visor
 
         internal static bool EmpiezaDespierto(string limpio)
         {
-            if (limpio == null) return false;
-            return limpio.StartsWith("visor ") || limpio == "visor" || limpio.StartsWith("oye visor ") || limpio.StartsWith("hey visor ") || limpio.StartsWith("oiga visor ");
+            return EmpiezaConPalabra(limpio);
         }
 
         internal static string SinDespertador(string limpio)
         {
-            string r = limpio;
-            string[] prefijos = new string[] { "oye visor ", "hey visor ", "oiga visor ", "visor " };
-            for (int i = 0; i < prefijos.Length; i++)
-            {
-                if (r.StartsWith(prefijos[i])) { r = r.Substring(prefijos[i].Length); break; }
-            }
-            if (r == "visor") r = "";
-            return r.Trim();
+            return SinPalabra(limpio);
         }
 
         // ---------- push-to-talk y doble toque ----------
@@ -319,12 +418,12 @@ namespace Visor
                         ultimoToque = DateTime.MinValue;
                         AnotarConsola("VOZ escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada"));
                         EscribirVoz("escucha permanente " + (EscuchaSiempre ? "prendida" : "apagada"));
-                        AvisoPoner(EscuchaSiempre ? "escuchando" : "en linea");
+                        AvisoPoner(EstadoDeEscucha());
                     }
                     else
                     {
                         ultimoToque = DateTime.Now;
-                        if (ms >= 350) AvisoPoner("en linea");
+                        if (ms >= 350) AvisoPoner(EstadoDeEscucha());
                     }
                 }
             }
@@ -361,6 +460,7 @@ namespace Visor
                     ultimoAmbiente = DateTime.Now;
                 }
             }
+            VentanaTrasEjecutar();
             AvisoPoner("te oi");
             AnotarConsola("VOZ orden" + (ambiente ? " (ambiente, decide el modelo)" : "") + ": " + orden);
             // La decision va en su propio hilo. La llamada al portal puede tardar hasta 15 s
@@ -418,7 +518,7 @@ namespace Visor
                 EscribirVoz("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
                 AnotarRemoto("VOZ resultado: sin portal, frase ambiente descartada");
                 AnotarConsola("VOZ sin portal: frase ambiente descartada, no se ejecuta a ciegas");
-                AvisoPoner("en linea");
+                AvisoPoner(EstadoDeEscucha());
                 return;
             }
             EscribirVoz("VOZ sin portal: lo decide el Visor solo");
@@ -434,7 +534,7 @@ namespace Visor
                     Plan(o);
                 }
                 catch (Exception e) { Anotar("voz: la orden fallo: " + e.Message); }
-                finally { AvisoPoner("en linea"); }
+                finally { AvisoPoner(EstadoDeEscucha()); }
             });
             h.IsBackground = true;
             h.Start();
@@ -449,7 +549,8 @@ namespace Visor
             bool cambio = EscuchaSiempre != on;
             EscuchaSiempre = on;
             if (on) PrimeraFraseEscucha = true;
-            AvisoPoner(on ? "escuchando" : "en línea");
+            else CerrarVentana();
+            AvisoPoner(EstadoDeEscucha());
             RefrescarMicro();
             if (cambio)
             {
@@ -515,17 +616,45 @@ namespace Visor
             // La tabla de decision: es lo que decide si se ejecuta o no.
             // El push-to-talk va directo: si el esta apretando, es para el y no se le pregunta
             // al modelo si le hablaron.
+            CerrarVentana();
             fallos += Caso(sb, "ptt ejecuta sin palabra de activacion y sin preguntar al modelo", "abre word", 0.90, true, false, false, "abre word", false);
             fallos += Caso(sb, "sin ptt y sin escucha no ejecuta", "abre word", 0.90, false, false, false, "", false);
-            // Modo escucha: sin listas de palabras, la frase va al modelo con su confianza.
-            fallos += Caso(sb, "escucha manda la frase al modelo sin palabra delante", "hoy hace mucho calor", 0.90, false, true, false, "hoy hace mucho calor", true);
-            fallos += Caso(sb, "escucha con visor delante tambien va al modelo", "visor abre word", 0.90, false, true, true, "abre word", true);
-            fallos += Caso(sb, "oye visor se quita y va al modelo", "oye visor abre word", 0.90, false, true, true, "abre word", true);
+            // La puerta: la palabra de activacion y la ventana que deja abierta.
+            fallos += Caso(sb, "sin la palabra y sin ventana se descarta como ambiente", "hoy hace mucho calor", 0.90, false, true, false, "", false);
+            fallos += Caso(sb, "con la palabra delante entra y se le quita", "visor abre word", 0.90, false, true, true, "abre word", true);
+            fallos += Caso(sb, "oye visor se quita igual", "oye visor abre word", 0.90, false, true, true, "abre word", true);
             fallos += Caso(sb, "poca confianza con ptt no ejecuta", "abre word", 0.20, true, false, false, "", false);
             fallos += Caso(sb, "confianza ridicula en escucha no se manda", "abre word", 0.10, false, true, false, "", false);
             fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word", false);
-            fallos += Caso(sb, "solo me llamo: el modelo dira que no es orden", "visor", 0.90, false, true, true, "visor", true);
             fallos += Caso(sb, "hora con dos puntos se respeta", "visor programa a las 8:30 abre word", 0.90, false, true, true, "programa a las 8:30 abre word", true);
+            // Solo la palabra: abre la ventana y no manda nada al modelo.
+            CerrarVentana();
+            fallos += Caso(sb, "solo la palabra abre la ventana y no manda nada al modelo", "visor", 0.90, false, true, true, "", false);
+            bool abrio = VentanaAbierta() && SegundosQueQuedan() > 40;
+            sb.AppendLine((abrio ? "ok   " : "FALLO") + "  decir solo la palabra deja la ventana abierta (" + SegundosQueQuedan() + " s)");
+            if (!abrio) fallos++;
+            fallos += Caso(sb, "con la ventana abierta la frase entra sin repetir la palabra", "abre excel", 0.90, false, true, false, "abre excel", true);
+            // Al ejecutar, la ventana se renueva: es lo que deja dar varias ordenes seguidas.
+            CerrarVentana();
+            VentanaTrasEjecutar();
+            bool renovo = VentanaAbierta();
+            sb.AppendLine((renovo ? "ok   " : "FALLO") + "  ejecutar una accion reabre la ventana");
+            if (!renovo) fallos++;
+            CerrarVentana();
+            fallos += Caso(sb, "con la ventana cerrada vuelve a pedir la palabra", "abre excel", 0.90, false, true, false, "", false);
+            // El aviso tiene que decir sin ambiguedad en cual de los tres estados esta.
+            bool e0, e1, e2;
+            EscuchaSiempre = false;
+            e0 = EstadoDeEscucha() == "en linea";
+            EscuchaSiempre = true;
+            CerrarVentana();
+            e1 = EstadoDeEscucha().StartsWith("esperando");
+            AbrirVentana();
+            e2 = EstadoDeEscucha().StartsWith("escuchando");
+            CerrarVentana();
+            EscuchaSiempre = false;
+            sb.AppendLine(((e0 && e1 && e2) ? "ok   " : "FALLO") + "  el aviso distingue apagado / esperando la palabra / escuchando");
+            if (!(e0 && e1 && e2)) fallos++;
 
             // El cuerpo de /a/orden: la frase ambiente lleva su marca y su confianza; la del
             // push-to-talk no, para que el portal la trate como orden directa.
