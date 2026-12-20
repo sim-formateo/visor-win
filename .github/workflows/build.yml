@@ -891,14 +891,14 @@ jobs:
             if ($k -lt $minimo) { throw "$($nombre) no se lee: contraste $k contra $($f.texto) (minimo $minimo)" }
             return "$($nombre): contraste $k contra $($f.texto) (minimo $minimo)"
           }
-          $medidas += ExigirContraste "titulo VISOR" 14 10 150 42 4.5
-          $medidas += ExigirContraste "linea de estado" 16 66 330 92 4.5
-          $medidas += ExigirContraste "subtitulo" 16 36 260 60 4.5
-          $medidas += ExigirContraste "detalle del equipo" 16 92 380 126 4.5
-          $medidas += ExigirContraste "linea del token" 18 144 300 162 4.5
-          $medidas += ExigirContraste "boton Salir" 152 174 248 204 4.5
-          $medidas += ExigirContraste "boton del token" 22 252 217 277 4.5
-          $medidas += ExigirContraste "X de cerrar" 384 10 410 36 3.0
+          $medidas += ExigirContraste "titulo VISOR" 42 50 342 78 4.5
+          $medidas += ExigirContraste "linea de estado" 44 104 430 126 4.5
+          $medidas += ExigirContraste "subtitulo" 44 78 360 96 4.5
+          $medidas += ExigirContraste "detalle del equipo" 44 124 430 144 4.5
+          $medidas += ExigirContraste "linea del token" 44 164 430 184 4.5
+          $medidas += ExigirContraste "boton Salir" 176 192 282 222 4.5
+          $medidas += ExigirContraste "boton del token" 46 276 242 302 4.5
+          $medidas += ExigirContraste "X de cerrar" 416 7 442 33 3.0
           $bmp.Dispose()
           @($medidas) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
