@@ -3098,7 +3098,49 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
         // Devuelve: al_dia | verificado | listo | hash_malo | error
+        // Un solo actualizador a la vez, por hilo y por maquina. Se vio dos veces: dos
+        // descargas del mismo exe al mismo archivo temporal y una fallando con "esta siendo
+        // utilizado en otro proceso". Se recuperaba solo, pero es una carrera que un dia deja
+        // la actualizacion a medias. El candado tambien cubre al proceso nuevo que arranca
+        // mientras el viejo se esta reemplazando.
+        static readonly object candadoActualizar = new object();
+
         static string ActualizarAhora(bool aplicar, string tag, out string detalle, out string instalador)
+        {
+            detalle = "";
+            instalador = null;
+            bool mio = true;
+            Mutex global = null;
+            try
+            {
+                global = new Mutex(false, "VisorActualizadorGlobal");
+                mio = global.WaitOne(0, false);
+            }
+            catch { mio = true; }
+            if (!mio)
+            {
+                detalle = "ya hay otra actualizacion en curso; no la repito";
+                Anotar("actualizacion: " + detalle);
+                return "ocupado";
+            }
+            try
+            {
+                lock (candadoActualizar)
+                {
+                    string d2, i2;
+                    string res = ActualizarAhoraUno(aplicar, tag, out d2, out i2);
+                    detalle = d2;
+                    instalador = i2;
+                    return res;
+                }
+            }
+            finally
+            {
+                try { if (global != null) { global.ReleaseMutex(); global.Close(); } } catch { }
+            }
+        }
+
+        static string ActualizarAhoraUno(bool aplicar, string tag, out string detalle, out string instalador)
         {
             detalle = "";
             instalador = null;
@@ -3118,7 +3160,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 {
                     string dirE = Path.Combine(Path.GetTempPath(), "VisorAct");
                     Directory.CreateDirectory(dirE);
-                    string nuevo = Path.Combine(dirE, "VisorAgente-" + r.version + ".exe");
+                    string nuevo = Path.Combine(dirE, "VisorAgente-" + r.version + "-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".exe");
                     if (File.Exists(nuevo)) { try { File.Delete(nuevo); } catch { } }
                     AnotarConsola("actualizacion: bajando el exe v" + r.version + " (" + r.bytesExe + " bytes)");
                     string errE;
@@ -7403,7 +7445,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             base.OnHandleCreated(e);
             try { Vidrio.Sistema(Handle); } catch { }
+            // Al registro local Y al portal: con Anotar solo se quedaba en el archivo de la
+            // maquina, y por eso no aparecia en /a/log aunque la linea existia.
             try { Programa.Anotar("vidrio: " + Vidrio.Diagnostico); } catch { }
+            try { Programa.AnotarRemoto("vidrio: " + Vidrio.Diagnostico); } catch { }
         }
 
         void PintarVentana(object o, PaintEventArgs e)
