@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.41")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.41")]
+[assembly: System.Reflection.AssemblyVersion("2.3.42")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.42")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2264,6 +2264,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okTres = r.Contains("plan de 3 pasos") && r.Contains("1) abrir Word") && r.Contains("2) office_escribir Word") && r.Contains("3) office_escribir Word");
             sb.AppendLine((okTres ? "ok   " : "FALLO") + "  el preview trae los tres pasos");
             if (!okTres) fallos++;
+            // Un formato que llega como objeto no puede salir como nombre de tipo.
+            object[] conObjeto = new object[1];
+            Dictionary<string, object> pObj = new Dictionary<string, object>();
+            pObj["tipo"] = "office_escribir"; pObj["app"] = "Word"; pObj["texto"] = "Luis Prueba";
+            Dictionary<string, object> fmtObj = new Dictionary<string, object>();
+            fmtObj["nombre"] = "mayúsculas";
+            pObj["formato"] = fmtObj;
+            conObjeto[0] = pObj;
+            string rObj = ResumenDelPlan(conObjeto);
+            bool okObj = rObj.Contains("mayúsculas") && rObj.IndexOf("System.Collections") < 0 && rObj.IndexOf("Dictionary") < 0;
+            sb.AppendLine((okObj ? "ok   " : "FALLO") + "  el formato que llega como objeto sale como su valor, no como nombre de tipo: " + rObj);
+            if (!okObj) fallos++;
+
+            Dictionary<string, object> pRaro = new Dictionary<string, object>();
+            pRaro["tipo"] = "office_escribir"; pRaro["app"] = "Word"; pRaro["texto"] = "x";
+            pRaro["formato"] = new Dictionary<string, object>();
+            object[] conRaro = new object[1]; conRaro[0] = pRaro;
+            string rRaro = ResumenDelPlan(conRaro);
+            bool okRaro = rRaro.Contains("sin formato") && rRaro.IndexOf("System.Collections") < 0;
+            sb.AppendLine((okRaro ? "ok   " : "FALLO") + "  un formato que no se puede leer dice sin formato: " + rRaro);
+            if (!okRaro) fallos++;
+
             bool okColor = r.Contains("tolondrón\" en rojo") && !r.Contains("paralangstutirimicuaron\" en rojo");
             sb.AppendLine((okColor ? "ok   " : "FALLO") + "  el color va en el paso que lo pide, no en todos");
             if (!okColor) fallos++;
@@ -3537,6 +3559,54 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // El preview tiene que enseñar el plan tal como llega: los tres pasos, y cuál lleva
         // el color. El portal apunta cada paso que le mando, así que el plan va en un solo
         // renglón (n=0) al recibirlo, antes de ejecutar nada.
+        // Un campo del paso puede llegar como texto, como objeto o como lista. Nunca se
+        // imprime el nombre del tipo de C#: se saca el valor, y si no se puede leer se dice
+        // "sin formato" en palabras. El renglón del plan lo lee la persona, no un programa.
+        internal static string TextoLegible(object v)
+        {
+            if (v == null) return "";
+            if (v is string) return ((string)v).Trim();
+            Dictionary<string, object> d = v as Dictionary<string, object>;
+            if (d != null)
+            {
+                string[] llaves = new string[] { "nombre", "formato", "tipo", "valor", "value", "name" };
+                for (int i = 0; i < llaves.Length; i++)
+                {
+                    object o;
+                    if (d.TryGetValue(llaves[i], out o))
+                    {
+                        string t = TextoLegible(o);
+                        if (t.Length > 0) return t;
+                    }
+                }
+                return "";
+            }
+            object[] lista = v as object[];
+            if (lista != null)
+            {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < lista.Length; i++)
+                {
+                    string t = TextoLegible(lista[i]);
+                    if (t.Length == 0) continue;
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(t);
+                }
+                return sb.ToString();
+            }
+            string crudo = v.ToString();
+            if (crudo.IndexOf("System.Collections.") >= 0 || crudo.IndexOf("System.Object") >= 0) return "";
+            return crudo.Trim();
+        }
+
+        internal static string TextoLegibleDe(Dictionary<string, object> p, string k)
+        {
+            if (p == null) return "";
+            object v;
+            if (!p.TryGetValue(k, out v)) return "";
+            return TextoLegible(v);
+        }
+
         internal static string ResumenDelPlan(object[] pasos)
         {
             if (pasos == null || pasos.Length == 0) return "";
@@ -3560,10 +3630,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     if (texto.Length > 40) texto = texto.Substring(0, 40) + "...";
                     sb.Append(" \"").Append(texto).Append("\"");
                 }
-                string color = Str(p, "color");
+                string color = TextoLegibleDe(p, "color");
                 if (color.Length > 0) sb.Append(" en ").Append(color);
-                string formato = Str(p, "formato");
+                string formato = TextoLegibleDe(p, "formato");
                 if (formato.Length > 0) sb.Append(" (").Append(formato).Append(")");
+                else if (p.ContainsKey("formato")) sb.Append(" (sin formato)");
             }
             return sb.ToString();
         }

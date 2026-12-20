@@ -146,7 +146,7 @@ try {
 
         internal static string OfficeEscribir(string programa, string texto, int color, string modo, out string error, out long ms, out string documento, out bool creada)
         {
-            error = ""; ms = 0; documento = ""; creada = false; aviso = "";
+            error = ""; ms = 0; documento = ""; creada = false; avisoOffice = "";
             DateTime t0 = DateTime.Now;
             try
             {
