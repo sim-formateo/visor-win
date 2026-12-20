@@ -250,7 +250,10 @@ namespace Visor
         internal static List<byte[]> SacarCuadros(string ruta, int max, out double segundos, out string como, out string error)
         {
             segundos = 0; como = ""; error = "";
-            string ff = BuscarFfmpeg();
+            // VISOR_CUADROS=media obliga a usar el lector de Windows, que es el camino de
+            // una maquina sin ffmpeg. Se usa en la prueba para no dejar ese camino sin probar.
+            string forzado = Environment.GetEnvironmentVariable("VISOR_CUADROS");
+            string ff = (forzado == "media") ? "" : BuscarFfmpeg();
             if (ff.Length > 0)
             {
                 List<byte[]> l = CuadrosFfmpeg(ff, ruta, max, out segundos, out error);
@@ -856,6 +859,22 @@ namespace Visor
                             + " · segundos: " + Math.Round(seg, 1) + " · por: " + como + (error.Length > 0 ? " · " + error : ""));
                         if (cuadros == null || cuadros.Count < 2) { fallos++; sb.AppendLine("   FALLO: no saqué cuadros del video"); }
                         else if (distintos == 0) { fallos++; sb.AppendLine("   FALLO: todos los cuadros salieron iguales: no está leyendo el video de verdad"); }
+                    }
+                }
+
+                // 4.3 El otro camino: el lector de video que ya trae Windows, que es el que
+                // usa una maquina sin ffmpeg. Si aqui no hay codecs, se avisa y no se bloquea.
+                if (videoPrueba.Length > 0 && File.Exists(videoPrueba))
+                {
+                    Environment.SetEnvironmentVariable("VISOR_CUADROS", "media");
+                    double seg2; string como2, err2;
+                    List<byte[]> m = SacarCuadros(videoPrueba, 3, out seg2, out como2, out err2);
+                    Environment.SetEnvironmentVariable("VISOR_CUADROS", "");
+                    sb.AppendLine("4.3 lector de Windows: " + (m == null ? 0 : m.Count) + " cuadros" + (err2.Length > 0 ? " · " + err2 : ""));
+                    if (m == null || m.Count == 0)
+                    {
+                        avisos++;
+                        sb.AppendLine("   aviso: en esta máquina el lector de Windows no dio cuadros; en la suya es el camino normal");
                     }
                 }
 
