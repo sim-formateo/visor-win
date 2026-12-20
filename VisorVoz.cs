@@ -275,15 +275,21 @@ namespace Visor
         }
 
         // Orden del portal: cambiar la palabra de activacion, o contestarla si no trae ninguna.
+        // En los dos casos el ULTIMO paso dice exactamente "palabra: <la que quedo>", porque es
+        // lo que el portal busca para pintar el boton; si se escribe de otra forma, muestra el
+        // texto crudo y el boton se queda con la palabra anterior.
         internal static void Palabra(Dictionary<string, object> orden)
         {
+            string id = Str(orden, "id");
             string nueva = "";
             object v;
             if (orden != null && orden.TryGetValue("palabra", out v) && v != null) nueva = v.ToString();
-            if (string.IsNullOrEmpty(nueva) || nueva.Trim().Length == 0)
+            if (nueva == null) nueva = "";
+            if (nueva.Trim().Length == 0)
             {
                 AnotarRemoto("VOZ palabra de activacion: " + PalabraClave);
                 AnotarConsola("VOZ palabra de activacion: " + PalabraClave);
+                Paso(id, 1, 1, "palabra: " + PalabraClave, "ok", true, null);
                 return;
             }
             string limpia = LimpiarDictado(nueva);
@@ -292,6 +298,8 @@ namespace Visor
             {
                 AnotarRemoto("VOZ palabra rechazada (" + motivo + "): " + nueva + " ; sigue siendo " + PalabraClave);
                 AnotarConsola("VOZ palabra rechazada (" + motivo + "): " + nueva);
+                Paso(id, 1, 2, "No cambie la palabra: " + motivo + ". Sigue siendo " + PalabraClave + ".", "error", false, null);
+                Paso(id, 2, 2, "palabra: " + PalabraClave, "ok", true, null);
                 return;
             }
             PalabraClave = limpia;
@@ -301,6 +309,7 @@ namespace Visor
             AnotarConsola("VOZ palabra de activacion cambiada a: " + limpia);
             EscribirVoz("palabra de activacion: " + limpia);
             try { AvisoPoner(EstadoDeEscucha()); } catch { }
+            Paso(id, 1, 1, "palabra: " + PalabraClave, "ok", true, null);
         }
 
         internal static bool VentanaAbierta()
@@ -786,6 +795,32 @@ namespace Visor
             bool arrancaEscuchando = escuchaDeFabrica && EstadoDeEscucha().StartsWith("esperando");
             sb.AppendLine((arrancaEscuchando ? "ok   " : "FALLO") + "  el modo escucha arranca prendido y el aviso dice " + EstadoDeEscucha());
             if (!arrancaEscuchando) fallos++;
+
+            // La orden del portal deja la palabra vigente y la cambia, y en los dos casos la
+            // ultima linea del paso dice "palabra: <la que quedo>".
+            string antesOrden = PalabraClave;
+            Dictionary<string, object> oPedir = new Dictionary<string, object>();
+            oPedir["id"] = "pc-1";
+            Palabra(oPedir);
+            bool pidio = (PalabraClave == antesOrden);
+            sb.AppendLine((pidio ? "ok   " : "FALLO") + "  sin palabra en la orden solo contesta la vigente: " + PalabraClave);
+            if (!pidio) fallos++;
+            Dictionary<string, object> oPoner = new Dictionary<string, object>();
+            oPoner["id"] = "pc-1";
+            oPoner["palabra"] = "Computadora";
+            Palabra(oPoner);
+            bool puso = (PalabraClave == "computadora");
+            sb.AppendLine((puso ? "ok   " : "FALLO") + "  la orden con palabra la cambia (y se limpia): " + PalabraClave);
+            if (!puso) fallos++;
+            Dictionary<string, object> oMala = new Dictionary<string, object>();
+            oMala["id"] = "pc-1";
+            oMala["palabra"] = "dos palabras";
+            Palabra(oMala);
+            bool rechazo = (PalabraClave == "computadora");
+            sb.AppendLine((rechazo ? "ok   " : "FALLO") + "  una palabra con espacios se rechaza y no cambia nada: " + PalabraClave);
+            if (!rechazo) fallos++;
+            PalabraClave = antesOrden;
+            try { File.WriteAllText(Path.Combine(Carpeta, "palabra.txt"), antesOrden); } catch { }
 
             sb.AppendLine(fallos == 0 ? "PRUEBA VOZ OK" : ("PRUEBA VOZ FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-voz.txt"), sb.ToString()); } catch { }
