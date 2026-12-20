@@ -636,8 +636,10 @@ namespace Visor
             fallos += Caso(sb, "con la ventana abierta la frase entra sin repetir la palabra", "abre excel", 0.90, false, true, false, "abre excel", true);
             // Al ejecutar, la ventana se renueva: es lo que deja dar varias ordenes seguidas.
             CerrarVentana();
+            EscuchaSiempre = true;          // la ventana solo tiene sentido con el modo prendido
             VentanaTrasEjecutar();
             bool renovo = VentanaAbierta();
+            EscuchaSiempre = false;
             sb.AppendLine((renovo ? "ok   " : "FALLO") + "  ejecutar una accion reabre la ventana");
             if (!renovo) fallos++;
             CerrarVentana();
