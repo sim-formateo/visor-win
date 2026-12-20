@@ -768,6 +768,18 @@ jobs:
           # dejo tema.txt en "oscuro", se borra: la foto es la del camino que usa la persona.
           $tema = Join-Path $env:LOCALAPPDATA 'Visor\tema.txt'
           if (Test-Path $tema) { Remove-Item $tema -Force }
+          # Primero: Windows da vidrio en esta maquina? La respuesta decide que se le exige
+          # a la foto despues (con vidrio el fondo va negro porque no se pinta nada).
+          $pv = Start-Process -FilePath $agente -ArgumentList '--prueba-vidrio' -PassThru -Wait
+          $fv = Join-Path $env:LOCALAPPDATA 'Visor\prueba-vidrio.txt'
+          if (!(Test-Path $fv)) { throw "el agente no escribio prueba-vidrio.txt: no dijo si hay vidrio" }
+          $linea = (Get-Content $fv -Raw).Trim()
+          Write-Host $linea
+          if ($linea -notmatch 'vidrio=[01]') { throw "la linea del vidrio no dice si quedo prendido: $linea" }
+          if ($linea -notmatch 'marco=-?\d+') { throw "la linea del vidrio no trae el resultado de extender el marco: $linea" }
+          if ($linea -notmatch 'acrilico=-?\d+') { throw "la linea del vidrio no trae el resultado del atributo 38: $linea" }
+          if ($linea -notmatch 'via=(sistema|accent|ninguno)') { throw "la linea del vidrio no dice por que via quedo: $linea" }
+          Copy-Item $fv . -Force
           $p = Start-Process -FilePath $agente -ArgumentList '--prueba-ventana' -PassThru
           if (!$p.WaitForExit(60000)) { try { $p.Kill() } catch {}; throw "el retrato de la ventana se colgo y no dejo foto" }
           $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-ventana.jpg'
@@ -842,8 +854,19 @@ jobs:
           Write-Host "fondo de la ventana: $($fondo.texto) ($pctFondo% de la zona) ; colores distintos: $($colores.Keys.Count)"
           if ($colores.Keys.Count -lt 100) { throw "la foto tiene solo $($colores.Keys.Count) colores distintos: salio vacia o en blanco" }
           if ($pctFondo -gt 85) { throw "el $pctFondo% de la foto es un solo color ($($fondo.texto)): no se dibujo la ventana" }
-          if ($fondo.color.R -lt 200 -or $fondo.color.G -lt 200 -or $fondo.color.B -lt 200) {
-            throw "el fondo de la ventana no es claro: $($fondo.texto) (tiene que ser 200 o mas en cada canal). El tema de omision es el claro."
+          # Con vidrio, el programa NO pinta el fondo: tiene que salir negro, porque lo que
+          # pinte tapa el material de atras. Sin vidrio, el fondo tiene que ser claro.
+          $vidrio = ''
+          if (Test-Path 'prueba-vidrio.txt') { $vidrio = (Get-Content 'prueba-vidrio.txt' -Raw).Trim() }
+          if ($vidrio -match 'vidrio=1') {
+            if ($fondo.color.R -gt 60 -or $fondo.color.G -gt 60 -or $fondo.color.B -gt 60) {
+              throw "hay vidrio y el fondo sale pintado: $($fondo.texto). Algo esta tapando el material de atras."
+            }
+            Write-Host "vidrio activo: el fondo sale negro porque no se pinta nada, como debe ser"
+          } else {
+            if ($fondo.color.R -lt 200 -or $fondo.color.G -lt 200 -or $fondo.color.B -lt 200) {
+              throw "el fondo de la ventana no es claro: $($fondo.texto) (tiene que ser 200 o mas en cada canal). El tema de omision es el claro."
+            }
           }
           # El boton del token, abajo a la izquierda. Fue un bloque cafe (120,73,31) con
           # texto oscuro encima; ahora es claro con el aviso en ambar.
@@ -867,7 +890,7 @@ jobs:
           if ($cx -lt 3.0) { throw "la X de cerrar no se ve: contraste $cx (minimo 3.0 para un icono de interfaz)" }
           $bmp.Dispose()
           @(
-            "fondo de la ventana: $($fondo.texto) (claro, 200 o mas por canal)",
+            "fondo de la ventana: $($fondo.texto) ($(if ($vidrio -match 'vidrio=1') { 'negro, porque hay vidrio y no se pinta nada' } else { 'claro, 200 o mas por canal' }))",
             "boton del token: fondo $($token.texto), texto $($tokenTexto.R),$($tokenTexto.G),$($tokenTexto.B), contraste $ct (minimo 4.5)",
             "X de cerrar: glifo $($equisTexto.R),$($equisTexto.G),$($equisTexto.B) sobre $($equis.texto), contraste $cx (minimo 3.0)"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

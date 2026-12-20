@@ -80,6 +80,7 @@ namespace Visor
             bool probarObjetivo = false;
             string textoObjetivo = "";
             bool ventana = false;
+            bool vidrioPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
             bool pruebaTareas = false;
@@ -137,6 +138,7 @@ namespace Visor
                         }
                     }
                     if (args[i] == "--prueba-ventana") ventana = true;
+                    if (args[i] == "--prueba-vidrio") vidrioPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
@@ -196,6 +198,7 @@ namespace Visor
                 if (selftest) { Environment.Exit(SelfTest()); return; }
                 if (plan) { Environment.Exit(PruebaPlan()); return; }
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
+                if (vidrioPrueba) { Environment.Exit(PruebaVidrio()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
@@ -3623,6 +3626,35 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // retrata el panel con su boton y despues el dialogo, en dos fotos.
         internal static bool NoPedirToken = false;
 
+        // Dice, sin adivinar, si Windows dio el vidrio en esta maquina: la version de
+        // Windows, el resultado de extender el marco, el del atributo 38, el del borde
+        // redondeado y por cual via quedo. En el runner no hay vidrio y tiene que decirlo.
+        static int PruebaVidrio()
+        {
+            try
+            {
+                NoPedirToken = true;
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                W = new Ventana();
+                W.Show();
+                Application.DoEvents();
+                Thread.Sleep(1500);
+                Application.DoEvents();
+                string linea = "vidrio: " + Vidrio.Diagnostico;
+                try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vidrio.txt"), linea + Environment.NewLine); } catch { }
+                try { AnotarConsola(linea); } catch { }
+                Console.Write(linea + Environment.NewLine);
+                W.Close();
+                return 0;
+            }
+            catch (Exception e)
+            {
+                try { Anotar("prueba del vidrio fallo: " + e.Message); } catch { }
+                return 1;
+            }
+        }
+
         static int PruebaVentana()
         {
             try
@@ -6477,14 +6509,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         public static bool Acrilico(IntPtr h)
         {
+            return Acrilico(h, true);
+        }
+
+        public static bool Acrilico(IntPtr h, bool claro)
+        {
             try
             {
                 AccentPolicy ap = new AccentPolicy();
                 ap.AccentState = 4;
                 ap.AccentFlags = 2;
-                // Vidrio CLARO, no oscuro: lo pidio asi ("el Glass sea transparente claro no
-                // obscuro"). El tinte va casi blanco y con menos opacidad que antes.
-                ap.GradientColor = unchecked((int)0xB8F4F7FB);
+                // El tinte sigue al tema: casi blanco en claro y gris azulado en oscuro. El
+                // vidrio puede ser claro u oscuro, pero el texto de encima se elige para
+                // leerse siempre sobre ese tinte.
+                ap.GradientColor = claro ? unchecked((int)0xB8F4F7FB) : unchecked((int)0xCC1E2634);
                 int tam = Marshal.SizeOf(ap);
                 IntPtr mem = Marshal.AllocHGlobal(tam);
                 Marshal.StructureToPtr(ap, mem, false);
@@ -6735,13 +6773,27 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
     }
 
-    // Vidrio real de Windows 11: pide al compositor el fondo translucido con desenfoque
-    // (backdrop acrilico). En Windows 10 el acrilico clasico ya se pide en Overlay.Acrilico.
+    // El vidrio de verdad: Windows pinta el material detras de la ventana y deja pasar
+    // lo de atras desenfocado. Son tres cosas juntas, y si una falla se dice cual:
+    //   1. extender el marco a toda la ventana, si no el material solo sale en el borde
+    //   2. pedir el material con el atributo 38 (acrilico, Windows 11 22H2 o superior)
+    //   3. NO pintar el fondo: lo que el programa pinta queda encima del vidrio y lo tapa
     static class Vidrio
     {
 
         [StructLayout(LayoutKind.Sequential)]
         struct MARGINS { public int Left; public int Right; public int Top; public int Bottom; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct VersionInfo
+        {
+            public int dwOSVersionInfoSize;
+            public int dwMajorVersion;
+            public int dwMinorVersion;
+            public int dwBuildNumber;
+            public int dwPlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szCSDVersion;
+        }
 
         [DllImport("dwmapi.dll")]
         static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref MARGINS m);
@@ -6749,22 +6801,68 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int valor, int tam);
 
+        [DllImport("ntdll.dll")]
+        static extern int RtlGetVersion(ref VersionInfo v);
+
+        // Activo solo cuando Windows acepto el material Y el marco se extendio. Si queda
+        // en false, la ventana va con el tema solido de siempre y el diagnostico dice por que.
+        internal static bool Activo = false;
+        internal static string Diagnostico = "sin probar";
+
         public static bool Sistema(IntPtr h)
+        {
+            int build = Build();
+            int marco = -1, acrilico = -1, esquinas = -1, oscuro = -1;
+            try
+            {
+                MARGINS m = new MARGINS();
+                m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
+                marco = DwmExtendFrameIntoClientArea(h, ref m);
+            }
+            catch { }
+            try
+            {
+                int v = Ventana.TemaClaro ? 0 : 1;   // DWMWA_USE_IMMERSIVE_DARK_MODE
+                oscuro = DwmSetWindowAttribute(h, 20, ref v, sizeof(int));
+            }
+            catch { }
+            try
+            {
+                int v = 3;                           // DWMSBT_TRANSIENTWINDOW (acrilico)
+                acrilico = DwmSetWindowAttribute(h, 38, ref v, sizeof(int));
+            }
+            catch { }
+            try
+            {
+                int v = 2;                           // DWMWCP_ROUND
+                esquinas = DwmSetWindowAttribute(h, 33, ref v, sizeof(int));
+            }
+            catch { }
+            // Con el marco extendido y el material aceptado, el vidrio es el del sistema.
+            bool ok = (marco == 0 && acrilico == 0);
+            string via = "sistema";
+            // En Windows 10 el atributo 38 no existe: ahi queda el acrilico viejo (accents).
+            if (!ok)
+            {
+                ok = Overlay.Acrilico(h, Ventana.TemaClaro);
+                via = ok ? "accent" : "ninguno";
+            }
+            Activo = ok;
+            Diagnostico = "build=" + build + " marco=" + marco + " acrilico=" + acrilico + " esquinas=" + esquinas + " oscuro=" + oscuro + " via=" + via + " vidrio=" + (Activo ? "1" : "0");
+            return Activo;
+        }
+
+        internal static int Build()
         {
             try
             {
-                // Sin extender el marco: al extenderlo Windows pinta negro donde el
-                // compositor no dibuja material, y eso son los bordes negros que se veian.
-                // En Windows 11 el acrilico se aplica a la ventana entera sin extender nada.
-                // En CLARO: con 1 Windows pinta el marco y el fondo en modo oscuro, y eso es
-                // lo que se veia como bordes negros alrededor de la ventana.
-                int oscuro = Ventana.TemaClaro ? 0 : 1;   // DWMWA_USE_IMMERSIVE_DARK_MODE
-                DwmSetWindowAttribute(h, 20, ref oscuro, sizeof(int));
-                int acrilico = 3;                     // DWMSBT_TRANSIENTWINDOW (acrilico)
-                int r = DwmSetWindowAttribute(h, 38, ref acrilico, sizeof(int));
-                return r == 0;
+                VersionInfo v = new VersionInfo();
+                v.dwOSVersionInfoSize = Marshal.SizeOf(typeof(VersionInfo));
+                if (RtlGetVersion(ref v) == 0 && v.dwBuildNumber > 0) return v.dwBuildNumber;
             }
-            catch { return false; }
+            catch { }
+            try { return Environment.OSVersion.Version.Build; } catch { }
+            return 0;
         }
     }
 
@@ -6774,6 +6872,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // El tema claro es el de omision; el oscuro queda como opcion con el boton de tema.
         // Se guarda en tema.txt para que se acuerde entre arranques.
         internal static bool TemaClaro = true;
+
+        // Tinte de los botones. Con vidrio imita el material del sistema (casi blanco en
+        // claro, gris azulado en oscuro); sin vidrio es el tono solido de siempre. Un boton
+        // de WinForms no puede ser translucido de verdad: Windows compone el vidrio detras
+        // de la ventana y lo que el programa pinta queda encima, opaco. Por eso el tinte
+        // imita el material en vez de fingir transparencia.
+        internal static Color Material(bool claro)
+        {
+            if (Vidrio.Activo) return claro ? Color.FromArgb(246, 249, 253) : Color.FromArgb(44, 52, 70);
+            return claro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
+        }
 
         Label titulo, linea, detalle, sesion;
         Button botonToken;
@@ -6804,6 +6913,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             using (GraphicsPath rp = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18)) Region = new Region(rp);
             MouseDown += new MouseEventHandler(ArrastrarVentana);
             Paint += new PaintEventHandler(PintarVentana);
+            // La ventana tiene que existir antes de armar los controles: al crearla se pide
+            // el vidrio, y asi cada boton ya sabe si va con tinte de vidrio o con el tema
+            // solido. Con vidrio el fondo va en negro, que es el color que el compositor
+            // toma como "aqui no pinte nada": por ahi se ve el material de atras.
+            try { IntPtr h = Handle; } catch { }
+            if (Vidrio.Activo) BackColor = Color.Black;
             PonerBandeja();
             // Minimizar manda a la bandeja: la ventana se esconde y queda el icono.
             Resize += new EventHandler(delegate(object o, EventArgs ev)
@@ -6861,7 +6976,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             mini.Size = new Size(34, 28);
             mini.FlatStyle = FlatStyle.Flat;
             mini.FlatAppearance.BorderSize = 0;
-            mini.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
+            mini.BackColor = Material(TemaClaro);
             mini.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 230, 245);
             mini.Font = new Font("Segoe UI Semibold", 11f);
             mini.Cursor = Cursors.Hand;
@@ -6878,7 +6993,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             tema.Size = new Size(34, 28);
             tema.FlatStyle = FlatStyle.Flat;
             tema.FlatAppearance.BorderSize = 0;
-            tema.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
+            tema.BackColor = Material(TemaClaro);
             tema.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 230, 245);
             tema.Font = new Font("Segoe UI Semibold", 11f);
             tema.Cursor = Cursors.Hand;
@@ -6925,7 +7040,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             cerrar.FlatAppearance.BorderSize = 0;
             // Era casi negro (18,25,38) y en pantalla se veia como un bloque negro pegado a
             // los otros botones. Ahora va en el mismo tono que Actualizar.
-            cerrar.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(44, 52, 70);
+            cerrar.BackColor = Material(TemaClaro);
             cerrar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(210, 222, 240);
             cerrar.Font = new Font("Segoe UI Semibold", 9.5f);
             cerrar.Cursor = Cursors.Hand;
@@ -6941,7 +7056,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             actualizar.Size = new Size(140, 34);
             actualizar.FlatStyle = FlatStyle.Flat;
             actualizar.FlatAppearance.BorderSize = 0;
-            actualizar.BackColor = TemaClaro ? Color.FromArgb(214, 222, 234) : Color.FromArgb(44, 52, 70);
+            actualizar.BackColor = Material(TemaClaro);
             actualizar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(230, 238, 250);
             actualizar.Font = new Font("Segoe UI Semibold", 9.5f);
             actualizar.Cursor = Cursors.Hand;
@@ -6978,7 +7093,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             botonModelo.Size = new Size(168, 30);
             botonModelo.FlatStyle = FlatStyle.Flat;
             botonModelo.FlatAppearance.BorderSize = 0;
-            botonModelo.BackColor = TemaClaro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(32, 42, 62);
+            botonModelo.BackColor = Material(TemaClaro);
             botonModelo.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(220, 232, 248);
             botonModelo.Font = new Font("Segoe UI", 8.5f);
             botonModelo.Cursor = Cursors.Hand;
@@ -7054,7 +7169,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             escuchar.Size = new Size(220, 30);
             escuchar.FlatStyle = FlatStyle.Flat;
             escuchar.FlatAppearance.BorderSize = 0;
-            escuchar.BackColor = TemaClaro ? Color.FromArgb(222, 228, 238) : Color.FromArgb(36, 44, 62);
+            escuchar.BackColor = Material(TemaClaro);
             escuchar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244);
             escuchar.Font = new Font("Segoe UI Semibold", 9f);
             escuchar.Cursor = Cursors.Hand;
@@ -7090,6 +7205,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             mover.BringToFront();
 
             detalle.Text = Programa.Equipo + " - " + Programa.Id;
+
+            // Con vidrio, los botones del tono del material llevan un borde de un pixel para
+            // que se vea donde empieza el boton sobre el vidrio (como los de iOS).
+            if (Vidrio.Activo)
+            {
+                int tinte = Material(TemaClaro).ToArgb();
+                foreach (Control c in Controls)
+                {
+                    Button b = c as Button;
+                    if (b == null || b.BackColor.ToArgb() != tinte) continue;
+                    b.FlatAppearance.BorderSize = 1;
+                    b.FlatAppearance.BorderColor = TemaClaro ? Color.FromArgb(198, 208, 224) : Color.FromArgb(98, 110, 132);
+                }
+            }
         }
 
         [DllImport("user32.dll")]
@@ -7106,8 +7235,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { Overlay.Acrilico(Handle); } catch { }
             try { Vidrio.Sistema(Handle); } catch { }
+            try { Programa.Anotar("vidrio: " + Vidrio.Diagnostico); } catch { }
         }
 
         void PintarVentana(object o, PaintEventArgs e)
@@ -7116,14 +7245,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                // Con vidrio no se pinta el fondo: cualquier color tapa el material. Solo va
+                // el borde de un pixel, que es lo que hace que el vidrio se lea como ventana.
+                if (!Vidrio.Activo)
                 {
-                    GraphicsState st = g.Save();
-                    g.SetClip(p);
-                    g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
-                    g.Restore(st);
+                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    {
+                        GraphicsState st = g.Save();
+                        g.SetClip(p);
+                        g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+                        g.Restore(st);
+                    }
                 }
-                using (Pen borde = new Pen(Color.FromArgb(70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(Vidrio.Activo ? 96 : 70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
         }
 
