@@ -980,18 +980,18 @@ namespace Visor
                 bool u1 = UsarAprendida("usa la receta aprendida " + rb.id, "local", false);
                 sb.AppendLine("5.3 sin aprobar no corre: " + u1 + " · aviso: " + UltimoAvisoAprender);
                 if (gm.Length > 0 || !u1 || UltimoAvisoAprender.IndexOf("borrador") < 0) { fallos++; sb.AppendLine("   FALLO: una receta sin aprobar se ejecutó o no avisó"); }
-                bool a1 = AprobarSiLoPide("aprueba la receta " + rb.id, "local", false);
+                bool ap1 = AprobarSiLoPide("aprueba la receta " + rb.id, "local", false);
                 Receta r1 = Recetario.PorId(rb.id);
-                sb.AppendLine("5.4 aprobada para una ejecucion: " + (a1 && r1 != null && r1.aprobada && !r1.aprobadaTareas));
-                if (!(a1 && r1 != null && r1.aprobada && !r1.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: aprobar no dejó la receta aprobada solo para una ejecución"); }
+                sb.AppendLine("5.4 aprobada para una ejecucion: " + (ap1 && r1 != null && r1.aprobada && !r1.aprobadaTareas));
+                if (!(ap1 && r1 != null && r1.aprobada && !r1.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: aprobar no dejó la receta aprobada solo para una ejecución"); }
                 UltimoAvisoAprender = "";
                 bool u2 = UsarAprendida("usa la receta aprendida " + rb.id, "local", true);
                 sb.AppendLine("5.5 en una tarea programada, sin aprobacion aparte no corre: " + u2 + " · aviso: " + UltimoAvisoAprender);
                 if (!u2 || UltimoAvisoAprender.IndexOf("tarea programada") < 0) { fallos++; sb.AppendLine("   FALLO: corrió en una tarea sin su aprobación"); }
-                bool a2 = AprobarSiLoPide("aprueba la receta " + rb.id + " para tareas", "local", false);
+                bool ap2 = AprobarSiLoPide("aprueba la receta " + rb.id + " para tareas", "local", false);
                 Receta r2 = Recetario.PorId(rb.id);
-                sb.AppendLine("5.6 aprobada tambien para tareas: " + (a2 && r2 != null && r2.aprobadaTareas));
-                if (!(a2 && r2 != null && r2.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: la aprobación para tareas no quedó guardada aparte"); }
+                sb.AppendLine("5.6 aprobada tambien para tareas: " + (ap2 && r2 != null && r2.aprobadaTareas));
+                if (!(ap2 && r2 != null && r2.aprobadaTareas)) { fallos++; sb.AppendLine("   FALLO: la aprobación para tareas no quedó guardada aparte"); }
 
                 // 6. Honestidad: un archivo que no es un video no puede terminar en receta.
                 string basura = Path.Combine(Carpeta, "prueba-aprender", "basura.mp4");
