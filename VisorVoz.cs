@@ -528,6 +528,28 @@ namespace Visor
             sb.AppendLine("nivel 0/50/100 -> " + n0.ToString("0.00") + " / " + n50.ToString("0.00") + " / " + n100.ToString("0.00"));
             if (n0 != 0.0 || n50 <= 0.3 || n50 >= 0.75 || n100 != 1.0) { sb.AppendLine("FALLO nivel: la escala no va de 0 a 1 como debe"); fallos++; }
 
+            // El interruptor del modo escucha que va a usar el portal. Con on lo cambia; sin
+            // on solo contesta el estado, para que el portal pueda preguntar sin adivinar.
+            bool antesEscucha = EscuchaSiempre;
+            Dictionary<string, object> oOn = new Dictionary<string, object>();
+            oOn["on"] = true;
+            Escucha(oOn);
+            bool okOn = EscuchaSiempre;
+            sb.AppendLine((okOn ? "ok   " : "FALLO") + "  la orden del portal con on=true prende el modo escucha");
+            if (!okOn) fallos++;
+            Dictionary<string, object> oPreg = new Dictionary<string, object>();
+            Escucha(oPreg);
+            bool okPreg = EscuchaSiempre;
+            sb.AppendLine((okPreg ? "ok   " : "FALLO") + "  sin on no lo cambia, solo contesta el estado (sigue prendido)");
+            if (!okPreg) fallos++;
+            Dictionary<string, object> oOff = new Dictionary<string, object>();
+            oOff["on"] = false;
+            Escucha(oOff);
+            bool okOff = !EscuchaSiempre;
+            sb.AppendLine((okOff ? "ok   " : "FALLO") + "  la orden del portal con on=false lo apaga");
+            if (!okOff) fallos++;
+            EscuchaSiempre = antesEscucha;
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VOZ OK" : ("PRUEBA VOZ FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-voz.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());

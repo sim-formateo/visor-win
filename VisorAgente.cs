@@ -6118,6 +6118,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okSoltado ? "ok   " : "FALLO") + "  despues del soltar, el arrastre queda cerrado");
             if (!okSoltado) fallos++;
 
+            // La prueba de movimiento: aqui no mueve nada (el runner no tiene escritorio
+            // interactivo), pero tiene que devolver un veredicto claro y no reventar.
+            string pm = PruebaDeMovimiento();
+            bool okPm = pm.Contains("prueba de movimiento") && (pm.Contains("NO SE MOVIO") || pm.Contains("SE MOVIO"));
+            sb.AppendLine((okPm ? "ok   " : "FALLO") + "  la prueba de movimiento da veredicto: " + pm);
+            if (!okPm) fallos++;
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
