@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows.Forms;
 
 namespace Visor
 {
@@ -78,6 +79,15 @@ namespace Visor
             string m = motivo == null ? "" : motivo.Trim().Replace("\r", " ").Replace("\n", " ");
             if (m.Length > 120) m = m.Substring(0, 120) + "...";
             return modelo + " · " + ms + " ms · " + tokensEntrada + "+" + tokensSalida + " tokens · " + accion + " · " + m;
+        }
+
+        // Lo que dice el botón del modelo: corto, para que quepa junto al botón del token.
+        internal static string TextoDelModelo(string nombre)
+        {
+            string n = (nombre ?? "").Trim();
+            if (n.Length == 0) n = ModeloDeFabrica;
+            if (n.Length > 20) n = n.Substring(0, 19) + ".";
+            return "Modelo: " + n;
         }
 
         internal static string ModeloElegido()
@@ -478,6 +488,10 @@ namespace Visor
             sb.AppendLine("ok    visión por nombre: qwen2.5vl:3b=" + (VeImagenes("qwen2.5vl:3b") ? "sí" : "no") + " (sin Ollama aquí, decide el nombre)");
             if (!okVe) fallos++;
 
+            bool okTexto = TextoDelModelo("qwen2.5vl:3b") == "Modelo: qwen2.5vl:3b" && TextoDelModelo("").StartsWith("Modelo: ") && TextoDelModelo(new string('a', 40)).Length <= 30;
+            sb.AppendLine((okTexto ? "ok   " : "FALLO") + "  el botón del modelo dice cuál está en uso: " + TextoDelModelo("qwen2.5vl:3b"));
+            if (!okTexto) fallos++;
+
             string inst = InstruccionDelBucle("escribe tolondrón en rojo", 2, 12, "paso 1: abrir Word");
             bool okInst = inst.IndexOf("escribe tolondrón en rojo") > 0 && inst.IndexOf("Una sola acción") > 0 && inst.IndexOf("terminado") > 0;
             sb.AppendLine((okInst ? "ok   " : "FALLO") + "  la instrucción pide una acción y el terminado");
@@ -488,5 +502,19 @@ namespace Visor
             Console.Write(sb.ToString());
             return fallos == 0 ? 0 : 1;
         }
+    }
+
+    // Colores del menú del selector de modelo, para que no salga el gris claro de Windows.
+    class MenuOscuro : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected { get { return Color.FromArgb(46, 60, 86); } }
+        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(46, 60, 86); } }
+        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(46, 60, 86); } }
+        public override Color MenuItemBorder { get { return Color.FromArgb(70, 88, 120); } }
+        public override Color ToolStripDropDownBackground { get { return Color.FromArgb(26, 34, 50); } }
+        public override Color ImageMarginGradientBegin { get { return Color.FromArgb(26, 34, 50); } }
+        public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(26, 34, 50); } }
+        public override Color ImageMarginGradientEnd { get { return Color.FromArgb(26, 34, 50); } }
+        public override Color MenuBorder { get { return Color.FromArgb(70, 88, 120); } }
     }
 }

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.37")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.37")]
+[assembly: System.Reflection.AssemblyVersion("2.3.38")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.38")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1941,6 +1941,30 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (Modo() == "pasos") objetivo = "";
                 if (!string.IsNullOrEmpty(objetivo))
                 {
+                    // Desde 2.3.38 el camino normal es el bucle de visión local: la orden que
+                    // llega del portal se ejecuta mirando la pantalla, una acción por vuelta.
+                    // El plan del portal y las reglas quedan de respaldo, y cuando se usan se
+                    // dice en la bitácora: un respaldo disfrazado de camino normal es un verde
+                    // falso.
+                    string resBucle = "";
+                    bool bucleAnduvo = false;
+                    try
+                    {
+                        resBucle = BucleLocal(objetivo, ModeloElegido(), id, 12);
+                        bucleAnduvo = !(resBucle.StartsWith("el modelo no dio una acción usable") ||
+                                        resBucle.StartsWith("no pude hablar con el modelo local") ||
+                                        resBucle.StartsWith("no pude capturar la pantalla"));
+                    }
+                    catch (Exception e) { resBucle = "el bucle local falló: " + Corto(e.Message); }
+                    if (bucleAnduvo)
+                    {
+                        AnotarConsola("BUCLE " + resBucle);
+                        return;
+                    }
+                    AnotarConsola("BUCLE no pudo: " + resBucle + "; sigo con el respaldo (plan del portal y reglas)");
+                    if (id != "local") Paso(id, 0, 1, "el modelo local no pudo (" + Corto(resBucle) + "): sigo con el respaldo de plan y reglas", "error", false, null);
+                    else AnotarConsola("RESPALDO " + Corto(resBucle));
+
                     // Primero el modelo: elige entre los verbos que existen. Si no puede, o
                     // devuelve algo que el codigo rechaza, se cae a las reglas y se dice.
                     string comoPlan = "";
@@ -5200,7 +5224,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
     {
         Label titulo, linea, detalle, sesion;
         Button botonToken;
-        ComboBox modeloBox;
+        Button botonModelo;
         Label tokenEstado;
         Button boton;
         NotifyIcon bandeja = null;
@@ -5343,44 +5367,59 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             });
             Controls.Add(botonToken);
 
-            // Selector del modelo de visión. Se llena al abrirlo, para no dejar la ventana
-            // esperando a Ollama al arrancar, y lo elegido se recuerda en modelo.txt.
-            modeloBox = new ComboBox();
-            modeloBox.DropDownStyle = ComboBoxStyle.DropDownList;
-            modeloBox.FlatStyle = FlatStyle.Flat;
-            modeloBox.BackColor = Color.FromArgb(26, 34, 50);
-            modeloBox.ForeColor = Color.FromArgb(234, 240, 250);
-            modeloBox.Font = new Font("Segoe UI", 8.5f);
-            modeloBox.Location = new Point(232, 250);
-            modeloBox.Size = new Size(168, 26);
-            modeloBox.Items.Add(Programa.ModeloElegido());
-            modeloBox.SelectedIndex = 0;
-            modeloBox.DropDown += new EventHandler(delegate(object o, EventArgs e)
+            // Selector del modelo de visión: botón del mismo tono que la ventana y un menú
+            // oscuro con los modelos que hay en esta máquina. Antes era un desplegable de
+            // Windows y salía con el fondo claro, desentonando con todo lo demás.
+            botonModelo = new Button();
+            botonModelo.Location = new Point(232, 250);
+            botonModelo.Size = new Size(168, 30);
+            botonModelo.FlatStyle = FlatStyle.Flat;
+            botonModelo.FlatAppearance.BorderSize = 0;
+            botonModelo.BackColor = Color.FromArgb(32, 42, 62);
+            botonModelo.ForeColor = Color.FromArgb(220, 232, 248);
+            botonModelo.Font = new Font("Segoe UI", 8.5f);
+            botonModelo.Cursor = Cursors.Hand;
+            botonModelo.Text = Programa.TextoDelModelo(Programa.ModeloElegido());
+            using (GraphicsPath rm = Overlay.Redondo(new Rectangle(0, 0, botonModelo.Width, botonModelo.Height), 10)) botonModelo.Region = new Region(rm);
+            botonModelo.Click += new EventHandler(delegate(object o, EventArgs e)
             {
                 try
                 {
+                    ContextMenuStrip menu = new ContextMenuStrip();
+                    menu.BackColor = Color.FromArgb(26, 34, 50);
+                    menu.ForeColor = Color.FromArgb(234, 240, 250);
+                    menu.Renderer = new ToolStripProfessionalRenderer(new MenuOscuro());
                     string error;
                     System.Collections.Generic.List<string> ms = Programa.ModelosLocales(out error);
                     string elegido = Programa.ModeloElegido();
-                    modeloBox.Items.Clear();
-                    modeloBox.Items.Add(elegido);
+                    bool puesto = false;
                     for (int i = 0; i < ms.Count; i++)
                     {
-                        string soloNombre = ms[i];
-                        int par = soloNombre.IndexOf(" (");
-                        if (par > 0) soloNombre = soloNombre.Substring(0, par);
-                        if (soloNombre == elegido) continue;
-                        modeloBox.Items.Add(soloNombre);
+                        string solo = ms[i];
+                        int par = solo.IndexOf(" (");
+                        if (par > 0) solo = solo.Substring(0, par);
+                        if (solo == elegido) puesto = true;
+                        string nombre = solo;
+                        ToolStripMenuItem it = new ToolStripMenuItem(solo + (solo == elegido ? "  (en uso)" : ""));
+                        it.Click += new EventHandler(delegate(object oo, EventArgs ee)
+                        {
+                            Programa.GuardarModelo(nombre);
+                            botonModelo.Text = Programa.TextoDelModelo(nombre);
+                        });
+                        menu.Items.Add(it);
                     }
-                    modeloBox.SelectedIndex = 0;
+                    if (!puesto)
+                    {
+                        ToolStripMenuItem it2 = new ToolStripMenuItem(elegido + "  (elegido, no está en la lista)");
+                        it2.Enabled = false;
+                        menu.Items.Add(it2);
+                    }
+                    if (ms.Count == 0) { ToolStripMenuItem it3 = new ToolStripMenuItem(error.Length > 0 ? error : "Ollama no tiene modelos"); it3.Enabled = false; menu.Items.Add(it3); }
+                    menu.Show(botonModelo, new Point(0, botonModelo.Height));
                 }
                 catch { }
             });
-            modeloBox.SelectedIndexChanged += new EventHandler(delegate(object o, EventArgs e)
-            {
-                try { if (modeloBox.SelectedItem != null) Programa.GuardarModelo(modeloBox.SelectedItem.ToString()); } catch { }
-            });
-            Controls.Add(modeloBox);
+            Controls.Add(botonModelo);
 
             tokenEstado = new Label();
             tokenEstado.Font = new Font("Segoe UI", 8f);
