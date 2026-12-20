@@ -623,6 +623,30 @@ jobs:
           Get-ChildItem dist
           if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
 
+      - name: Como quedaba la tarea del agente antes y como queda ahora
+        # En un Windows de verdad, no de memoria: se crean las dos versiones de la tarea
+        # (la de 2.3.49 y la nueva) y se lee el LogonType que deja schtasks en cada una.
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = (Get-Item .\VisorAgente.exe).FullName
+          $u = "$env:USERDOMAIN\$env:USERNAME"
+          Write-Host "usuario de la sesion: $u"
+          schtasks /Create /TN "Visor antes" /TR "`"$exe`"" /SC ONLOGON /RL LIMITED /F | Out-Null
+          $antes = (schtasks /Query /TN "Visor antes" /XML) -join "`n"
+          schtasks /Create /TN "Visor ahora" /TR "`"$exe`"" /SC ONLOGON /RU "$u" /IT /RL LIMITED /F | Out-Null
+          $ahora = (schtasks /Query /TN "Visor ahora" /XML) -join "`n"
+          $mAntes = [regex]::Match($antes, '<LogonType>([^<]+)</LogonType>')
+          $mAhora = [regex]::Match($ahora, '<LogonType>([^<]+)</LogonType>')
+          $tAntes = if ($mAntes.Success) { $mAntes.Groups[1].Value } else { "no lo dice" }
+          $tAhora = if ($mAhora.Success) { $mAhora.Groups[1].Value } else { "no lo dice" }
+          schtasks /Delete /TN "Visor antes" /F | Out-Null
+          schtasks /Delete /TN "Visor ahora" /F | Out-Null
+          Write-Host "LogonType antes (2.3.49): $tAntes"
+          Write-Host "LogonType ahora (2.3.50): $tAhora"
+          "### tarea del agente: LogonType antes=$tAntes ahora=$tAhora" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($tAhora -ne 'InteractiveToken') { throw "la tarea nueva no quedo interactiva: LogonType=$tAhora" }
+
       - name: Instalar el instalador en silencio y comprobar las tareas
         # Encendido otra vez, y ya sin credenciales: la comprobacion sale del registro del
         # propio agente (version, sistema, una sola instancia y la linea "conectado" de esta
@@ -641,6 +665,17 @@ jobs:
           Get-Content $r | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           schtasks /Query /TN "Visor agente" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada por el instalador" }
+          # El 20 dic el clic y el teclado llegaban a su maquina y no se aplicaban. Una de las
+          # dos causas era como queda registrada esta tarea: si no es interactiva, SendInput
+          # escribe en una sesion donde nadie ve la pantalla. Se comprueba, no se supone.
+          $xmlAg = (schtasks /Query /TN "Visor agente" /XML) -join "`n"
+          $mLogon = [regex]::Match($xmlAg, '<LogonType>([^<]+)</LogonType>')
+          if (-not $mLogon.Success) { throw "la tarea Visor agente no dice como inicia sesion" }
+          Write-Host "Visor agente LogonType: $($mLogon.Groups[1].Value)"
+          "### Visor agente LogonType = $($mLogon.Groups[1].Value)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($xmlAg -match 'S4U|ServiceAccount|InteractiveTokenOrPassword') { throw "la tarea Visor agente puede correr sin sesion iniciada: no sirve para inyectar raton y teclado" }
+          if ($mLogon.Groups[1].Value -ne 'InteractiveToken') { throw "la tarea Visor agente no quedo interactiva (LogonType=$($mLogon.Groups[1].Value)): el raton y el teclado se irian a otra sesion" }
+          if ((Get-Content $r -Raw) -notmatch 'corre solo con el usuario en su sesion: si') { throw "el instalador no dejo anotado que la tarea quedo interactiva" }
           schtasks /Query /TN "Visor consola" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada por el instalador" }
           schtasks /Query /TN "Visor consola 2min" /FO LIST

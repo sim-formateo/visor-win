@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.3.49"
+#define MyAppVersion "2.3.50"
 
 [Setup]
 AppName={#MyAppName}
@@ -66,6 +66,19 @@ begin
   if b then Result := 'si' else Result := 'no';
 end;
 
+// El usuario que tiene la sesion abierta. La tarea del agente tiene que ser suya y solo
+// interactiva: si corre sin sesion iniciada, SendInput escribe en una sesion donde nadie
+// ve la pantalla y el clic se pierde sin decir nada. La captura si funciona, porque solo lee.
+function UsuarioDeLaSesion(): String;
+var
+  u, d: String;
+begin
+  u := GetUserNameString();
+  d := GetEnv('USERDOMAIN');
+  if d = '' then d := GetComputerNameString();
+  Result := d + '\' + u;
+end;
+
 function Lanzar(Exe, Args: String; var Codigo: Integer): Boolean;
 begin
   Result := Exec(Exe, Args, '', SW_HIDE, ewWaitUntilTerminated, Codigo);
@@ -73,9 +86,9 @@ end;
 
 procedure RegistrarTareas();
 var
-  Sch, Exe, Args, Mensaje, Ps: String;
+  Sch, Exe, Args, Mensaje, Ps, Usuario, Xml, Texto: String;
   C1, C2, C3: Integer;
-  Lanzo, OkAgente, OkConsola, OkConsola2: Boolean;
+  Lanzo, OkAgente, OkConsola, OkConsola2, Interactiva: Boolean;
 begin
   Informe := 'VISOR ' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':') + #13#10;
   Sch := ExpandConstant('{sys}\schtasks.exe');
@@ -87,9 +100,13 @@ begin
   Lanzo := Lanzar(Sch, '/Delete /TN "Visor agente" /F', C1);
   Anotar('borrar tarea agente: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
 
-  Args := '/Create /TN "Visor agente" /TR "\"' + Exe + '\"" /SC ONLOGON /RL LIMITED /F';
+  // /RU con el usuario de la sesion y /IT: la tarea corre SOLO cuando ese usuario tiene
+  // sesion iniciada, y en su sesion. Antes se creaba sin /RU ni /IT y quedaba a merced de
+  // lo que schtasks pone por defecto.
+  Usuario := UsuarioDeLaSesion();
+  Args := '/Create /TN "Visor agente" /TR "\"' + Exe + '\"" /SC ONLOGON /RU "' + Usuario + '" /IT /RL LIMITED /F';
   Lanzo := Lanzar(Sch, Args, C2);
-  Anotar('crear tarea agente: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C2));
+  Anotar('crear tarea agente para ' + Usuario + ', solo interactiva: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C2));
 
   if Lanzo then
   begin
@@ -99,6 +116,22 @@ begin
   end
   else
     Anotar('no se pudo lanzar schtasks.exe para la tarea del agente');
+
+  // Como quedo de verdad, leido del XML de la tarea. El nombre InteractiveToken no depende
+  // del idioma de Windows; "Modo de inicio de sesion" si.
+  Interactiva := False;
+  Xml := ExpandConstant('{app}\tarea-agente.xml');
+  Lanzar(ExpandConstant('{cmd}'), '/c schtasks /Query /TN "Visor agente" /XML | findstr /C:"LogonType" > "' + Xml + '" 2>&1', C3);
+  Texto := '';
+  if FileExists(Xml) then
+  begin
+    if LoadStringFromFile(Xml, Texto) then
+      Interactiva := Pos('<LogonType>InteractiveToken</LogonType>', Texto) > 0;
+  end;
+  Anotar('la tarea del agente corre solo con el usuario en su sesion: ' + Si(Interactiva) + ' (logon: ' + Trim(Texto) + ')');
+  if not Interactiva then
+    Anotar('OJO: la tarea del agente no quedo interactiva; el raton y el teclado se irian a otra sesion');
+  OkAgente := OkAgente and Interactiva;
 
   Lanzo := Lanzar(Sch, '/Delete /TN "Visor consola" /F', C1);
   Anotar('borrar tarea consola: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C1));
@@ -150,7 +183,7 @@ begin
   begin
     Mensaje := 'El instalador no pudo dejar todo listo:' + #13#10 + #13#10;
     if not OkAgente then
-      Mensaje := Mensaje + '- La tarea de inicio automatico NO quedo registrada. El agente arrancara por el acceso de inicio, que si quedo creado.' + #13#10;
+      Mensaje := Mensaje + '- La tarea de inicio automatico NO quedo registrada como interactiva (solo con tu sesion iniciada). El agente arrancara por el acceso de inicio, que si quedo creado.' + #13#10;
     if not OkConsola then
       Mensaje := Mensaje + '- La tarea de consola por evento NO quedo registrada. Con Escritorio Remoto la captura puede fallar hasta que reconectes.' + #13#10;
     if not OkConsola2 then

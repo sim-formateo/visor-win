@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.49")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.49")]
+[assembly: System.Reflection.AssemblyVersion("2.3.50")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.50")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -250,6 +250,7 @@ namespace Visor
                     string verArchivo = "";
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
+                    AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
                 }
                 catch { }
                 try { RevisarMarca(); } catch { }
@@ -398,19 +399,30 @@ namespace Visor
             {
                 int c1 = Correr("schtasks.exe", "/Delete /TN \"Visor agente\" /F");
                 Escribir("INSTALAR borrar tarea previa codigo " + c1);
-                int c2 = Correr("schtasks.exe", "/Create /TN \"Visor agente\" /TR " + tr + " /SC ONLOGON /RL LIMITED /F");
-                Escribir("INSTALAR crear tarea codigo " + c2);
+                // /RU con el usuario de esta sesion y /IT (solo interactiva). Sin esto la tarea
+                // puede quedar para correr sin sesion iniciada, y entonces SendInput escribe en
+                // una sesion donde nadie ve la pantalla: la captura sigue funcionando porque
+                // solo lee, y el clic se pierde en silencio.
+                string usuario = Environment.UserDomainName + "\\" + Environment.UserName;
+                int c2 = Correr("schtasks.exe", "/Create /TN \"Visor agente\" /TR " + tr + " /SC ONLOGON /RU \"" + usuario + "\" /IT /RL LIMITED /F");
+                Escribir("INSTALAR crear tarea codigo " + c2 + " para " + usuario + " solo interactiva");
                 int c3 = Correr("schtasks.exe", "/Query /TN \"Visor agente\"");
                 Escribir("INSTALAR consultar tarea codigo " + c3);
+                int c4 = -1;
+                string xml = CorrerSalida("schtasks.exe", "/Query /TN \"Visor agente\" /XML", out c4);
+                bool interactiva = xml.IndexOf("<LogonType>InteractiveToken</LogonType>") >= 0;
+                Escribir("INSTALAR la tarea quedo " + (interactiva ? "interactiva: corre solo con el usuario en su sesion"
+                    : "NO interactiva, y entonces el raton y el teclado se van a otra sesion") + " (consulta codigo " + c4 + ")");
+                if (!interactiva) Escribir("INSTALAR XML de la tarea: " + Corto(xml));
                 string tr2 = "\"" + "\\\"" + exe + "\\\" --consola" + "\"";
                 int d1 = Correr("schtasks.exe", "/Delete /TN \"Visor consola\" /F");
                 int d2 = Correr("schtasks.exe", "/Create /TN \"Visor consola\" /TR " + tr2 + " /SC ONEVENT /EC Microsoft-Windows-TerminalServices-LocalSessionManager/Operational /MO *[System[(EventID=24)]] /RU SYSTEM /RL HIGHEST /F");
                 Escribir("INSTALAR crear tarea consola codigo " + d2 + " (borrar previa " + d1 + ")");
                 int d3 = Correr("schtasks.exe", "/Query /TN \"Visor consola\"");
                 Escribir("INSTALAR consultar tarea consola codigo " + d3);
-                if (c2 == 0 && c3 == 0)
+                if (c2 == 0 && c3 == 0 && interactiva)
                 {
-                    File.WriteAllText(res, "tarea de inicio registrada " + DateTime.Now.ToString("s"));
+                    File.WriteAllText(res, "tarea de inicio registrada, solo interactiva " + DateTime.Now.ToString("s"));
                     Escribir("INSTALAR OK");
                 }
                 else
@@ -560,9 +572,16 @@ namespace Visor
                 }
             }
             catch { }
+            try { EnviarLog(linea); } catch { }
+        }
+
+        // Manda una linea a /a/log y espera la respuesta. No se llama desde el hilo de los
+        // eventos: ahi se usa AnotarRemoto, que encola y no frena nada.
+        internal static void EnviarLog(string linea)
+        {
             try
             {
-                string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
+                string cuerpo = CuerpoDeLog(Id, linea);
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Servidor + "/a/log");
                 PonerToken(req);
                 req.Method = "POST";
@@ -576,6 +595,12 @@ namespace Visor
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { r.Close(); }
             }
             catch { }
+        }
+
+        // El cuerpo que espera /a/log. Va aparte para poder probarlo sin red.
+        internal static string CuerpoDeLog(string id, string linea)
+        {
+            return "{\"id\":\"" + Esc(id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
         }
 
         static void Atajo()
@@ -613,6 +638,28 @@ namespace Visor
                 return p.ExitCode;
             }
             catch (Exception e) { Escribir("  no se pudo ejecutar " + exe + ": " + e.Message); return -1; }
+        }
+
+        // Lo mismo que Correr pero devolviendo lo que el programa escribio: para leer el XML
+        // de la tarea registrada y comprobar como quedo de verdad.
+        static string CorrerSalida(string exe, string argumentos, out int codigo)
+        {
+            codigo = -1;
+            try
+            {
+                System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(exe, argumentos);
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                System.Diagnostics.Process p = System.Diagnostics.Process.Start(si);
+                string salida = p.StandardOutput.ReadToEnd();
+                string err = p.StandardError.ReadToEnd();
+                p.WaitForExit(20000);
+                codigo = p.ExitCode;
+                return (salida ?? "") + (err ?? "");
+            }
+            catch (Exception e) { Escribir("  no se pudo ejecutar " + exe + ": " + e.Message); return ""; }
         }
 
         static string LeerId()
@@ -803,7 +850,7 @@ namespace Visor
 
         // ---------- plan: ejecutor de primitivas ----------
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
@@ -823,26 +870,32 @@ namespace Visor
         const uint TECLA_ARRIBA = 2;
         const uint TECLA_UNICODE = 4;
 
-        static void TeclaVirtual(ushort vk, bool arriba)
+        // Devuelve 0 si la tecla se aplico, o el codigo de error de Windows. Antes no
+        // devolvia nada: una tecla que no llegaba no dejaba rastro en ningun lado.
+        static int TeclaVirtual(ushort vk, bool arriba)
         {
             ENTRADA[] a = new ENTRADA[1];
             a[0].type = 1;
             a[0].ki.wVk = vk;
             a[0].ki.dwFlags = arriba ? TECLA_ARRIBA : 0;
-            SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
+            return MandarEntrada(a);
         }
 
-        internal static void TeclearTexto(string texto)
+        // Devuelve 0 si todo el texto se aplico, o el primer codigo de error que aparezca.
+        internal static int TeclearTexto(string texto)
         {
-            if (texto == null) return;
+            if (texto == null) return -1;
+            int fallo = 0;
             for (int i = 0; i < texto.Length; i++)
             {
                 ENTRADA[] a = new ENTRADA[2];
                 a[0].type = 1; a[0].ki.wScan = texto[i]; a[0].ki.dwFlags = TECLA_UNICODE;
                 a[1].type = 1; a[1].ki.wScan = texto[i]; a[1].ki.dwFlags = TECLA_UNICODE | TECLA_ARRIBA;
-                SendInput(2, a, Marshal.SizeOf(typeof(ENTRADA)));
+                int r = MandarEntrada(a);
+                if (r != 0 && fallo == 0) fallo = r;
                 Thread.Sleep(8);
             }
+            return fallo;
         }
 
         static ushort Vk(string k)
@@ -881,6 +934,15 @@ namespace Visor
         internal static string Teclas(string combo)
         {
             if (string.IsNullOrEmpty(combo)) return "sin teclas";
+            TeclasCodigo(combo);
+            return "teclas " + combo;
+        }
+
+        // La misma combinacion, pero devolviendo 0 si Windows acepto todas las teclas o el
+        // codigo del primer fallo. La vista en vivo necesita saber si la tecla llego.
+        internal static int TeclasCodigo(string combo)
+        {
+            if (string.IsNullOrEmpty(combo)) return -1;
             string[] partes = combo.Split('+');
             List<ushort> vks = new List<ushort>();
             for (int i = 0; i < partes.Length; i++)
@@ -893,9 +955,10 @@ namespace Visor
                 if (v == 0) throw new Exception("no conozco la tecla \"" + parte + "\"");
                 vks.Add(v);
             }
-            for (int i = 0; i < vks.Count; i++) TeclaVirtual(vks[i], false);
-            for (int i = vks.Count - 1; i >= 0; i--) TeclaVirtual(vks[i], true);
-            return "teclas " + combo;
+            int codigo = 0;
+            for (int i = 0; i < vks.Count; i++) { int r = TeclaVirtual(vks[i], false); if (codigo == 0) codigo = r; }
+            for (int i = vks.Count - 1; i >= 0; i--) { int r = TeclaVirtual(vks[i], true); if (codigo == 0) codigo = r; }
+            return codigo;
         }
 
         // ---------- cerrar, minimizar, maximizar ----------
@@ -1069,16 +1132,17 @@ namespace Visor
             return "maximicé la ventana al frente" + (titulo.Length > 0 ? " (\"" + titulo + "\")" : "");
         }
 
-        static void Clic(int x, int y)
+        static int Clic(int x, int y)
         {
-            SetCursorPos(x, y);
+            int r = MoverCursor(x, y);
             Thread.Sleep(60);
-            mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+            int r2 = Boton(0x0002, 0);
             Thread.Sleep(60);
-            mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+            int r3 = Boton(0x0004, 0);
+            return r != 0 ? r : (r2 != 0 ? r2 : r3);
         }
 
-        static void Raton(uint banderas, int x, int y)
+        static int Raton(uint banderas, int x, int y)
         {
             Rectangle v = SystemInformation.VirtualScreen;
             ENTRADA e = new ENTRADA();
@@ -1086,13 +1150,12 @@ namespace Visor
             e.mi.dx = (int)((x - v.Left) * 65535L / Math.Max(1, v.Width));
             e.mi.dy = (int)((y - v.Top) * 65535L / Math.Max(1, v.Height));
             e.mi.dwFlags = banderas;
-            ENTRADA[] a = new ENTRADA[] { e };
-            SendInput(1, a, Marshal.SizeOf(typeof(ENTRADA)));
+            return MandarEntrada(new ENTRADA[] { e });
         }
 
-        static void Mover(int x, int y)
+        static int Mover(int x, int y)
         {
-            Raton(0x0001 | 0x8000, x, y);
+            return Raton(0x0001 | 0x8000, x, y);
         }
 
         static void Arrastrar(int x1, int y1, int x2, int y2)
@@ -5201,6 +5264,192 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             finally { bruto.Dispose(); }
         }
 
+        // ---------- saber si la entrada llego de verdad ----------
+        // El 20 dic el clic y el teclado llegaban a la maquina y no se aplicaban, y no habia
+        // una sola linea que dijera por que: lo que devuelve SendInput se tiraba a la basura
+        // y mouse_event ni siquiera devuelve algo. Ahora cada envio se comprueba y cada evento
+        // deja una linea en /a/log: una si se aplico, otra con el codigo si no.
+
+        [DllImport("kernel32.dll")]
+        static extern int WTSGetActiveConsoleSessionId();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetProcessWindowStation();
+        [DllImport("user32.dll")]
+        static extern IntPtr GetThreadDesktop(int hilo);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetUserObjectInformation(IntPtr objeto, int indice, StringBuilder datos, int largo, out int necesarios);
+
+        static string NombreDeObjeto(IntPtr objeto)
+        {
+            if (objeto == IntPtr.Zero) return "?";
+            try
+            {
+                StringBuilder sb = new StringBuilder(512);
+                int nec;
+                if (GetUserObjectInformation(objeto, 2, sb, 1024, out nec)) return sb.ToString();
+            }
+            catch { }
+            return "?";
+        }
+
+        // Donde corre el agente y si esa sesion es la que recibe el raton y el teclado.
+        // La captura funciona aunque corra en otra sesion porque solo lee la pantalla;
+        // SendInput en cambio escribe en la sesion del proceso, y si esa no es la que la
+        // persona esta viendo, el clic se pierde sin decir nada.
+        internal static string DiagnosticoDeSesion()
+        {
+            int sesion = -1;
+            try { sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+            int consola = -1;
+            try { consola = WTSGetActiveConsoleSessionId(); } catch { }
+            string estado = "?";
+            try
+            {
+                IntPtr buf; int bytes;
+                if (WTSQuerySessionInformation(IntPtr.Zero, sesion, 8, out buf, out bytes))
+                {
+                    int v = Marshal.ReadInt32(buf);
+                    WTSFreeMemory(buf);
+                    string[] nombres = new string[] { "Active", "Connected", "ConnectQuery", "Shadow", "Disconnected", "Idle", "Listen", "Reset", "Down", "Init" };
+                    estado = (v >= 0 && v < nombres.Length) ? nombres[v] : ("estado " + v);
+                }
+            }
+            catch { }
+            string estacion = NombreDeObjeto(GetProcessWindowStation());
+            string escritorio = NombreDeObjeto(GetThreadDesktop((int)GetCurrentThreadId()));
+            string deEntrada = "?";
+            bool alcanza = false;
+            try
+            {
+                IntPtr h = OpenInputDesktop(0, false, 0x0001);
+                if (h != IntPtr.Zero) { deEntrada = NombreDeObjeto(h); alcanza = true; CloseDesktop(h); }
+                else deEntrada = "no";
+            }
+            catch { }
+            return "sesion=" + sesion + " consola_activa=" + consola + " estado=" + estado
+                + " estacion=" + estacion + " escritorio=" + escritorio + " escritorio_entrada=" + deEntrada
+                + " entrada_alcanzable=" + (alcanza ? "si" : "no")
+                + ((alcanza && escritorio != deEntrada) ? " OJO:la entrada va a otro escritorio" : "")
+                + " pid=" + System.Diagnostics.Process.GetCurrentProcess().Id
+                + " usuario=" + Environment.UserName;
+        }
+
+        // Que significa el codigo que devolvio Windows. El 5 es el mas probable aqui: acceso
+        // denegado, que es lo que sale cuando el proceso no esta en la sesion o en el
+        // escritorio que recibe la entrada, o cuando la ventana de destino tiene mas
+        // privilegios que el agente.
+        internal static string MotivoDeCodigo(int codigo)
+        {
+            if (codigo == 0) return "aplicado";
+            if (codigo == -1) return "no se pudo mandar (Windows no dio codigo)";
+            if (codigo == -2) return "aplicado a medias (SendInput acepto solo parte)";
+            if (codigo == 5) return "acceso denegado: el agente no esta en la sesion o el escritorio que recibe la entrada, o la ventana de destino tiene mas privilegios";
+            if (codigo == 6) return "identificador invalido";
+            if (codigo == 87) return "parametro invalido";
+            if (codigo == 1400) return "identificador de ventana invalido";
+            return "codigo de Windows " + codigo;
+        }
+
+        // 0 = se aplico. Cualquier otro numero = fallo, con su codigo.
+        internal static int MoverCursor(int x, int y)
+        {
+            Marshal.GetLastWin32Error();
+            if (SetCursorPos(x, y)) return 0;
+            int e = Marshal.GetLastWin32Error();
+            return e == 0 ? -1 : e;
+        }
+
+        // Manda la entrada y comprueba cuantas acepto el sistema. SendInput devuelve cuantas
+        // entradas puso en la cola: si son menos de las que se mandaron, no se aplicaron, y
+        // GetLastError dice por que.
+        internal static int MandarEntrada(ENTRADA[] a)
+        {
+            if (a == null || a.Length == 0) return -1;
+            Marshal.GetLastWin32Error();
+            uint puestas = SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(ENTRADA)));
+            if (puestas == (uint)a.Length) return 0;
+            int e = Marshal.GetLastWin32Error();
+            if (puestas > 0) return e == 0 ? -2 : e;
+            return e == 0 ? -1 : e;
+        }
+
+        // Un boton del raton por SendInput, que si dice si fallo (mouse_event no dice nada).
+        internal static int Boton(uint banderas, uint datos)
+        {
+            ENTRADA e = new ENTRADA();
+            e.type = 0;
+            e.mi.dwFlags = banderas;
+            e.mi.mouseData = datos;
+            return MandarEntrada(new ENTRADA[] { e });
+        }
+
+        // La linea que va a /a/log por cada evento: cual fue, si se aplico y, si no, con que
+        // codigo. El archivo local no sirve: ni el ni el portal pueden leer su maquina.
+        internal static string LineaDeEvento(string tipo, string detalle, int codigo)
+        {
+            string linea = "vivo evento " + tipo + ((detalle != null && detalle.Length > 0) ? " " + detalle : "")
+                + (codigo == 0 ? " APLICADO" : (" FALLO codigo=" + codigo + " (" + MotivoDeCodigo(codigo) + ")"));
+            if (codigo != 0)
+            {
+                int sesion = -1, consola = -1;
+                try { sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+                try { consola = WTSGetActiveConsoleSessionId(); } catch { }
+                linea += " (sesion=" + sesion + " consola_activa=" + consola + ")";
+            }
+            return linea;
+        }
+
+        // ---------- /a/log sin frenar los eventos ----------
+        // Una linea por evento no puede ir por el camino de AnotarConsola, que espera la
+        // respuesta y puede tardar hasta 8 s: frenaria justo la entrada que se quiere medir.
+        // Va una cola y un hilo que la vacia, con tope de ritmo para no gastar la cuota.
+        static readonly object candadoRemoto = new object();
+        static System.Collections.Generic.Queue<string> colaRemota = new System.Collections.Generic.Queue<string>();
+        static Thread hiloRemoto = null;
+        static int descartadasRemoto = 0;
+
+        internal static void AnotarRemoto(string linea)
+        {
+            if (linea == null || linea.Length == 0) return;
+            lock (candadoRemoto)
+            {
+                if (colaRemota.Count >= 200)
+                {
+                    colaRemota.Dequeue();
+                    descartadasRemoto++;
+                }
+                colaRemota.Enqueue(linea);
+                if (hiloRemoto == null)
+                {
+                    hiloRemoto = new Thread(VaciarRemoto);
+                    hiloRemoto.IsBackground = true;
+                    hiloRemoto.Start();
+                }
+            }
+        }
+
+        static void VaciarRemoto()
+        {
+            while (true)
+            {
+                string linea = null;
+                int perdidas = 0;
+                lock (candadoRemoto)
+                {
+                    if (colaRemota.Count > 0)
+                    {
+                        linea = colaRemota.Dequeue();
+                        perdidas = descartadasRemoto;
+                        descartadasRemoto = 0;
+                    }
+                }
+                if (linea == null) { Thread.Sleep(120); continue; }
+                try { if (perdidas > 0) EnviarLog("vivo: se descartaron " + perdidas + " lineas por ir mas rapido que la red"); } catch { }
+                try { EnviarLog(linea); } catch { }
+                Thread.Sleep(200);
+            }
+        }
+
         // Un evento del portal se convierte en raton o teclado de verdad.
         // Las coordenadas llegan normalizadas (0 a 1) sobre la pantalla virtual.
         // Un evento puede llegar con el nombre en ingles o en espanol. Se pasa a un nombre
@@ -5229,6 +5478,43 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try { File.AppendAllText(Path.Combine(Carpeta, "vivo-eventos.txt"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + linea + Environment.NewLine); } catch { }
         }
 
+        // Cada evento discreto (clic, tecla, texto, rueda) deja su linea en /a/log. Los
+        // movimientos van uno por segundo y un resumen cada cinco, mas cualquier fallo en el
+        // acto: a 20 cuadros por segundo una linea por movimiento se comeria la cuota.
+        static long ultimoAvisoMovimiento = 0;
+        static long ultimoResumenMovimiento = 0;
+        static int movimientosAplicados = 0, movimientosFallados = 0;
+
+        internal static void AvisarEvento(string tipo, string detalle, int codigo)
+        {
+            if (tipo != "mover")
+            {
+                AnotarRemoto(LineaDeEvento(tipo, detalle, codigo));
+                return;
+            }
+            if (codigo != 0)
+            {
+                movimientosFallados++;
+                AnotarRemoto(LineaDeEvento(tipo, detalle, codigo));
+                return;
+            }
+            movimientosAplicados++;
+            long ahora = Environment.TickCount;
+            if (ahora - ultimoAvisoMovimiento >= 1000)
+            {
+                ultimoAvisoMovimiento = ahora;
+                AnotarRemoto(LineaDeEvento(tipo, detalle, 0));
+            }
+            if (ahora - ultimoResumenMovimiento >= 5000)
+            {
+                ultimoResumenMovimiento = ahora;
+                AnotarRemoto("vivo movimiento resumen: " + movimientosAplicados + " aplicados y " + movimientosFallados
+                    + " fallidos en los ultimos 5 s");
+                movimientosAplicados = 0;
+                movimientosFallados = 0;
+            }
+        }
+
         static void VivoAplicar(Dictionary<string, object> ev)
         {
             string tipo = TipoDeEvento(Str(ev, "tipo"));
@@ -5249,12 +5535,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // cantidad desde donde esta. El salto a la posicion del toque no le sirve: se le
             // va el cursor y no puede seguir donde iba.
             double dx = VivoNum(ev, "dx", 0), dy = VivoNum(ev, "dy", 0);
-            AnotarEvento("tipo=" + Str(ev, "tipo") + " -> " + tipo + (hay ? (" x=" + px + " y=" + py) : "") +
-                (dx != 0 || dy != 0 ? (" dx=" + dx + " dy=" + dy) : ""));
-            if (tipo != "mover" && tipo != "abajo" && tipo != "arriba" && tipo != "abajo_arriba" && tipo != "doble"
-                && tipo != "arrastrar" && tipo != "soltar" && tipo != "rueda" && tipo != "tecla" && tipo != "texto" && tipo != "clic_der")
+            string detalle = (hay ? ("x=" + px + " y=" + py) : "") + ((dx != 0 || dy != 0) ? (" dx=" + dx + " dy=" + dy) : "");
+            bool conocido = tipo == "mover" || tipo == "abajo" || tipo == "arriba" || tipo == "abajo_arriba"
+                || tipo == "doble" || tipo == "arrastrar" || tipo == "soltar" || tipo == "rueda"
+                || tipo == "tecla" || tipo == "texto" || tipo == "clic_der";
+            AnotarEvento("tipo=" + Str(ev, "tipo") + " -> " + tipo + " " + detalle);
+            if (!conocido)
+            {
+                // Un nombre que no se reconoce se dice, aqui y en el portal: antes se
+                // ignoraba en silencio y el clic se perdia sin dejar rastro.
                 AnotarConsola("vivo: evento que no se aplicar (tipo " + Str(ev, "tipo") + ")");
+                AnotarRemoto("vivo evento tipo=" + Str(ev, "tipo") + " NO RECONOCIDO, no se aplico");
+                return;
+            }
 
+            int codigo = 0;
+            int rm = 0;
             if (tipo == "mover" && (dx != 0 || dy != 0))
             {
                 POINT actual;
@@ -5263,38 +5559,47 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Rectangle vv = SystemInformation.VirtualScreen;
                     int nx2, ny2;
                     PuntoRelativo(actual.X, actual.Y, dx, dy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
-                    Mover(nx2, ny2);
+                    codigo = MoverCursor(nx2, ny2);
+                    detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2 + " dx=" + dx + " dy=" + dy;
                 }
+                else codigo = -1;
             }
             else if (tipo == "mover")
             {
-                if (hay) Mover(px, py);
+                if (hay) codigo = MoverCursor(px, py);
+                else codigo = -1;
             }
             else if (tipo == "abajo")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(15); }
-                mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                codigo = Boton(0x0002, 0);
+                if (codigo == 0) codigo = rm;
             }
             else if (tipo == "arriba")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(15); }
-                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                codigo = Boton(0x0004, 0);
+                if (codigo == 0) codigo = rm;
             }
             else if (tipo == "clic_der")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(25); }
-                mouse_event(0x0008, 0, 0, 0, IntPtr.Zero);
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(25); }
+                codigo = Boton(0x0008, 0);
                 Thread.Sleep(25);
-                mouse_event(0x0010, 0, 0, 0, IntPtr.Zero);
+                int r2 = Boton(0x0010, 0);
+                if (codigo == 0) codigo = r2;
+                if (codigo == 0) codigo = rm;
             }
             else if (tipo == "doble")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(30); }
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(30); }
+                codigo = rm;
                 for (int i = 0; i < 2; i++)
                 {
-                    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                    int r1 = Boton(0x0002, 0);
                     Thread.Sleep(20);
-                    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                    int r2 = Boton(0x0004, 0);
+                    if (codigo == 0) codigo = r1 != 0 ? r1 : r2;
                     Thread.Sleep(60);
                 }
             }
@@ -5308,48 +5613,67 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Rectangle v = SystemInformation.VirtualScreen;
                     int px2 = v.Left + (int)Math.Round(x2 * v.Width);
                     int py2 = v.Top + (int)Math.Round(y2 * v.Height);
-                    Mover(px, py);
+                    codigo = MoverCursor(px, py);
                     Thread.Sleep(40);
-                    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                    int rb = Boton(0x0002, 0);
+                    if (codigo == 0) codigo = rb;
                     Thread.Sleep(60);
                     for (int i = 1; i <= 12; i++)
                     {
-                        Mover(px + (px2 - px) * i / 12, py + (py2 - py) * i / 12);
+                        int rp = MoverCursor(px + (px2 - px) * i / 12, py + (py2 - py) * i / 12);
+                        if (codigo == 0) codigo = rp;
                         Thread.Sleep(15);
                     }
                     Thread.Sleep(60);
-                    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                    int rs = Boton(0x0004, 0);
+                    if (codigo == 0) codigo = rs;
+                    detalle = detalle + " x2=" + px2 + " y2=" + py2;
                 }
+                else codigo = -1;
             }
             else if (tipo == "abajo_arriba")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(20); }
-                mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(20); }
+                codigo = Boton(0x0002, 0);
                 Thread.Sleep(30);
-                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                int r2 = Boton(0x0004, 0);
+                if (codigo == 0) codigo = r2;
+                if (codigo == 0) codigo = rm;
             }
             else if (tipo == "soltar")
             {
-                if (hay) { Mover(px, py); Thread.Sleep(15); }
-                mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                if (hay) { rm = MoverCursor(px, py); Thread.Sleep(15); }
+                codigo = Boton(0x0004, 0);
+                if (codigo == 0) codigo = rm;
             }
             else if (tipo == "rueda")
             {
                 int d = (int)VivoNum(ev, "delta", 0);
-                mouse_event(0x0800, 0, 0, (uint)(d * 120), IntPtr.Zero);
+                codigo = Boton(0x0800, (uint)(d * 120));
             }
             else if (tipo == "tecla")
             {
                 string k = Str(ev, "k").Trim().ToLower();
-                if (k == "borrar") { TeclaVirtual(0x08, false); TeclaVirtual(0x08, true); }
-                else if (k == "win") { TeclaVirtual(0x5B, false); TeclaVirtual(0x5B, true); }
-                else if (k == "enter" || k == "intro" || k == "esc" || k == "tab" || k.IndexOf("+") >= 0) Teclas(k);
-                else if (k.Length == 1) TeclearTexto(k);
+                detalle = "k=" + k;
+                if (k == "borrar") { int r1 = TeclaVirtual(0x08, false); int r2 = TeclaVirtual(0x08, true); codigo = r1 != 0 ? r1 : r2; }
+                else if (k == "win") { int r1 = TeclaVirtual(0x5B, false); int r2 = TeclaVirtual(0x5B, true); codigo = r1 != 0 ? r1 : r2; }
+                else if (k == "enter" || k == "intro" || k == "esc" || k == "tab" || k.IndexOf("+") >= 0)
+                {
+                    try { codigo = TeclasCodigo(k); }
+                    catch (Exception ex) { codigo = -1; detalle = "k=" + k + " " + ex.Message; }
+                }
+                else if (k.Length == 1) codigo = TeclearTexto(k);
+                else codigo = -1;
             }
             else if (tipo == "texto")
             {
-                TeclearTexto(Str(ev, "k"));
+                string t = Str(ev, "k");
+                codigo = TeclearTexto(t);
+                detalle = t.Length + " caracteres";
             }
+
+            AnotarEvento("resultado " + tipo + " codigo=" + codigo + (codigo != 0 ? " (" + MotivoDeCodigo(codigo) + ")" : ""));
+            AvisarEvento(tipo, detalle, codigo);
         }
 
         // Cómo cambia el ritmo según se espere o no la respuesta de cada cuadro. Se simula una
@@ -5481,6 +5805,49 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okRitmo = ritmo.Contains("antes") && ritmo.Contains("ahora") && ritmo.Contains("fps subidos");
             if (!okRitmo) fallos++;
 
+            // Lo que se agrego el 20 dic: cada envio dice si se aplico y, si no, con que codigo.
+            // Antes el valor de SendInput se tiraba y un clic que no llegaba no dejaba rastro.
+            string diag = DiagnosticoDeSesion();
+            bool okDiag = diag.Contains("sesion=") && diag.Contains("consola_activa=") && diag.Contains("escritorio=")
+                && diag.Contains("entrada_alcanzable=") && diag.Contains("pid=");
+            sb.AppendLine((okDiag ? "ok   " : "FALLO") + "  el diagnostico de sesion dice sesion, consola activa, escritorio y si la entrada es alcanzable: " + diag);
+            if (!okDiag) fallos++;
+
+            string lOk = LineaDeEvento("clic", "x=10 y=20", 0);
+            bool okLOk = lOk.Contains("vivo evento clic") && lOk.Contains("APLICADO") && !lOk.Contains("FALLO");
+            sb.AppendLine((okLOk ? "ok   " : "FALLO") + "  un evento aplicado deja su linea: " + lOk);
+            if (!okLOk) fallos++;
+
+            string lMal = LineaDeEvento("tecla", "k=win", 5);
+            bool okLMal = lMal.Contains("FALLO codigo=5") && lMal.Contains("acceso denegado") && lMal.Contains("consola_activa=");
+            sb.AppendLine((okLMal ? "ok   " : "FALLO") + "  un evento que no se aplico deja el codigo y el motivo: " + lMal);
+            if (!okLMal) fallos++;
+
+            bool okMotivo = MotivoDeCodigo(0) == "aplicado" && MotivoDeCodigo(-1).Contains("no se pudo mandar")
+                && MotivoDeCodigo(-2).Contains("a medias") && MotivoDeCodigo(5).Contains("acceso denegado");
+            sb.AppendLine((okMotivo ? "ok   " : "FALLO") + "  los codigos se traducen a algo que se entiende");
+            if (!okMotivo) fallos++;
+
+            bool okNada = MandarEntrada(null) == -1 && MandarEntrada(new ENTRADA[0]) == -1;
+            sb.AppendLine((okNada ? "ok   " : "FALLO") + "  mandar entrada vacia devuelve fallo en vez de decir que si");
+            if (!okNada) fallos++;
+
+            string cuerpo = CuerpoDeLog("pc-1", "dijo \"hola\"");
+            bool okCuerpo = cuerpo == "{\"id\":\"pc-1\",\"linea\":\"dijo \\\"hola\\\"\"}";
+            sb.AppendLine((okCuerpo ? "ok   " : "FALLO") + "  el cuerpo de /a/log lleva el id y la linea escapada: " + cuerpo);
+            if (!okCuerpo) fallos++;
+
+            // Probar el raton de verdad aqui no dice nada bueno ni malo: el runner no tiene
+            // escritorio interactivo. Se informa el codigo y se prueba en su maquina.
+            POINT donde;
+            if (GetCursorPos(out donde))
+            {
+                int rMover = MoverCursor(donde.X, donde.Y);
+                sb.AppendLine((rMover == 0 ? "ok   " : "info ") + "  mover el cursor a donde ya estaba: codigo " + rMover
+                    + " (" + MotivoDeCodigo(rMover) + "). Si aqui falla no es prueba de nada: el runner no tiene escritorio interactivo; se prueba en su maquina");
+            }
+            else sb.AppendLine("info  no pude leer la posicion del cursor: el runner no tiene escritorio interactivo; se prueba en su maquina");
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
@@ -5520,6 +5887,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             Estado("vista en vivo");
             Anotar("vivo: empieza la sala " + sala + " hasta " + hasta + " s, ancho " + ancho);
+            // Donde corre esta instancia y si es la que recibe el raton y el teclado. Va al
+            // portal porque su maquina no se puede leer desde fuera, y sin esto el clic
+            // muerto se diagnostica a ciegas.
+            AnotarConsola("vivo: " + DiagnosticoDeSesion());
+            ultimoAvisoMovimiento = 0;
+            ultimoResumenMovimiento = Environment.TickCount;
+            movimientosAplicados = 0;
+            movimientosFallados = 0;
             int n = 0;
             DateTime fin = DateTime.Now.AddSeconds(hasta);
             // Camino rapido (2.3.45): los cuadros se suben sin esperar respuesta, a su propio
