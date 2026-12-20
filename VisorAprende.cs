@@ -427,6 +427,9 @@ namespace Visor
             hilo.SetApartmentState(ApartmentState.STA);
             hilo.IsBackground = true;
             hilo.Start();
+            // segundos se asigna antes del Join: si el hilo se cuelga, la salida tambien
+            // tiene que llevar un valor.
+            segundos = dur;
             if (!hilo.Join(180000)) { error = "sacar los cuadros se colgó"; return salida; }
             segundos = dur;
             error = err;
