@@ -595,7 +595,7 @@ namespace Visor
             return a + "·" + b.ToLowerInvariant();
         }
 
-        internal static Receta ArmarRecetaAprendida(List<CuadroAprendido> cuadros, string nombre, string video,
+        static Receta ArmarRecetaAprendida(List<CuadroAprendido> cuadros, string nombre, string video,
             string modelo, int total, double segundos, List<string> dudas)
         {
             if (cuadros == null || cuadros.Count == 0) return null;
@@ -656,7 +656,7 @@ namespace Visor
         }
 
         // ---------- 7. Que el portal lo sepa ----------
-        internal static string PublicarAprendida(string orden, Receta r)
+        static string PublicarAprendida(string orden, Receta r)
         {
             if (r == null) return "";
             if (string.IsNullOrEmpty(Servidor)) return "";
@@ -679,7 +679,7 @@ namespace Visor
             }
         }
 
-        internal static Dictionary<string, object> RecetaComoJson(Receta r)
+        static Dictionary<string, object> RecetaComoJson(Receta r)
         {
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["id"] = r.id;
