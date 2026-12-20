@@ -134,6 +134,7 @@ try {
                 if (datos.Length > 3 * 1024 * 1024) { error = "la foto pasa de 3 MB (" + datos.Length + " bytes)"; return false; }
                 string url = Servidor + "/a/camara?maquina=" + Uri.EscapeDataString(Id);
                 System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+                PonerToken(req);
                 req.Method = "POST";
                 req.ContentType = "image/jpeg";
                 req.UserAgent = "Visor/" + Version;

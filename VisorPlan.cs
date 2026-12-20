@@ -382,6 +382,7 @@ namespace Visor
                 ",\"hilo\":" + JsonTexto(hilo) + "}";
             byte[] datos = Encoding.UTF8.GetBytes(cuerpo);
             System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(Servidor + RutaPlanPortal);
+            PonerToken(req);
             req.Method = "POST";
             req.ContentType = "application/json";
             // El portal corta a los 12 s (504); el agente espera 20 s y no más.

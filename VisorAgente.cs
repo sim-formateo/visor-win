@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.31")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.31")]
+[assembly: System.Reflection.AssemblyVersion("2.3.32")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.32")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -99,6 +99,7 @@ namespace Visor
             bool pruebaDiagnosticoGpu = false;
             bool pruebaRapidez = false;
             bool pruebaPlanModelo = false;
+            bool pruebaToken = false;
             bool verInstaladores = false;
             string instalarNombre = "";
             string accionOllama = "";
@@ -145,6 +146,7 @@ namespace Visor
                     if (args[i] == "--prueba-diagnostico-gpu") { pruebaDiagnosticoGpu = true; }
                     if (args[i] == "--prueba-rapidez") { pruebaRapidez = true; }
                     if (args[i] == "--prueba-plan-modelo") { pruebaPlanModelo = true; }
+                    if (args[i] == "--prueba-token") { pruebaToken = true; }
                     if (args[i] == "--instaladores") { verInstaladores = true; }
                     if (args[i] == "--instalar") { if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) instalarNombre = args[i + 1]; }
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
@@ -159,6 +161,7 @@ namespace Visor
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
                 Carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Visor");
                 Directory.CreateDirectory(Carpeta);
+                LeerTokenMaquina();
                 Equipo = Environment.MachineName;
                 Id = LeerId();
                 try { Instancia = System.Diagnostics.Process.GetCurrentProcess().Id.ToString("x4"); } catch { Instancia = "????"; }
@@ -194,6 +197,7 @@ namespace Visor
                 if (pruebaDiagnosticoGpu) { Environment.Exit(PruebaDiagnosticoGpu()); return; }
                 if (pruebaRapidez) { Environment.Exit(PruebaRapidez()); return; }
                 if (pruebaPlanModelo) { Environment.Exit(PruebaPlanModelo()); return; }
+                if (pruebaToken) { Environment.Exit(PruebaToken()); return; }
                 if (verInstaladores) { Environment.Exit(VerInstaladores()); return; }
                 if (instalarNombre.Length > 0) { try { Console.Write(InstalarPrograma(instalarNombre)); Environment.Exit(0); } catch (Exception e) { Console.Error.Write(e.Message); Environment.Exit(1); } }
                 if (recetas) { Environment.Exit(PruebaRecetas(idReceta)); return; }
@@ -528,6 +532,7 @@ namespace Visor
             {
                 string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Servidor + "/a/log");
+                PonerToken(req);
                 req.Method = "POST";
                 req.ContentType = "application/json";
                 req.UserAgent = "Visor/" + Version;
@@ -2109,6 +2114,89 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
 
+
+        // Prueba del token de máquina: se lee del archivo, va en la cabecera de las llamadas
+        // al portal y en ninguna otra, y si falta el agente arranca en modo compatibilidad.
+        internal static int PruebaToken()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            sb.AppendLine("PRUEBA TOKEN " + DateTime.Now.ToString("s"));
+            string f = RutaTokenMaquina();
+            string previo = "";
+            bool habia = false;
+            try { if (File.Exists(f)) { habia = true; previo = File.ReadAllText(f); } } catch { }
+            try
+            {
+                // 1) Sin archivo: modo compatibilidad, sin tronar.
+                try { if (File.Exists(f)) File.Delete(f); } catch { }
+                LeerTokenMaquina();
+                bool okVacio = TokenMaquina.Length == 0;
+                sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  sin archivo el agente sigue y queda en modo compatibilidad");
+                if (!okVacio) fallos++;
+                string consola = "";
+                try
+                {
+                    string fc = Path.Combine(Carpeta, "consola.log");
+                    if (File.Exists(fc))
+                    {
+                        string[] todo = File.ReadAllLines(fc);
+                        int desde = Math.Max(0, todo.Length - 30);
+                        for (int i = desde; i < todo.Length; i++) consola += todo[i] + "\n";
+                    }
+                }
+                catch { }
+                bool okAviso = consola.Contains("sin token, modo compatibilidad");
+                sb.AppendLine((okAviso ? "ok   " : "FALLO") + "  lo dice en la bitácora");
+                if (!okAviso) fallos++;
+
+                // 2) Con archivo: se lee y va en la cabecera, solo al portal.
+                string token = "0123456789abcdef0123456789abcdef01234567";
+                File.WriteAllText(f, token + Environment.NewLine);
+                LeerTokenMaquina();
+                bool okLee = TokenMaquina == token;
+                sb.AppendLine((okLee ? "ok   " : "FALLO") + "  lee los 40 caracteres del archivo");
+                if (!okLee) fallos++;
+
+                System.Net.HttpWebRequest alPortal = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(Servidor + "/a/poll");
+                PonerToken(alPortal);
+                string cabecera = "";
+                try { cabecera = alPortal.Headers["x-visor-token"] ?? ""; } catch { }
+                bool okCabecera = cabecera == token;
+                sb.AppendLine((okCabecera ? "ok   " : "FALLO") + "  manda x-visor-token en las llamadas al portal");
+                if (!okCabecera) fallos++;
+
+                System.Net.HttpWebRequest ajeno = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/sim-formateo/visor-win");
+                PonerToken(ajeno);
+                string cabeceraAjena = "";
+                try { cabeceraAjena = ajeno.Headers["x-visor-token"] ?? ""; } catch { }
+                bool okAjena = cabeceraAjena.Length == 0;
+                sb.AppendLine((okAjena ? "ok   " : "FALLO") + "  no manda el token a otro servidor");
+                if (!okAjena) fallos++;
+
+                // 3) El token no queda escrito en la bitácora.
+                bool noEnLog = !consola.Contains(token);
+                sb.AppendLine((noEnLog ? "ok   " : "FALLO") + "  el token no aparece en la bitácora");
+                if (!noEnLog) fallos++;
+            }
+            catch (Exception e) { sb.AppendLine("FALLO  la prueba del token reviento: " + e.Message); fallos++; }
+            finally
+            {
+                try
+                {
+                    if (habia) File.WriteAllText(f, previo);
+                    else if (File.Exists(f)) File.Delete(f);
+                }
+                catch { }
+                LeerTokenMaquina();
+            }
+
+            sb.AppendLine(fallos == 0 ? "PRUEBA TOKEN OK" : ("PRUEBA TOKEN FALLOS " + fallos));
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-token.txt"), sb.ToString()); } catch { }
+            Console.Write(sb.ToString());
+            return fallos == 0 ? 0 : 1;
+        }
+
         // Prueba de la rapidez: el ritmo de las preguntas al portal, que una orden soltada
         // pare en el siguiente paso, y que los tiempos queden escritos para poder leerlos
         // en la bitacora. Ademas mide de verdad cuanto tarda el portal en contestar.
@@ -3172,6 +3260,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             {
                 string url = Servidor + "/a/cap/" + Uri.EscapeDataString(orden) + ":" + n;
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                PonerToken(req);
                 req.Method = "POST";
                 req.ContentType = "image/jpeg";
                 req.UserAgent = "Visor/" + Version;
@@ -3405,9 +3494,63 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return cs[0];
         }
 
+
+        // ---------- token de la máquina ----------
+        // El portal cerró /a/bitacora y pide un token por máquina en la cabecera x-visor-token.
+        // El token vive en un archivo de la carpeta del Visor, se lee al arrancar y NUNCA va
+        // dentro del exe ni en el repo. Si no está, el agente arranca igual y lo dice: modo
+        // compatibilidad, para no dejar sin latido a una versión vieja.
+        internal static string TokenMaquina = "";
+
+        internal static string RutaTokenMaquina()
+        {
+            try { return Path.Combine(Carpeta, "token-maquina.txt"); } catch { return "token-maquina.txt"; }
+        }
+
+        internal static void LeerTokenMaquina()
+        {
+            TokenMaquina = "";
+            string f = RutaTokenMaquina();
+            try
+            {
+                if (File.Exists(f))
+                {
+                    string t = File.ReadAllText(f).Trim();
+                    int fin = t.IndexOfAny(new char[] { '\r', '\n' });
+                    if (fin >= 0) t = t.Substring(0, fin).Trim();
+                    if (t.Length > 0)
+                    {
+                        TokenMaquina = t.Length > 40 ? t.Substring(0, 40) : t;
+                        if (t.Length != 40) AnotarConsola("token de máquina: el archivo trae " + t.Length + " caracteres y se esperaban 40; lo uso igual");
+                    }
+                }
+            }
+            catch (Exception e) { AnotarConsola("token de máquina: no pude leer el archivo (" + Corto(e.Message) + ")"); }
+
+            if (TokenMaquina.Length == 0)
+            {
+                AnotarConsola("token de máquina: sin token, modo compatibilidad (" + f + ")");
+                AvisoPoner("sin token, modo compatibilidad");
+            }
+            else AnotarConsola("token de máquina: presente, " + TokenMaquina.Length + " caracteres");
+        }
+
+        // La cabecera se pone sola en las llamadas al portal, y en ninguna otra.
+        internal static void PonerToken(HttpWebRequest req)
+        {
+            try
+            {
+                if (req == null || TokenMaquina.Length == 0 || req.RequestUri == null) return;
+                string u = req.RequestUri.ToString();
+                if (u.StartsWith(Servidor, StringComparison.OrdinalIgnoreCase)) req.Headers["x-visor-token"] = TokenMaquina;
+            }
+            catch { }
+        }
+
         static string Post(string url, string json, int timeoutMs)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            PonerToken(req);
             req.Method = "POST";
             req.ContentType = "application/json";
             req.UserAgent = "Visor/" + Version;
@@ -4223,6 +4366,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         static string VivoPost(string url, byte[] datos, int timeoutMs)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            PonerToken(req);
             req.Method = "POST";
             req.ContentType = "image/jpeg";
             req.UserAgent = "Visor/" + Version;

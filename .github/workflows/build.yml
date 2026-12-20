@@ -345,6 +345,18 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "el planificador no impone lo que debe: verbo inventado, verificacion, formato o caida a reglas" }
 
+      - name: Probar el token de la maquina (cabecera al portal y modo compatibilidad)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-token.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-token' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-token.txt" }
+          "### Token de la maquina" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "el token de la maquina no cumple: cabecera al portal, nada a otros servidores o modo compatibilidad" }
+
       - name: Ensenar la lista de instaladores permitidos
         timeout-minutes: 2
         shell: pwsh
