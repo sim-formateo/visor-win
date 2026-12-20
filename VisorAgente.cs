@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.39")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.39")]
+[assembly: System.Reflection.AssemblyVersion("2.3.40")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.40")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4835,6 +4835,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Cierre de la sala: es lo que el portal lee para saber cómo fue el enlace y ajustar
+        // el tamaño del cuadro solo. Los nombres son estos y no se cambian sin avisar:
+        // sala, motivo, cuadros, fps, kb, ancho, calidad.
+        internal static string CierreDeVivo(string sala, string motivo, int cuadros, double fps, long kb, int ancho, int calidad)
+        {
+            string f = fps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"sala\":\"").Append(Esc(sala)).Append("\"");
+            sb.Append(",\"motivo\":\"").Append(Esc(motivo)).Append("\"");
+            sb.Append(",\"cuadros\":").Append(cuadros);
+            sb.Append(",\"fps\":").Append(f);
+            sb.Append(",\"kb\":").Append(kb);
+            sb.Append(",\"ancho\":").Append(ancho);
+            sb.Append(",\"calidad\":").Append(calidad);
+            sb.Append("}");
+            return sb.ToString();
+        }
+
         // Medición del camino de la captura: cuántos cuadros por segundo da esta máquina y
         // cuánto pesa cada uno, con los ajustes que se usan de verdad. Sirve para tener el
         // número antes y después, y para que la CI avise si se degrada.
@@ -4862,6 +4880,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 long kb = cuadros > 0 ? bytes / cuadros / 1024 : 0;
                 sb.AppendLine("ok    " + ancho + "px calidad " + calidad + ": " + fps + " fps de captura, " + w + "x" + h + ", " + kb + " KB por cuadro");
             }
+            string cierre = CierreDeVivo("sala-1", "terminada", 120, 11.4, 57, 1024, 50);
+            bool okCierre = cierre.Contains("\"sala\":\"sala-1\"") && cierre.Contains("\"motivo\":\"terminada\"")
+                && cierre.Contains("\"cuadros\":120") && cierre.Contains("\"fps\":11.4") && cierre.Contains("\"kb\":57")
+                && cierre.Contains("\"ancho\":1024") && cierre.Contains("\"calidad\":50");
+            sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
+            if (!okCierre) fallos++;
+
             sb.AppendLine(fallos == 0 ? "PRUEBA VIVO OK" : ("PRUEBA VIVO FALLOS " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-vivo.txt"), sb.ToString()); } catch { }
             Console.Write(sb.ToString());
@@ -4895,7 +4920,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!HayPantalla())
             {
                 if (id != "local") Paso(id, 1, 1, "No hay pantalla que mostrar: la sesion esta bloqueada o el monitor esta apagado", "error", true, null);
-                try { Post(Servidor + "/a/vivo/fin", "{\"sala\":\"" + Esc(sala) + "\"}", 8000); } catch { }
+                try { Post(Servidor + "/a/vivo/fin", CierreDeVivo(sala, "sin_pantalla", 0, 0, 0, 0, 0), 8000); } catch { }
                 return;
             }
             Estado("vista en vivo");
@@ -4963,12 +4988,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int espera = (int)(objetivoMs - dt);
                 if (espera > 0) Thread.Sleep(espera);
             }
-            try { Post(Servidor + "/a/vivo/fin", "{\"sala\":\"" + Esc(sala) + "\"}", 8000); } catch { }
             Estado("conectado " + DateTime.Now.ToString("HH:mm:ss"));
             double fpsReal = medidos > 0 ? Math.Round(1000.0 * medidos / Math.Max(1, sumaMs), 1) : 0;
             long kbMedio = medidos > 0 ? sumaBytes / medidos / 1024 : 0;
             Anotar("vivo: termina la sala " + sala + " con " + n + " cuadros; " + fpsReal + " fps reales, "
                 + kbMedio + " KB por cuadro, ancho final " + anchoActual + ", calidad final " + calidadActual);
+            try { Post(Servidor + "/a/vivo/fin", CierreDeVivo(sala, "terminada", n, fpsReal, kbMedio, anchoActual, calidadActual), 8000); } catch { }
             if (id != "local") Paso(id, 1, 1, "Vista en vivo cerrada despues de " + n + " cuadros", "ok", true, null);
         }
     }
