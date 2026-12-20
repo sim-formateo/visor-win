@@ -388,13 +388,28 @@ namespace Visor
 
         void AlternarMicro()
         {
-            Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
-            Programa.PrimeraFraseEscucha = Programa.EscuchaSiempre;
-            mic.Text = Programa.EscuchaSiempre ? "Escuchando" : "Micrófono";
-            mic.BackColor = Programa.EscuchaSiempre ? Color.FromArgb(150, 60, 60) : Color.FromArgb(30, 92, 74);
+            Programa.PonerEscucha(!Programa.EscuchaSiempre, "boton de la ventana");
+            RefrescarMicro();
             Estado(Programa.VozActiva
                 ? (Programa.EscuchaSiempre ? "escuchando: di \"Visor ...\"" : "micrófono apagado")
                 : "sin voz: " + (Programa.VozMotivo.Length > 0 ? Programa.VozMotivo : "no hay motor de voz en español"));
+        }
+
+        // Pinta el boton con el estado real. Se llama desde fuera cuando el modo cambia por
+        // otra via (el portal, el menu o el doble toque), para que la ventana nunca diga otra cosa.
+        internal void RefrescarMicro()
+        {
+            try
+            {
+                if (mic == null) return;
+                if (InvokeRequired) { BeginInvoke(new Action(RefrescarMicro)); return; }
+                mic.Text = Programa.EscuchaSiempre ? "Escuchando" : "Micrófono";
+                mic.BackColor = Programa.EscuchaSiempre ? Color.FromArgb(150, 60, 60) : Color.FromArgb(30, 92, 74);
+                estado.Text = Programa.VozActiva
+                    ? (Programa.EscuchaSiempre ? "escuchando: di \"Visor ...\"" : "micrófono apagado (botón Micrófono o menú de la bandeja)")
+                    : "sin voz: " + (Programa.VozMotivo.Length > 0 ? Programa.VozMotivo : "no hay motor de voz en español");
+            }
+            catch { }
         }
 
         public void Estado(string t)

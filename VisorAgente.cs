@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.52")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.52")]
+[assembly: System.Reflection.AssemblyVersion("2.3.53")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.53")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -251,10 +251,12 @@ namespace Visor
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                     AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
-                    AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor());
-                    AnotarConsola(PruebaDeMovimiento());
                 }
                 catch { }
+                // Estas dos van aparte y con su propio try: si alguna fallara, no puede
+                // llevarse por delante la linea de arranque, que es la que dice la version.
+                try { AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor()); } catch { }
+                try { AnotarConsola(PruebaDeMovimiento()); } catch { }
                 try { RevisarMarca(); } catch { }
                 Thread vigiaAct = new Thread(Vigilante);
                 vigiaAct.IsBackground = true;
@@ -3310,11 +3312,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             t.Start();
         }
 
+        // El estado del cursor se repite cada 10 minutos, sin mover nada: asi el dato llega
+        // aunque la linea de arranque se haya perdido al actualizar o al reiniciar.
+        static long ultimoAvisoCursor = 0;
+
+        internal static void RefrescarMicro()
+        {
+            try { if (TareasUI != null && !TareasUI.IsDisposed) TareasUI.RefrescarMicro(); } catch { }
+        }
+
         static void Vigilante()
         {
             Thread.Sleep(45000);
             while (true)
             {
+                try
+                {
+                    if (Environment.TickCount - ultimoAvisoCursor > 600000)
+                    {
+                        ultimoAvisoCursor = Environment.TickCount;
+                        AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor() + " sesion=" + DiagnosticoDeSesion());
+                    }
+                }
+                catch { }
                 try
                 {
                     if (!Ocupado && !Pausado)
@@ -6441,7 +6461,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 AccentPolicy ap = new AccentPolicy();
                 ap.AccentState = 4;
                 ap.AccentFlags = 2;
-                ap.GradientColor = unchecked((int)0xD81A2230);
+                // Vidrio CLARO, no oscuro: lo pidio asi ("el Glass sea transparente claro no
+                // obscuro"). El tinte va casi blanco y con menos opacidad que antes.
+                ap.GradientColor = unchecked((int)0xB8F4F7FB);
                 int tam = Marshal.SizeOf(ap);
                 IntPtr mem = Marshal.AllocHGlobal(tam);
                 Marshal.StructureToPtr(ap, mem, false);
@@ -6542,7 +6564,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 21))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(54, 22, 28, 40))) g.FillPath(fondo, p);
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(40, 246, 249, 252))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
@@ -6550,12 +6572,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     g.FillRectangle(brillo, r);
                     g.Restore(st);
                 }
-                using (Pen borde = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
                 using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 20))
                 using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
                 GraphicsState sv = g.Save();
                 g.SetClip(p);
-                using (LinearGradientBrush abajo = new LinearGradientBrush(new Rectangle(0, s.Height - 18, s.Width, 18), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(52, 0, 0, 0), LinearGradientMode.Vertical))
+                using (LinearGradientBrush abajo = new LinearGradientBrush(new Rectangle(0, s.Height - 18, s.Width, 18), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(30, 60, 72, 92), LinearGradientMode.Vertical))
                     g.FillRectangle(abajo, new Rectangle(0, s.Height - 18, s.Width, 18));
                 g.Restore(sv);
             }
@@ -6586,13 +6608,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (h > alto) h = alto;
                 Rectangle rb = new Rectangle(x, cy - h / 2, 4, h);
                 using (GraphicsPath bp = Redondo(rb, 2))
-                using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(rb.X, rb.Y - 1, rb.Width, rb.Height + 2), Color.FromArgb(250, 255, 255, 255), Color.FromArgb(190, punto.R, punto.G, punto.B), LinearGradientMode.Vertical))
+                // Las barras tambien en tono oscuro: sobre vidrio claro el blanco desaparece.
+                using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(rb.X, rb.Y - 1, rb.Width, rb.Height + 2), Color.FromArgb(245, 16, 122, 92), Color.FromArgb(200, 12, 74, 58), LinearGradientMode.Vertical))
                     g.FillPath(bg, bp);
                 x += 7;
             }
 
             using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+            // Texto oscuro: sobre vidrio claro el blanco no se lee.
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 26, 34, 48)))
             {
                 g.DrawString(Estado, f, b, new PointF(70, s.Height / 2 - 11));
             }
@@ -7196,8 +7220,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 ToolStripMenuItem itemVoz = new ToolStripMenuItem("Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no"));
                 itemVoz.Click += new EventHandler(delegate(object o, EventArgs e)
                 {
-                    Programa.EscuchaSiempre = !Programa.EscuchaSiempre;
-                    Programa.PrimeraFraseEscucha = Programa.EscuchaSiempre;
+                    Programa.PonerEscucha(!Programa.EscuchaSiempre, "menu de la bandeja");
                     itemVoz.Text = "Escuchar siempre: " + (Programa.EscuchaSiempre ? "si" : "no");
                     Programa.Anotar("escucha permanente: " + (Programa.EscuchaSiempre ? "si" : "no"));
                     Programa.AvisoPoner(Programa.EscuchaSiempre ? "escuchando" : "en línea");

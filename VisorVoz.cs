@@ -315,8 +315,7 @@ namespace Visor
                     bool doble = ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
                     if (doble)
                     {
-                        EscuchaSiempre = !EscuchaSiempre;
-                        PrimeraFraseEscucha = EscuchaSiempre;
+                        PonerEscucha(!EscuchaSiempre, "doble toque de Ctrl+Alt+V");
                         ultimoToque = DateTime.MinValue;
                         AnotarConsola("VOZ escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada"));
                         EscribirVoz("escucha permanente " + (EscuchaSiempre ? "prendida" : "apagada"));
@@ -441,6 +440,26 @@ namespace Visor
             h.Start();
         }
 
+        // UN solo camino para el modo escucha: el boton de la ventana, el menu de la bandeja,
+        // el doble toque y la orden del portal pasan todos por aqui. Asi no hay dos caminos
+        // que digan cosas distintas (era el caso: el portal cambiaba el estado y el boton de
+        // la ventana seguia diciendo lo de antes).
+        internal static void PonerEscucha(bool on, string origen)
+        {
+            bool cambio = EscuchaSiempre != on;
+            EscuchaSiempre = on;
+            if (on) PrimeraFraseEscucha = true;
+            AvisoPoner(on ? "escuchando" : "en línea");
+            RefrescarMicro();
+            if (cambio)
+            {
+                string linea = "escucha permanente: " + (on ? "prendida" : "apagada") + " (" + origen + ")";
+                AnotarConsola("VOZ " + linea);
+                AnotarRemoto("VOZ " + linea);
+                EscribirVoz(linea);
+            }
+        }
+
         // Interruptor del modo escucha desde el portal, para que lo pueda prender desde el
         // telefono y no tenga que buscar el boton en la ventana del escritorio. Con "on" lo
         // pone; sin "on" solo contesta como esta, para preguntar sin adivinar.
@@ -453,12 +472,7 @@ namespace Visor
                 try { on = Convert.ToBoolean(v); hayOn = true; }
                 catch { hayOn = false; }
             }
-            if (hayOn && EscuchaSiempre != on)
-            {
-                EscuchaSiempre = on;
-                PrimeraFraseEscucha = on;
-                AvisoPoner(on ? "escuchando" : "en línea");
-            }
+            if (hayOn) PonerEscucha(on, "lo pidio el portal");
             string linea = "escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada")
                 + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
             AnotarConsola("VOZ " + linea);
