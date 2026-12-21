@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.9")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.9")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.5.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -290,6 +290,11 @@ namespace Visor
             try
             {
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
+                // Conexiones al portal. El valor por defecto de .NET es 2 por servidor: con el
+                // sondeo retenido ocupando una, la vista en vivo y los pasos de una orden se
+                // quedaban esperando turno, y los cuadros dejaban de salir mientras corría una
+                // orden (la sala se quedaba en seq=2 durante 106 s). Con holgura no se pisan.
+                ServicePointManager.DefaultConnectionLimit = 24;
                 Carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Visor");
                 Directory.CreateDirectory(Carpeta);
                 // Aqui ya esta Carpeta, asi que las dos rutas de la configuracion se pueden
@@ -2489,7 +2494,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     {
                         // El portal pidió parar y preguntar. No se ejecuta nada y la pregunta
                         // sube tal cual: el modelo local no la pisa.
-                        string preg = "me detengo y te pregunto: " + planPregunta;
+                        string preg = "me detengo y te pregunto: " + planPregunta
+                            + " | Para contestar: dilo por voz (con la palabra \"visor\" delante) o escríbelo en el portal;"
+                            + " si no quieres seguir, di \"cancela\". Mientras no contestes, no se ejecuta nada.";
                         if (id != "local") Paso(id, 1, 1, preg, "error", true, null);
                         else AnotarConsola("PLAN DETENIDO " + preg);
                         return;
@@ -4123,6 +4130,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && ValeTranscribir(0.60, false, 10, out motivoGasto));
 
             string posCursor = PosicionDelCursor();
+            Caso("hay holgura de conexiones al portal (con 2, la vista en vivo se queda sin turno)",
+                ServicePointManager.DefaultConnectionLimit >= 10);
             Caso("la posicion del cursor se puede leer y va en la consulta del portal",
                 posCursor.Length == 0 || (posCursor.Contains(",") && posCursor.Split(',').Length == 2));
             Caso("una orden que empieza con = es formula, y '1+1' sin = no lo es",
@@ -6361,8 +6370,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         static string VivoPost(string url, byte[] datos, int timeoutMs)
         {
+            return VivoPost(url, datos, timeoutMs, -1, -1, false);
+        }
+
+        // La misma subida, pero diciendo donde esta el cursor del equipo tambien en cabeceras
+        // (x-cx, x-cy, x-cur). El portal lee esas cabeceras en cada cuadro; si solo van en la
+        // direccion, su vista las ve como -1 y pinta la flecha en el sitio equivocado.
+        static string VivoPost(string url, byte[] datos, int timeoutMs, int cx, int cy, bool cur)
+        {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             PonerToken(req);
+            try
+            {
+                req.Headers["x-cx"] = cx.ToString();
+                req.Headers["x-cy"] = cy.ToString();
+                req.Headers["x-cur"] = cur ? "1" : "0";
+            }
+            catch { }
             req.Method = "POST";
             req.ContentType = "image/jpeg";
             req.UserAgent = "Visor/" + Version;
@@ -6428,7 +6452,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.Append("&w=").Append(w);
             sb.Append("&h=").Append(h);
             if (rapido) sb.Append("&rapido=1");
-            if (cx >= 0 && cy >= 0) sb.Append("&cx=").Append(cx).Append("&cy=").Append(cy);
+            // Siempre, aunque sea -1: si se omite, el portal no distingue "no lo mandó" de
+            // "no hay cursor" y se queda con su -1 por defecto.
+            sb.Append("&cx=").Append(cx).Append("&cy=").Append(cy);
             if (cur) sb.Append("&cur=1");
             sb.Append("&id=").Append(Uri.EscapeDataString(Id ?? ""));
             return sb.ToString();
@@ -7535,7 +7561,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     try
                     {
                         string urlR = UrlDeCuadro(sala, seq, anchoActual, altoActual, true, cursorCx, cursorCy, cursorCur);
-                        string respR = VivoPost(urlR, j, 20000);
+                        string respR = VivoPost(urlR, j, 20000, cursorCx, cursorCy, cursorCur);
                         Dictionary<string, object> dR = Json(respR);
                         if (dR != null)
                         {

@@ -168,10 +168,23 @@ namespace Visor
             if (h == IntPtr.Zero)
                 throw new Exception("abrí " + a.nombre + " y esperé " + (esperado / 1000) + " s, pero no apareció su ventana. " +
                     "Las ventanas que vi: " + (visto.Length == 0 ? "ninguna" : visto));
+            // La ventana ya apareció: eso es lo que la orden pedía. Leerla por UI Automation
+            // es un extra, y a veces no se deja (Word tarda en exponerse y FromHandle devuelve
+            // null durante un rato). Antes eso se lanzaba como error y convertía un éxito en
+            // "Fallo"; ahora se reintenta un par de segundos y, si no se deja, se sigue con un
+            // aviso en la línea del paso. Solo que NO aparezca es un fallo.
             AutomationElement w = null;
-            try { w = AutomationElement.FromHandle(h); } catch { }
+            DateTime hastaLeer = DateTime.Now.AddSeconds(3);
+            while (w == null && DateTime.Now < hastaLeer)
+            {
+                try { w = AutomationElement.FromHandle(h); } catch { }
+                if (w == null) Thread.Sleep(200);
+            }
             if (w == null)
-                throw new Exception("la ventana de " + a.nombre + " apareció (\"" + titulo + "\") pero no la pude leer");
+            {
+                ultimaVentana = null;
+                return "abrí " + a.nombre + " (\"" + titulo + "\") en " + esperado + " ms; la ventana apareció pero no se dejó leer por UI Automation: el contenido no se puede comprobar";
+            }
             ultimaVentana = w;
             return "abrí " + a.nombre + " (\"" + titulo + "\") en " + esperado + " ms";
         }

@@ -174,6 +174,7 @@ namespace Visor
             sb.AppendLine("6. El texto que hay que escribir va en el campo texto, tal cual debe quedar. Si la orden pide mayúsculas o minúsculas, usa el campo formato y no escribas esas palabras dentro del texto.");
             sb.AppendLine("7. No inventes verbos ni campos. Si la orden no se puede cumplir con estos verbos, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
             sb.AppendLine("8. Nada de planes largos: ocho pasos es el máximo, y una orden normal no pasa de tres.");
+            sb.AppendLine("9. La ventana que está al frente NO es la orden: es solo el sitio donde está el foco. Si la orden no pide tocar esa ventana ni escribir en ella, no la uses. Ejemplo: con Word al frente, la orden \"pon música\" NO se convierte en una acción sobre Word; si no hay verbo para lo que pide la orden, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
             sb.AppendLine();
             sb.AppendLine("Ejemplo 1. Orden: \"Abre Word y escribe hola mundo en mayúsculas\"");
             sb.AppendLine("{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Word\"},{\"tipo\":\"office_escribir\",\"app\":\"Word\",\"texto\":\"hola mundo\",\"formato\":\"mayusculas\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Word\"}],\"porque\":\"abro Word, escribo el texto en mayúsculas y compruebo la ventana\"}");
@@ -182,7 +183,7 @@ namespace Visor
             sb.AppendLine("Ejemplo 3. Orden: \"Abre el Bloc de notas y escribe la lista de la compra\"");
             sb.AppendLine("{\"pasos\":[{\"tipo\":\"abrir\",\"app\":\"Notepad\"},{\"tipo\":\"uia_escribir\",\"texto\":\"lista de la compra\"},{\"tipo\":\"leer_uia\",\"ventana\":\"Notepad\"}],\"porque\":\"abro, escribo y compruebo\"}");
             sb.AppendLine();
-            if (!string.IsNullOrEmpty(pantalla)) sb.AppendLine("Lo que hay en pantalla ahora: " + pantalla);
+            if (!string.IsNullOrEmpty(pantalla)) sb.AppendLine("Contexto, solo para saber dónde está el foco (no es parte de la orden): " + pantalla);
             sb.AppendLine("Orden del usuario: " + orden);
             sb.AppendLine("Responde solo con el JSON.");
             return sb.ToString();
