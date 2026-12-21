@@ -319,6 +319,25 @@ try {
             string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), modo, celda, out error, out ms, out documento, out creada);
             if (leido == null)
                 throw new Exception("no pude escribir en " + programa + " por automatización: " + error);
+            // Si habia una ventana de ese programa abierta y aun asi se creo una instancia nueva,
+            // se dice: significa que no se pudo enganchar a la que estaba (pasa cuando el Visor
+            // corre elevado y el Office del usuario no), y el texto se fue a otro libro o
+            // documento distinto del que el ve.
+            if (creada)
+            {
+                try
+                {
+                    string exeO = ExeDeApp(programa);
+                    bool ventanaAbierta = System.Diagnostics.Process.GetProcessesByName(exeO).Length > 1;
+                    if (ventanaAbierta)
+                    {
+                        ultimoDetalleOffice = (ultimoDetalleOffice.Length > 0 ? ultimoDetalleOffice + "; " : "")
+                            + "habia un " + programa + " abierto y no me pude enganchar a el (el Visor corre elevado y ese Office no): abri una instancia nueva, y el texto quedo ahi";
+                        AnotarRemoto("office: no me pude enganchar al " + programa + " que ya estaba abierto; abri instancia nueva (elevacion)");
+                    }
+                }
+                catch { }
+            }
             // Si lo que se pidio empieza con "=", la celda tiene que haber quedado con FORMULA, no
             // con el texto. Se comprueba aqui y se dice en el paso.
             if (programa == "excel" && EsFormula(texto))
@@ -390,7 +409,9 @@ try {
             if (vistoTexto.Length > 160) vistoTexto = vistoTexto.Substring(0, 160) + "...";
             int palabrasOk = -1;
             ContarPalabrasDeLaVentana(h, out palabrasOk);
-            return "escribí " + texto.Length + " caracteres en " + programa + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
+            return "escribí " + texto.Length + " caracteres en " + programa
+                + (programa == "excel" && UltimaCeldaOffice.Length > 0 ? " en la celda " + UltimaCeldaOffice : "")
+                + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
                 (avisoOffice.Length > 0 ? "; " + avisoOffice : "") +
                 (ultimoDetalleOffice.Length > 0 ? "; " + ultimoDetalleOffice : "") +
                 (enPantallaDeInicio ? "; escribí en la pantalla de inicio de " + programa + ", el documento todavía no tenía nombre" : "") +
