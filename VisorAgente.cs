@@ -6823,6 +6823,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             ultimoErrorEntrada = Marshal.GetLastWin32Error();
             bool fue = LlegoElCursor(x, y, 600);
             pasos = "sendinput=" + (fue ? "si" : "no");
+            // Cuando no llega, se anota tambien lo que contesto Windows: cuantas entradas
+            // acepto y el ultimo error. Sin eso, "sendinput=no" no distingue "no se llamo",
+            // "devolvio 0" y "acepto pero el cursor no se movio".
+            if (!fue) pasos += " codigo=" + codigo + " win32=" + ultimoErrorEntrada;
             return fue ? "sendinput" : "";
         }
 
@@ -7086,7 +7090,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (hay)
             {
                 Rectangle v = PantallaFisica();
-                if (!PosicionDeEvento(nx, ny, anchoActual, altoActual, v, out px, out py)) { px = 0; py = 0; hay = false; }
+                if (!PosicionDeEvento(nx, ny, vivoAnchoCuadro, vivoAltoCuadro, v, out px, out py)) { px = 0; py = 0; hay = false; }
             }
             // Movimiento relativo, tipo touchpad: el dedo avanza y el cursor avanza esa
             // cantidad desde donde esta. El salto a la posicion del toque no le sirve: se le
@@ -7580,6 +7584,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Ciclo de la vista en vivo. Sale cuando el portal dice que ya, cuando
         // se vence el tiempo pedido o cuando la persona pausa el agente.
         static long eventosVivo = 0, eventosPunteroVivo = 0;
+        // Tamano del ultimo cuadro enviado. Lo necesita la conversion de un toque en pixeles:
+        // el evento llega fuera de Vivo(), asi que no puede leer sus locales.
+        static int vivoAnchoCuadro = 0, vivoAltoCuadro = 0;
         static DateTime ultimoResumenVivo = DateTime.MinValue;
 
         static void Vivo(Dictionary<string, object> orden)
@@ -7722,6 +7729,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 // La altura real del cuadro va en la direccion: llegaba en cero porque se
                 // perdio al reescribir el ciclo, y el portal la necesita para pintarlo.
                 altoActual = h;
+                vivoAnchoCuadro = w;
+                vivoAltoCuadro = h;
                 n++;
                 // El cursor real, en la escala del cuadro que se acaba de capturar.
                 POINT pcur;
