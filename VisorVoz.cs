@@ -67,6 +67,40 @@ namespace Visor
         internal static void IniciarVoz()
         {
             LeerPalabraClave();
+            // PRIMERO el motor local: si el modelo esta, las ordenes van por whisper. SAPI queda
+            // de respaldo cuando falta el modelo o no se puede abrir el microfono.
+            if (WhisperListo())
+            {
+                string errorMicro;
+                if (AbrirMicroContinuo(out errorMicro))
+                {
+                    motorActual = "whisper";
+                    VozActiva = true;
+                    VozMotivo = "";
+                    Thread hiloLocal = new Thread(BucleEscuchaLocal);
+                    hiloLocal.IsBackground = true;
+                    hiloLocal.Start();
+                    string lineaLocal = "MOTOR: whisper local modelo=" + ModeloWhisper()
+                        + " binario=" + ExeWhisper() + " palabra=" + PalabraClave
+                        + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " ver=" + Version;
+                    AnotarConsola(lineaLocal);
+                    AnotarRemoto(lineaLocal);
+                    EscribirVoz(lineaLocal);
+                    try
+                    {
+                        gancho = new GanchoTeclado();
+                        gancho.Instalar();
+                        AnotarConsola("VOZ push-to-talk: Ctrl+Alt+V (mantener y soltar)");
+                    }
+                    catch (Exception e) { Anotar("voz: no pude enganchar el teclado: " + e.Message); }
+                    Thread vigiaLocal = new Thread(VigiaNivel);
+                    vigiaLocal.IsBackground = true;
+                    vigiaLocal.Start();
+                    return;
+                }
+                AnotarConsola("MOTOR: whisper no pudo abrir el microfono (" + errorMicro + "); paso a sapi");
+                AnotarRemoto("MOTOR: whisper no pudo abrir el microfono (" + errorMicro + "); paso a sapi");
+            }
             try
             {
                 if (motorVoz != null) return;
@@ -1255,11 +1289,15 @@ namespace Visor
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
             // El motor que se declara es el que se usa, y el atajo vale por bandera o por tecla.
-            bool okMotor = MotorEnUso() == "sapi";
+            // Lo que se declara tiene que ser lo que corre: si hay modelo, whisper; si no, sapi.
+            bool okMotor = MotorEnUso() == (WhisperListo() ? "whisper" : "sapi");
+            bool okVad = EsVoz(0.10) && !EsVoz(0.01) && CortarPorNivel(500, 800) && !CortarPorNivel(100, 800) && !CortarPorNivel(500, 100);
             bool okEmpujando = Empujando(true, false) && Empujando(false, true) && !Empujando(false, false);
             bool okMarca = MarcaDeAhora().Length == 12;
-            sb.AppendLine((okMotor ? "ok   " : "FALLO") + "  el motor que se declara es el que reconoce: " + MotorEnUso());
+            sb.AppendLine((okMotor ? "ok   " : "FALLO") + "  el motor que se declara es el que reconoce: " + MotorEnUso() + (WhisperListo() ? " (con modelo)" : " (sin modelo)"));
             if (!okMotor) fallos++;
+            sb.AppendLine((okVad ? "ok   " : "FALLO") + "  el detector de voz corta por nivel y por silencio, no por tiempo fijo");
+            if (!okVad) fallos++;
             sb.AppendLine((okEmpujando ? "ok   " : "FALLO") + "  el atajo vale por la bandera del gancho o por la tecla apretada");
             if (!okEmpujando) fallos++;
             sb.AppendLine((okMarca ? "ok   " : "FALLO") + "  las lineas de voz llevan hora con milisegundos: " + MarcaDeAhora());

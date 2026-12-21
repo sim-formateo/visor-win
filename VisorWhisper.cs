@@ -409,3 +409,219 @@ namespace Visor
         }
     }
 }
+
+namespace Visor
+{
+    // Escucha local con whisper: toma el audio del microfono, corta las frases por nivel y las
+    // transcribe en la maquina. SAPI queda solo como respaldo si el modelo no esta.
+    static partial class Programa
+    {
+        internal static double PisoDeVoz = 0.05;        // por encima de esto se considera que habla
+        internal static int MsMinimosDeVoz = 400;       // una frase dura al menos esto
+        internal static int MsDeSilencioParaCortar = 700;
+
+        internal static bool EsVoz(double pico)
+        {
+            return pico >= PisoDeVoz;
+        }
+
+        // Cortar por silencio: la frase ya duro lo minimo y lleva un rato callado. Aparte para
+        // poder probarlo sin microfono.
+        internal static bool CortarPorNivel(double durMs, double silencioMs)
+        {
+            return durMs >= MsMinimosDeVoz && silencioMs >= MsDeSilencioParaCortar;
+        }
+
+        // ---------- captura continua ----------
+        static readonly object candadoAudio = new object();
+        static System.Collections.Generic.Queue<byte[]> colaAudio = new System.Collections.Generic.Queue<byte[]>();
+        static IntPtr hMicro = IntPtr.Zero;
+        static WaveInProc procMicro = null;
+        static System.Collections.Generic.List<IntPtr> cabMicro = new System.Collections.Generic.List<IntPtr>();
+        static System.Collections.Generic.List<IntPtr> memMicro = new System.Collections.Generic.List<IntPtr>();
+
+        internal static bool AbrirMicroContinuo(out string error)
+        {
+            error = "";
+            try
+            {
+                if (hMicro != IntPtr.Zero) return true;
+                WAVEFORMATEX wf = new WAVEFORMATEX();
+                wf.wFormatTag = 1;
+                wf.nChannels = 1;
+                wf.nSamplesPerSec = 16000;
+                wf.wBitsPerSample = 16;
+                wf.nBlockAlign = (short)(wf.nChannels * wf.wBitsPerSample / 8);
+                wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+                procMicro = delegate(IntPtr h, int msg, IntPtr inst, IntPtr p1, IntPtr p2)
+                {
+                    try
+                    {
+                        if (msg != 0x3C0) return;
+                        WAVEHDR hdr = (WAVEHDR)Marshal.PtrToStructure(p1, typeof(WAVEHDR));
+                        int n = hdr.dwBytesRecorded;
+                        if (n > 1 && hdr.lpData != IntPtr.Zero)
+                        {
+                            byte[] buf = new byte[n];
+                            Marshal.Copy(hdr.lpData, buf, 0, n);
+                            lock (candadoAudio)
+                            {
+                                colaAudio.Enqueue(buf);
+                                while (colaAudio.Count > 100) colaAudio.Dequeue();
+                            }
+                        }
+                        waveInAddBuffer(h, p1, Marshal.SizeOf(typeof(WAVEHDR)));
+                    }
+                    catch { }
+                };
+                int r = waveInOpen(out hMicro, -1, ref wf, procMicro, IntPtr.Zero, 0x30000);
+                if (r != 0) { hMicro = IntPtr.Zero; error = "no pude abrir el microfono (winmm " + r + ")"; return false; }
+                int tam = 3200;
+                for (int i = 0; i < 8; i++)
+                {
+                    IntPtr mem = Marshal.AllocHGlobal(tam);
+                    memMicro.Add(mem);
+                    WAVEHDR hdr = new WAVEHDR();
+                    hdr.lpData = mem;
+                    hdr.dwBufferLength = tam;
+                    IntPtr ph = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                    Marshal.StructureToPtr(hdr, ph, false);
+                    cabMicro.Add(ph);
+                    waveInPrepareHeader(hMicro, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                    waveInAddBuffer(hMicro, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                }
+                waveInStart(hMicro);
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = Corto(e.Message);
+                return false;
+            }
+        }
+
+        internal static void CerrarMicroContinuo()
+        {
+            try
+            {
+                if (hMicro == IntPtr.Zero) return;
+                try { waveInStop(hMicro); } catch { }
+                try { waveInReset(hMicro); } catch { }
+                for (int i = 0; i < cabMicro.Count; i++) { try { waveInUnprepareHeader(hMicro, cabMicro[i], Marshal.SizeOf(typeof(WAVEHDR))); } catch { } }
+                try { waveInClose(hMicro); } catch { }
+                hMicro = IntPtr.Zero;
+                for (int i = 0; i < cabMicro.Count; i++) { try { Marshal.FreeHGlobal(cabMicro[i]); } catch { } }
+                for (int i = 0; i < memMicro.Count; i++) { try { Marshal.FreeHGlobal(memMicro[i]); } catch { } }
+                cabMicro.Clear();
+                memMicro.Clear();
+            }
+            catch { }
+        }
+
+        static byte[] SacarAudio(int esperaMs)
+        {
+            DateTime fin = DateTime.Now.AddMilliseconds(esperaMs);
+            while (DateTime.Now < fin)
+            {
+                lock (candadoAudio) { if (colaAudio.Count > 0) return colaAudio.Dequeue(); }
+                Thread.Sleep(20);
+            }
+            return null;
+        }
+
+        internal static double PicoDe(byte[] pcm)
+        {
+            double m = 0;
+            if (pcm == null) return 0;
+            for (int i = 0; i + 1 < pcm.Length; i += 2)
+            {
+                short sm = (short)(pcm[i] | (pcm[i + 1] << 8));
+                double a = Math.Abs((double)sm) / 32768.0;
+                if (a > m) m = a;
+            }
+            return m;
+        }
+
+        // El bucle que reemplaza a SAPI cuando whisper esta listo: corta frases por nivel (o por
+        // el atajo) y las manda a transcribir.
+        internal static void BucleEscuchaLocal()
+        {
+            MemoryStream frase = new MemoryStream();
+            bool hablando = false;
+            bool eraAtajo = false;
+            DateTime inicio = DateTime.MinValue, ultimaVoz = DateTime.MinValue;
+            while (true)
+            {
+                try
+                {
+                    byte[] trozo = SacarAudio(250);
+                    if (trozo == null || trozo.Length == 0) { Thread.Sleep(20); continue; }
+                    double pico = PicoDe(trozo);
+                    NivelVoz = pico;
+                    ultimoNivel = DateTime.Now;
+                    bool atajo = Empujando(pttApretado, TeclasDelAtajoApretadas());
+                    bool fuerte = EsVoz(pico) || atajo;
+                    if (fuerte)
+                    {
+                        if (!hablando) { hablando = true; frase.SetLength(0); inicio = DateTime.Now; }
+                        ultimaVoz = DateTime.Now;
+                    }
+                    if (hablando) frase.Write(trozo, 0, trozo.Length);
+                    bool cortar = false;
+                    if (hablando)
+                    {
+                        double dur = (DateTime.Now - inicio).TotalMilliseconds;
+                        double silencio = (DateTime.Now - ultimaVoz).TotalMilliseconds;
+                        // Con el atajo la frase dura lo que la tecla: al soltar, se corta ya.
+                        if (eraAtajo && !atajo) cortar = dur >= 300;
+                        else if (atajo) cortar = false;
+                        else cortar = CortarPorNivel(dur, silencio);
+                    }
+                    eraAtajo = atajo;
+                    if (cortar)
+                    {
+                        hablando = false;
+                        byte[] datos = frase.ToArray();
+                        frase.SetLength(0);
+                        if (datos.Length > 3200) TranscribirFraseLocal(datos);
+                    }
+                }
+                catch (Exception e) { try { Anotar("voz local: fallo el bucle: " + e.Message); } catch { } Thread.Sleep(200); }
+            }
+        }
+
+        // Corta la frase cuando se suelta el atajo: se llama desde ToquePTT(false).
+        internal static void CortarFraseDelAtajo()
+        {
+            // El bucle lo detecta solo al ver la tecla suelta; aqui no hay nada que forzar.
+        }
+
+        static void TranscribirFraseLocal(byte[] pcm)
+        {
+            try
+            {
+                double pico = PicoDe(pcm);
+                if (!PasaNivel(pico))
+                {
+                    string linea = "VOZ " + MarcaDeAhora() + " sin nivel pico=" + pico.ToString("0.00") + " -> no se manda";
+                    EscribirVoz(linea);
+                    AnotarRemoto(linea);
+                    return;
+                }
+                string wav = Path.Combine(Carpeta, "frase.wav");
+                EscribirWav(wav, pcm, 16000, 1, 16);
+                int ms;
+                string error;
+                string texto = Transcribir(wav, out ms, out error);
+                string cabeza = "VOZ " + MarcaDeAhora() + " whisper " + ms + " ms pico=" + pico.ToString("0.00")
+                    + (error.Length > 0 ? (" error=" + error) : "") + " -> \\"" + (texto == null ? "" : texto) + "\\"";
+                EscribirVoz(cabeza);
+                AnotarRemoto(cabeza);
+                if (texto == null || texto.Trim().Length == 0) return;
+                // El texto pasa por la misma puerta que todo lo demas: palabra o atajo.
+                AtenderFrase(texto, 0.90, pico);
+            }
+            catch (Exception e) { try { AnotarRemoto("VOZ whisper: fallo al transcribir: " + Corto(e.Message)); } catch { } }
+        }
+    }
+}
