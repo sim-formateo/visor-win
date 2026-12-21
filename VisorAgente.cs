@@ -3948,7 +3948,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 EsFormula("=1+1") && EsFormula(" =SUMA(1,1)") && !EsFormula("1+1") && !EsFormula(""));
             Caso("el guion de Office pone la celda que se le pide y usa .Formula para las formulas",
                 GuionOffice.Contains("$destino.Formula = $texto") && GuionOffice.Contains("$hoja.Range($celda)")
-                && GuionOffice.Contains("-celda"));
+                && GuionOffice.Contains("[string]$celda"));
 
             string detalleReinicio;
             bool porTarea = ReiniciarPorLaTarea(out detalleReinicio);
