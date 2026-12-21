@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.97")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.97")]
+[assembly: System.Reflection.AssemblyVersion("2.3.98")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.98")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -31,6 +31,42 @@ namespace Visor
     static partial class Programa
     {
         public static string Servidor = "https://portal.14saa1.workers.dev";
+        internal static string OrigenDelServidor = "por defecto (Cloudflare)";
+
+        // Lee visor.config.json, que va junto al ejecutable: {"servidor":"http://127.0.0.1:8787"}.
+        // Si no esta o no se entiende, se queda Cloudflare y se dice en el registro: nunca se
+        // arranca sin saber a donde le habla.
+        internal static void LeerConfigDelServidor()
+        {
+            try
+            {
+                string exe = Application.ExecutablePath;
+                string[] sitios = new string[]
+                {
+                    Path.Combine(Path.GetDirectoryName(exe), "visor.config.json"),
+                    Path.Combine(Carpeta, "visor.config.json")
+                };
+                for (int i = 0; i < sitios.Length; i++)
+                {
+                    if (!File.Exists(sitios[i])) continue;
+                    string txt = File.ReadAllText(sitios[i]);
+                    System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    Dictionary<string, object> d = js.DeserializeObject(txt) as Dictionary<string, object>;
+                    object v;
+                    if (d != null && d.TryGetValue("servidor", out v) && v != null)
+                    {
+                        string u = Convert.ToString(v).Trim().TrimEnd('/');
+                        if (u.StartsWith("http"))
+                        {
+                            Servidor = u;
+                            OrigenDelServidor = sitios[i];
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
         public static string Carpeta;
         public static string Id;
         public static string Equipo;
@@ -189,6 +225,10 @@ namespace Visor
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
                     if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
                 }
+                // El servidor tambien puede venir de un archivo junto al ejecutable, para
+                // cambiar de portal (local o Cloudflare) sin compilar otra version. El
+                // argumento de la linea de comandos manda sobre el archivo.
+                LeerConfigDelServidor();
             }
 
             try
@@ -287,6 +327,7 @@ namespace Visor
                     string rutaExe = "";
                     string verArchivo = "";
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
+                    AnotarConsola("servidor: " + Servidor + " (" + OrigenDelServidor + ")");
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                     AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
                 }
@@ -3941,6 +3982,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 guion.Contains("if errorlevel 1 start \"\" \"C:\\Visor\\VisorAgente.exe\""));
             // Office: la celda que pide la orden y la formula de verdad. Sin Office instalado no se
             // puede escribir, pero si comprobar que el guion hace lo que tiene que hacer.
+            // El servidor se puede cambiar con un archivo, sin compilar otra version.
+            Servidor = "https://portal.14saa1.workers.dev"; OrigenDelServidor = "por defecto (Cloudflare)";
+            string cfg = Path.Combine(Carpeta, "visor.config.json");
+            try
+            {
+                File.WriteAllText(cfg, "{\"servidor\":\"http://127.0.0.1:8787\"}");
+                LeerConfigDelServidor();
+                Caso("el servidor se lee de visor.config.json sin compilar otra version", Servidor == "http://127.0.0.1:8787");
+                File.WriteAllText(cfg, "{\"servidor\":\"lo que sea\"}");
+                Servidor = "https://portal.14saa1.workers.dev";
+                LeerConfigDelServidor();
+                Caso("un archivo sin direccion http no cambia el servidor (sigue Cloudflare)", Servidor == "https://portal.14saa1.workers.dev");
+            }
+            catch (Exception e) { Escribir("no pude probar la configuracion del servidor: " + e.Message); }
+            finally { try { File.Delete(cfg); } catch { } Servidor = "https://portal.14saa1.workers.dev"; }
+
             string posCursor = PosicionDelCursor();
             Caso("la posicion del cursor se puede leer y va en la consulta del portal",
                 posCursor.Length == 0 || (posCursor.Contains(",") && posCursor.Split(',').Length == 2));
