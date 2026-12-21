@@ -4363,7 +4363,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (jpg != null) Subir("prueba", 4, jpg);
             try { if (v != null) { v.Close(); v.Dispose(); } } catch { }
             try { if (fondoColor != null) { fondoColor.Close(); fondoColor.Dispose(); } } catch { }
-            bool bien = (mio != frente) && noActiva && clicsPasan;
+            // La regla cambio en la 2.6.0: antes se exigia que los clics PASARAN (la ventana no
+            // recibia ninguno) y por eso el punto no hacia nada. Ahora se exige lo contrario:
+            // que no robe el foco y que SI reciba el clic del punto.
+            bool bien = (mio != frente) && noActiva && !clicsPasan;
             try { File.AppendAllText(Path.Combine(Carpeta, "overlay.txt"), (bien ? "OVERLAY OK" : "OVERLAY FALLO") + Environment.NewLine); } catch { }
             Escribir(bien ? "OVERLAY OK" : "OVERLAY FALLO");
             return bien ? 0 : 1;
