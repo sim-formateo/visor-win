@@ -1205,11 +1205,16 @@ namespace Visor
             // ni aunque se acabe de decir la palabra en la frase anterior.
             CerrarVentana();
             fallos += Caso(sb, "solo la palabra no manda nada al modelo", "visor", 0.90, false, true, true, "", false);
-            fallos += Caso(sb, "despues de la palabra, la tele NO entra: se exige la palabra en la misma frase", "abre excel", 0.90, false, true, false, "", false);
+            // Estas dos son con la ventana CERRADA: asi se comprueba que la puerta sigue siendo
+            // la palabra. Con la ventana abierta lo que manda son las guardas, y eso se prueba
+            // mas abajo, en su propio bloque.
+            CerrarVentana();
+            fallos += Caso(sb, "con la ventana cerrada, despues de la palabra, la tele NO entra", "abre excel", 0.90, false, true, false, "", false);
             fallos += Caso(sb, "ni con la tele hablando en voz alta entra sin la palabra", "el partido empieza a las ocho", 0.95, false, true, false, "", false);
             // El atajo de punta a punta: la bandera que pone el gancho del teclado y la misma
             // funcion que atiende lo que oye el motor. Antes se probaba solo la tabla de
             // decision, y el defecto ("cambia el boton pero no lo hace") cabia entre las dos.
+            CerrarVentana();
             bool sinEjecutarAntes = SinEjecutar;
             bool pttAntes = pttApretado;
             SinEjecutar = true;

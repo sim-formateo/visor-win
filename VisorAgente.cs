@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.84")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.84")]
+[assembly: System.Reflection.AssemblyVersion("2.3.85")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.85")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4614,14 +4614,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     extra += " soltar_recorte(" + recorte + ")=" + (v3.Length == 0 ? "no" : "si");
                     if (v3.Length > 0) { via = "soltar el recorte"; codigo = c3; pasos = p3; }
                 }
-                if (via.Length == 0 && EngancharseAlEscritorioDeEntrada())
-                {
-                    int c4;
-                    string p4;
-                    string v4 = MoverComprobado(objetivoX, objetivoY, out c4, out p4);
-                    extra += " escritorio_entrada=" + (v4.Length == 0 ? "no" : "si");
-                    if (v4.Length > 0) { via = "enganchado al escritorio de entrada"; codigo = c4; pasos = p4; }
-                }
+                // Aqui estaba el enganche al escritorio de entrada con SetThreadDesktop. Se
+                // quito: en su maquina ato el hilo principal al escritorio de entrada antes de
+                // crear la ventana y el Visor arranco sin ventana visible, mudo, con el candado
+                // de instancia unica impidiendo abrirlo otra vez (2.3.83, 22:04).
             }
             Thread.Sleep(150);
             POINT quedo;
@@ -6099,46 +6095,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { return ""; }
         }
 
-        // Enganchar este hilo al escritorio que de verdad recibe la entrada. Si el hilo esta
-        // en otro escritorio, se manda la entrada a uno que nadie ve y todo contesta 0.
-        static bool EngancharseAlEscritorioDeEntrada()
-        {
-            try
-            {
-                IntPtr d = OpenInputDesktop(0, false, 0x0100 | 0x0080 | 0x0040);
-                if (d == IntPtr.Zero) return false;
-                bool ok = SetThreadDesktop(d);
-                if (!ok) { try { CloseDesktop(d); } catch { } }
-                return ok;
-            }
-            catch { return false; }
-        }
-
-        // Todas las sesiones con su estado y su usuario. Si salen dos con el mismo usuario, una
-        // es la que ve la persona por escritorio remoto y la otra es donde corre el agente: la
-        // entrada se manda a la que nadie ve y todas las vias contestan codigo 0.
-        internal static string ResumenDeSesiones()
-        {
-            try
-            {
-                IntPtr info;
-                int cuenta;
-                if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta)) return "?";
-                int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < cuenta; i++)
-                {
-                    WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * tam), typeof(WTS_SESSION_INFO));
-                    if (si.SessionId == 0) continue;
-                    if (sb.Length > 0) sb.Append(" ");
-                    sb.Append(si.SessionId).Append("=").Append(NombreEstado(si.State)).Append("(").Append(UsuarioDeSesion(si.SessionId)).Append(")");
-                }
-                WTSFreeMemory(info);
-                return sb.Length == 0 ? "ninguna" : sb.ToString();
-            }
-            catch { return "?"; }
-        }
-
         // Una linea con todo lo que puede impedir que la entrada llegue, para que la causa se
         // lea en el registro del portal sin adivinar desde fuera.
         internal static string CausaDeNoMovimiento()
@@ -6159,13 +6115,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             string entrada = NombreDelEscritorioDeEntrada(out alcanzable);
             string fisico = "?";
             try { POINT fis; if (GetPhysicalCursorPos(out fis)) fisico = fis.X + "," + fis.Y; } catch { }
-            return "recorte=" + (recorte.Length == 0 ? "no" : recorte)
-                + " sesion=" + sesion + "/" + EstadoDeConexion() + " consola=" + consola
-                + " entrada=" + entrada + (alcanzable ? "" : " (no alcanzable)")
+            // Corta y en orden de importancia: el portal corta la linea a 150 letras y lo que
+            // primero se pierde es lo de mas atras, asi que lo que decide va adelante.
+            return "sesion=" + sesion + "/" + EstadoDeConexion() + " consola=" + consola
+                + " entrada=" + entrada + (alcanzable ? "" : "(no alcanzable)")
                 + " remota=" + (remota == 1 ? "si" : "no")
-                + " sesion_del_frente=" + sesionFrente
                 + " sesiones=" + ResumenDeSesiones()
-                + " fisico=" + fisico;
+                + " recorte=" + (recorte.Length == 0 ? "no" : recorte);
         }
 
         // Espera a que el cursor llegue al punto: el movimiento no es instantaneo, y leer
