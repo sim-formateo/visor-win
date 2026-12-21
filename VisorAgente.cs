@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.79")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.79")]
+[assembly: System.Reflection.AssemblyVersion("2.3.80")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.80")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3699,9 +3699,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             string causa = CausaDeNoMovimiento();
             Escribir("causa medida en este runner: " + causa);
-            Caso("la causa trae recorte, sesion, remota y sesion del frente",
+            Caso("la causa trae recorte, sesion, remota, sesion del frente y el resumen de sesiones",
                 causa.IndexOf("recorte=") >= 0 && causa.IndexOf("sesion=") >= 0
-                && causa.IndexOf("remota=") >= 0 && causa.IndexOf("sesion_del_frente=") >= 0);
+                && causa.IndexOf("remota=") >= 0 && causa.IndexOf("sesion_del_frente=") >= 0
+                && causa.IndexOf("sesiones=") >= 0);
             Caso("el recorte del cursor se puede leer (vacio o un rectangulo de cuatro numeros)",
                 RecorteDelCursor() == "" || RecorteDelCursor().Split(',').Length == 4);
             Caso("un punto imposible no cuenta como que el cursor esta ahi", !CursorEn(-99999, -99999));
@@ -6083,6 +6084,31 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { return false; }
         }
 
+        // Todas las sesiones con su estado y su usuario. Si salen dos con el mismo usuario, una
+        // es la que ve la persona por escritorio remoto y la otra es donde corre el agente: la
+        // entrada se manda a la que nadie ve y todas las vias contestan codigo 0.
+        internal static string ResumenDeSesiones()
+        {
+            try
+            {
+                IntPtr info;
+                int cuenta;
+                if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta)) return "?";
+                int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < cuenta; i++)
+                {
+                    WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * tam), typeof(WTS_SESSION_INFO));
+                    if (si.SessionId == 0) continue;
+                    if (sb.Length > 0) sb.Append(" ");
+                    sb.Append(si.SessionId).Append("=").Append(NombreEstado(si.State)).Append("(").Append(UsuarioDeSesion(si.SessionId)).Append(")");
+                }
+                WTSFreeMemory(info);
+                return sb.Length == 0 ? "ninguna" : sb.ToString();
+            }
+            catch { return "?"; }
+        }
+
         // Una linea con todo lo que puede impedir que la entrada llegue, para que la causa se
         // lea en el registro del portal sin adivinar desde fuera.
         internal static string CausaDeNoMovimiento()
@@ -6108,6 +6134,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + " entrada=" + entrada + (alcanzable ? "" : " (no alcanzable)")
                 + " remota=" + (remota == 1 ? "si" : "no")
                 + " sesion_del_frente=" + sesionFrente
+                + " sesiones=" + ResumenDeSesiones()
                 + " fisico=" + fisico;
         }
 
