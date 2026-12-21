@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.7.0")]
+[assembly: System.Reflection.AssemblyVersion("2.7.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2.7.1")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -457,6 +457,8 @@ namespace Visor
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
+                // El VNC local se mira en segundo plano: si no esta, se dice y no pasa nada mas.
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { InformarVnc(true); }); } catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
@@ -1175,6 +1177,88 @@ namespace Visor
             if (s == null) return "";
             if (s.Length > 120) return s.Substring(0, 120);
             return s;
+        }
+
+        // ---------- VNC local (servicio) ----------
+        // El control remoto por VNC va por un servidor de terceros que corre como SERVICIO: es
+        // la unica via que puede inyectar entrada con mas privilegios que este proceso, porque
+        // aqui SendInput, SetCursorPos y mouse_event contestan que si y el cursor no se mueve.
+        // El agente NO depende de el: solo lo mira y lo dice.
+
+        internal static string RutaPasswordVnc()
+        {
+            try { return Path.Combine(Carpeta, "vnc-password.txt"); } catch { return "vnc-password.txt"; }
+        }
+
+        // Contraseña de 8 caracteres (el maximo que admite VNC) para el servidor local. Se
+        // genera una vez y se guarda; no se manda a ningun sitio ni se escribe en la bitacora.
+        internal static string AsegurarPasswordVnc()
+        {
+            string f = RutaPasswordVnc();
+            try
+            {
+                if (File.Exists(f))
+                {
+                    string ya = File.ReadAllText(f).Trim();
+                    if (ya.Length >= 6 && ya.Length <= 8) return ya;
+                }
+            }
+            catch { }
+            try
+            {
+                const string abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+                Random r = new Random(Guid.NewGuid().GetHashCode());
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < 8; i++) sb.Append(abc[r.Next(abc.Length)]);
+                string p = sb.ToString();
+                File.WriteAllText(f, p + Environment.NewLine);
+                AnotarConsola("vnc: genere la contrasena local y la guarde en " + f + " (el servidor tiene que usar la misma)");
+                return p;
+            }
+            catch { return ""; }
+        }
+
+        // Se puede conectar al puerto del VNC local. Es la senal de que el servicio esta vivo.
+        internal static bool PuertoVncEscucha()
+        {
+            try
+            {
+                using (System.Net.Sockets.TcpClient c = new System.Net.Sockets.TcpClient())
+                {
+                    IAsyncResult ar = c.BeginConnect("127.0.0.1", 5900, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(700)) return false;
+                    c.EndConnect(ar);
+                    return c.Connected;
+                }
+            }
+            catch { return false; }
+        }
+
+        internal static bool ProcesoVncVivo()
+        {
+            try { return System.Diagnostics.Process.GetProcessesByName("tvnserver").Length > 0; } catch { return false; }
+        }
+
+        // Una linea legible: si el servicio esta, si escucha y si hay contrasena. Va al
+        // registro, a la bitacora y a la pantalla. Nunca lanza.
+        internal static string EstadoDelVnc(bool generarPassword)
+        {
+            string escucha = "no", proceso = "no", pass = "no";
+            try { escucha = PuertoVncEscucha() ? "si" : "no"; } catch { }
+            try { proceso = ProcesoVncVivo() ? "si" : "no"; } catch { }
+            try { pass = (generarPassword ? AsegurarPasswordVnc() : (File.Exists(RutaPasswordVnc()) ? "ok" : "")).Length > 0 ? "si" : "no"; } catch { }
+            return "vnc: escucha_5900=" + escucha + " proceso_tvnserver=" + proceso + " password=" + pass
+                + (escucha == "no" ? " (sin VNC local: el control remoto por esta via no esta disponible; el Visor sigue igual)" : "");
+        }
+
+        internal static void InformarVnc(bool generarPassword)
+        {
+            string e;
+            try { e = EstadoDelVnc(generarPassword); }
+            catch (Exception ex) { e = "vnc: no pude mirar el servicio: " + Corto(ex.Message); }
+            try { AnotarConsola(e); } catch { }
+            try { AnotarRemoto(e); } catch { }
+            try { Estado(e); } catch { }
         }
 
         // Un clic en el punto del escritorio: esconde la ventana del Visor (se queda el icono
@@ -7875,6 +7959,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // El VNC local: la contrasena se genera una vez, mide lo que admite VNC y se queda.
+            string pv = AsegurarPasswordVnc();
+            bool okPass = pv.Length >= 6 && pv.Length <= 8;
+            string pv2 = AsegurarPasswordVnc();
+            bool okPass2 = pv2 == pv;
+            string estadoVnc = EstadoDelVnc(false);
+            bool okEstado = estadoVnc.Contains("vnc: escucha_5900=") && estadoVnc.Contains("proceso_tvnserver=") && estadoVnc.Contains("password=");
+            sb.AppendLine((okPass && okPass2 ? "ok   " : "FALLO") + "  la contrasena del VNC se genera una vez, de 6 a 8 caracteres, y no cambia sola");
+            if (!(okPass && okPass2)) fallos++;
+            sb.AppendLine((okEstado ? "ok   " : "FALLO") + "  el estado del VNC se puede leer: " + estadoVnc);
+            if (!okEstado) fallos++;
+            try { File.Delete(RutaPasswordVnc()); } catch { }
+
             // Las tareas desde el portal: que acciones se aceptan y de donde sale el nombre.
             bool okAcciones = Tareas.EsAccionDeTarea("ejecutar_tarea") && Tareas.EsAccionDeTarea("TAREA") && Tareas.EsAccionDeTarea("run_task")
                 && !Tareas.EsAccionDeTarea("ejecutar") && !Tareas.EsAccionDeTarea("") && !Tareas.EsAccionDeTarea(null);
