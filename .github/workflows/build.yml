@@ -1231,3 +1231,6 @@ jobs:
           files: |
             dist/VisorSetup-*.exe
             VisorAgente.exe
+            herramientas/instalar-vnc.bat
+            herramientas/instalar-vnc.ps1
+            herramientas/LEEME-vnc.txt
