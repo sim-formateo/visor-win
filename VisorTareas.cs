@@ -222,6 +222,11 @@ namespace Visor
                 if (a.Length == 0) return true;
                 if (a == "capturar" || a == "actualizar" || a == "prueba" || a == "vivo" || a == "escucha"
                     || a == "prueba_movimiento" || a == "palabra") return true;
+                // "plan" es la accion de siempre (una orden con objetivo y pasos): no estaba en
+                // la lista y el registro decia "ORDEN accion desconocida: plan" en cada orden,
+                // aunque el planificador la ejecutaba igual. Eso mandaba a buscar un fallo que
+                // no existia.
+                if (a == "plan" || a == "orden" || a == "objetivo" || a == "instalar_vnc") return true;
                 if (EsAccionDeTarea(a)) return true;
                 try { if (AccionDeVoz(a)) return true; } catch { }
                 return false;

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.6")]
+[assembly: System.Reflection.AssemblyVersion("2.8.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -8424,6 +8424,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try { File.Delete(RutaPasswordVnc()); } catch { }
 
             // Las tareas desde el portal: que acciones se aceptan y de donde sale el nombre.
+            // "plan" es la accion de siempre y el registro la llamaba desconocida en cada orden.
+            bool okPlanConocida = Tareas.AccionConocida("plan") && Tareas.AccionConocida("PLAN")
+                && Tareas.AccionConocida("vivo") && !Tareas.AccionConocida("loquesea");
+            sb.AppendLine((okPlanConocida ? "ok   " : "FALLO") + "  la accion plan es conocida (antes el registro decia que no lo era)");
+            if (!okPlanConocida) fallos++;
             bool okAcciones = Tareas.EsAccionDeTarea("ejecutar_tarea") && Tareas.EsAccionDeTarea("TAREA") && Tareas.EsAccionDeTarea("run_task")
                 && !Tareas.EsAccionDeTarea("ejecutar") && !Tareas.EsAccionDeTarea("") && !Tareas.EsAccionDeTarea(null);
             sb.AppendLine((okAcciones ? "ok   " : "FALLO") + "  el portal puede pedir una tarea con tarea/ejecutar_tarea/correr_tarea/run_task, y no con 'ejecutar' a secas");

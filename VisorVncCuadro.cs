@@ -157,6 +157,56 @@ namespace Visor
                             }
                         }
                     }
+                    // La forma del cursor suele venir en su PROPIO mensaje, despues del cuadro.
+                    // Antes se salia del bucle en cuanto la pantalla estaba llena y la forma se
+                    // quedaba sin leer: por eso salia "forma_cursor=no". Se espera un poco mas.
+                    if (!hayCursor)
+                    {
+                        try
+                        {
+                            s.ReadTimeout = 400;
+                            byte[] cab2 = new byte[4];
+                            LeerExacto(s, cab2, 4);
+                            if (cab2[0] == 0)
+                            {
+                                int rects2 = Entero16(cab2, 2);
+                                for (int r2 = 0; r2 < rects2; r2++)
+                                {
+                                    byte[] rc3 = new byte[12];
+                                    LeerExacto(s, rc3, 12);
+                                    int w3 = Entero16(rc3, 4), h3 = Entero16(rc3, 6);
+                                    int enc3 = Entero32(rc3, 8);
+                                    if (enc3 == CODIFICACION_CURSOR)
+                                    {
+                                        byte[] rc4 = new byte[4];
+                                        LeerExacto(s, rc4, 4);
+                                        cursorX = Entero16(rc4, 0);
+                                        cursorY = Entero16(rc4, 2);
+                                        byte[] px3 = new byte[w3 * h3 * 4];
+                                        LeerExacto(s, px3, px3.Length);
+                                        int fm3 = (w3 + 7) / 8;
+                                        byte[] m3 = new byte[fm3 * h3];
+                                        LeerExacto(s, m3, m3.Length);
+                                        cursor = BitmapDelCursor(px3, m3, w3, h3, fm3);
+                                        hayCursor = true;
+                                    }
+                                    else
+                                    {
+                                        // Otro rectangulo del cuadro: se lee y se tira, no hace falta.
+                                        if (enc3 == CODIFICACION_RAW)
+                                        {
+                                            byte[] sobra = new byte[w3 * h3 * 4];
+                                            LeerExacto(s, sobra, sobra.Length);
+                                        }
+                                        else break;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        finally { try { s.ReadTimeout = msMaximo; } catch { } }
+                    }
+
                     if (hayCursor && cursor != null)
                     {
                         int cx = 0, cy = 0;
