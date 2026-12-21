@@ -801,6 +801,57 @@ jobs:
           $global:LASTEXITCODE = 0
           "### Instalador del VNC`n- plan: propiedades correctas, contrasena tapada, nada instalado`n- sin contrasena: se para (11)`n- contrasena invalida: se para (11) y no la ensena`n- instalador que no es el bueno: se para (12)`n- no abre el firewall y deja solo loopback" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Node 22 para la prueba del portal (servidor.mjs usa node:sqlite)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Probar la actualizacion del portal DE PUNTA A PUNTA (portal de verdad)
+        # Esta es la prueba que faltaba: escribe el portal, lo confirma por los sha256 en
+        # disco y comprueba que quedo la version buena. Con el servidor.mjs de verdad y el
+        # asset de verdad del release anterior, no con simulaciones.
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal-e2e'
+          if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
+          New-Item -ItemType Directory -Path $raiz -Force | Out-Null
+          Copy-Item .\portal\servidor.mjs (Join-Path $raiz 'servidor.mjs')
+          # Un portal.js que NO es el bueno: la actualizacion tiene que reemplazarlo.
+          Set-Content -Path (Join-Path $raiz 'portal.js') -Value '// portal viejo, no sirve' -Encoding UTF8
+          Set-Content -Path (Join-Path $raiz 'config.json') -Value '{"puerto":8799,"clave":"prueba"}' -Encoding UTF8
+
+          # El reinicio se hace por la MISMA tarea que en su maquina ("Visor local"), asi que
+          # la prueba cubre tambien ese paso.
+          $node = (Get-Command node).Source
+          schtasks /Create /TN "Visor local" /TR "cmd /c cd /d $raiz && \"$node\" servidor.mjs" /SC ONCE /ST 00:00 /F | Out-Null
+          schtasks /Run /TN "Visor local" | Out-Null
+          Start-Sleep -Seconds 6
+          $antesContesta = $false
+          try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop; $antesContesta = $true } catch { $antesContesta = $false }
+          Write-Host "el portal viejo contesta: $antesContesta (401 tambien cuenta como que contesta)"
+
+          # La URL del release ANTERIOR: sus assets son los buenos y ya existen.
+          $base = 'https://github.com/sim-formateo/visor-win/releases/download/v2.9.3'
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
+          $f = Join-Path $env:TEMP 'prueba-portal.txt'
+          if (Test-Path $f) { Get-Content $f }
+          "### Actualizacion del portal de punta a punta" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+
+          schtasks /Delete /TN "Visor local" /F | Out-Null
+          Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          if ($p.ExitCode -ne 0) { throw "la actualizacion del portal no dejo los archivos buenos (codigo $($p.ExitCode)); mira la salida de arriba" }
+          $sha = (Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne '5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92') { throw "portal.js quedo con $sha, no con el bueno" }
+          $bak = Join-Path $raiz 'portal.js.bak'
+          if (!(Test-Path $bak)) { throw "no quedo respaldo portal.js.bak" }
+          $texto = Get-Content $f -Raw
+          if ($texto -notmatch 'portal actualizado: 2.7.10') { throw "la linea no dice 'portal actualizado: 2.7.10'" }
+          if ($texto -notmatch 'OK') { throw "la prueba no dijo OK" }
+
       - name: Probar el instalador del VNC de un solo archivo (el .bat, sin instalar)
         # El .bat es el respaldo: lo que hace el trabajo es el agente, que instala el VNC el
         # mismo (2.8.5). Esta prueba sigue corriendo y se ve en el resumen, pero no bloquea

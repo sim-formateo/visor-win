@@ -38,6 +38,10 @@ namespace Visor
         internal const string TareaDelPortal = "Visor local";
         internal const string UrlMotorLocal = "http://127.0.0.1:8789/api/motor";
 
+        // Solo para la prueba de punta a punta: la carpeta y la direccion de donde bajar.
+        internal static string CarpetaPortalForzada = "";
+        internal static string UrlBasePortalForzada = "";
+
         // La linea de la bitacora, aparte, para poder probarla sin tocar nada.
         internal static string TextoDelPortal(bool yaEstaba, bool ocupado, string motivo, bool aplicado, string versionVista, bool restaurado)
         {
@@ -109,6 +113,7 @@ namespace Visor
                 }
             }
             catch { }
+            if (CarpetaPortalForzada.Length > 0) return CarpetaPortalForzada;
             if (c == null || c.Trim().Length == 0) c = CarpetaPortalPorDefecto;
             return c.Trim();
         }
@@ -157,7 +162,9 @@ namespace Visor
         // Baja un archivo del release y lo deja en destino solo si el sha256 coincide.
         static string BajarVerificado(string nombre, string shaEsperado, string destino)
         {
-            string url = "https://github.com/sim-formateo/visor-win/releases/download/v" + Version + "/" + nombre;
+            string url = (UrlBasePortalForzada.Length > 0
+                ? UrlBasePortalForzada.TrimEnd('/')
+                : "https://github.com/sim-formateo/visor-win/releases/download/v" + Version) + "/" + nombre;
             string tmp = destino + ".nuevo";
             try
             {
@@ -243,6 +250,35 @@ namespace Visor
                 return fi.Length + " bytes, " + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") + ", sha256 " + sha;
             }
             catch (Exception e) { return "no pude leerlo (" + Corto(e.Message) + ")"; }
+        }
+
+        // La prueba de punta a punta del camino de actualizacion del portal, para la CI:
+        // escribe el portal, lo confirma por los sha256 en disco y dice que paso en cada paso.
+        // 0 si quedo en la version buena; 1 si no.
+        internal static int PruebaDeActualizarElPortal()
+        {
+            StringBuilder sb = new StringBuilder();
+            string carpeta = CarpetaPortalForzada;
+            sb.AppendLine("prueba del portal: carpeta=" + carpeta);
+            sb.AppendLine("prueba del portal: antes -> " + DescribirArchivo(Path.Combine(carpeta, "portal.js")));
+            string linea = "";
+            try { linea = ActualizarPortalLocal(false); }
+            catch (Exception e) { linea = "portal NO PUDE (excepcion: " + Corto(e.Message) + ")"; }
+            sb.AppendLine("prueba del portal: linea -> " + linea);
+            sb.AppendLine("prueba del portal: despues -> " + DescribirArchivo(Path.Combine(carpeta, "portal.js")));
+            sb.AppendLine("prueba del portal: respaldo -> " + DescribirArchivo(Path.Combine(carpeta, "portal.js.bak")));
+            string despues = "";
+            try { despues = Sha256De(Path.Combine(carpeta, "portal.js")); } catch { }
+            string servidor = "";
+            try { servidor = Sha256De(Path.Combine(carpeta, "servidor.mjs")); } catch { }
+            bool bien = string.Equals(despues, ShaPortalJs, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(servidor, ShaServidorMjs, StringComparison.OrdinalIgnoreCase)
+                && linea.StartsWith("portal actualizado");
+            sb.AppendLine("prueba del portal: " + (bien ? "OK" : "FALLO")
+                + " (portal.js " + (despues.Length > 0 ? despues : "?") + ", servidor.mjs " + (servidor.Length > 0 ? servidor : "?") + ")");
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-portal.txt"), sb.ToString()); } catch { }
+            return bien ? 0 : 1;
         }
 
         // Actualiza el portal local. Devuelve la linea de la bitacora. Nunca lanza.

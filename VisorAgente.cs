@@ -202,6 +202,7 @@ namespace Visor
             bool pruebaHojaNoBlanca = false;
             bool pruebaBucle = false;
             bool pruebaVivo = false;
+            bool pruebaPortal = false;
             bool bancoPrueba = false;
             bool pruebaAprender = false;
             string aprenderVideo = "";
@@ -269,6 +270,14 @@ namespace Visor
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
+                    if (args[i] == "--prueba-portal")
+                    {
+                        // Prueba de punta a punta del camino de actualizacion del portal:
+                        // --prueba-portal <carpeta> [<urlBase del release>]
+                        pruebaPortal = true;
+                        if (i + 1 < args.Length) CarpetaPortalForzada = args[i + 1];
+                        if (i + 2 < args.Length) UrlBasePortalForzada = args[i + 2];
+                    }
                     if (args[i] == "--banco") { bancoPrueba = true; }
                     if (args[i] == "--prueba-aprender") { pruebaAprender = true; }
                     if (args[i] == "--aprender") { aprenderVideo = (i + 1 < args.Length) ? args[i + 1] : ""; }
@@ -352,6 +361,7 @@ namespace Visor
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
+                if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
                 if (pruebaAprender) { Environment.Exit(PruebaAprender()); return; }
                 if (!string.IsNullOrEmpty(aprenderVideo)) { Console.Write(AprenderDeVideo(aprenderVideo, "", "local", AprenderMaxCuadros)); return; }
