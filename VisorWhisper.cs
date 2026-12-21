@@ -621,6 +621,15 @@ namespace Visor
         // audio en un solo pedazo: whisper tarda 30 s y el push-to-talk no puede emparejar nada.
         internal static int MsMaximoDeFrase = 12000;
 
+        // Al apretar el boton se tira lo que hubiera en el bote: si arrastraba minutos de la tele,
+        // lo que se mandaba como orden no era lo que el acaba de decir.
+        internal static volatile bool VaciarBoteDeAudio = false;
+
+        internal static void VaciarColaDeAudio()
+        {
+            try { lock (candadoAudio) colaAudio.Clear(); } catch { }
+        }
+
         internal static bool CortarPorNivel(double durMs, double silencioMs)
         {
             return durMs >= MsMinimosDeVoz && (silencioMs >= MsDeSilencioParaCortar || durMs >= MsMaximoDeFrase);
@@ -820,6 +829,15 @@ namespace Visor
             {
                 try
                 {
+                    if (VaciarBoteDeAudio)
+                    {
+                        VaciarBoteDeAudio = false;
+                        frase.SetLength(0);
+                        hablando = false;
+                        VaciarColaDeAudio();
+                        ultimoAudio = DateTime.Now;
+                        AnotarRemoto("whisper: bote de audio vaciado al apretar el boton (empieza de cero)");
+                    }
                     byte[] trozo = SacarAudio(250);
                     if (trozo == null || trozo.Length == 0)
                     {

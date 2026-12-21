@@ -969,19 +969,14 @@ namespace Visor
                 ambiente = true;
                 return sin;
             }
-            // La ventana de 45 s, de vuelta y con guardas. Despues de decir la palabra (o de
-            // una orden que se ejecuto) las frases siguientes valen sin repetirla, pero solo
-            // si traen dos palabras o mas, la confianza pasa de 0.35 y la ventana no ha dado
-            // ya tres frases. Asi la tele no la llena como paso en la 2.3.67.
+            // La ventana de 45 s ya NO manda nada al portal. En su equipo se colaron ocho de
+            // nueve ordenes que eran la television: con la ventana abierta cualquier frase de dos
+            // palabras iba al modelo. Ahora solo entra lo que empieza con la palabra; lo de la
+            // ventana se queda aqui, anotado, sin salir de la maquina.
             if (permanente && VentanaAbierta())
             {
-                int palabras = ContarPalabras(limpio);
-                if (palabras < 2) { motivo = "en la ventana pero una sola palabra"; return ""; }
-                if (confianza <= 0.35) { motivo = "en la ventana pero poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
-                if (FrasesEnVentana >= 3) { motivo = "la ventana ya dio tres frases"; return ""; }
-                FrasesEnVentana++;
-                ambiente = true;
-                return limpio;
+                motivo = "en la ventana pero sin la palabra: se queda local, no va al portal";
+                return "";
             }
             motivo = "sin la palabra y sin push-to-talk (ventana cerrada)";
             return "";
@@ -1051,6 +1046,9 @@ namespace Visor
                     pttAprieta = DateTime.Now;
                     pttPendiente = true;
                     AvisoPoner("te escucho");
+                    // Lo que hubiera en el bote es de antes de apretar: se tira, para que la orden
+                    // sea lo que dice ahora y no minutos de television.
+                    VaciarBoteDeAudio = true;
                     // Que quede en el registro: si aprieta el atajo y no aparece esta linea, el
                     // problema es el gancho del teclado y no el motor.
                     AnotarConsola("VOZ ptt: apretado" + (boton ? " (boton de la ventana)" : ""));
@@ -1394,6 +1392,8 @@ namespace Visor
             pttPendiente = false; pttSolto = DateTime.MinValue; pttAprieta = DateTime.MinValue;
             ToquePTT(true, true);
             ToquePTT(false, true);
+            bool boteVaciado = VaciarBoteDeAudio;
+            VaciarBoteDeAudio = false;
             bool abrioVentana = pttPendiente && pttSolto != DateTime.MinValue
                 && (pttSolto - pttAprieta).TotalMilliseconds >= 250
                 && (DateTime.Now - pttSolto).TotalSeconds < 8;
@@ -1404,6 +1404,10 @@ namespace Visor
             if (!abrioVentana) fallos++;
             sb.AppendLine((botonNoEsAtajo ? "ok   " : "FALLO") + "  y no prende ni apaga la escucha: el doble toque es del atajo, no del boton");
             if (!botonNoEsAtajo) fallos++;
+            // Al apretar se tira el audio viejo: su apretón capturo 1.3 MB de television y eso
+            // fue lo que se mando como orden.
+            sb.AppendLine((boteVaciado ? "ok   " : "FALLO") + "  al apretar el boton se vacia el bote de audio viejo");
+            if (!boteVaciado) fallos++;
             pttPendiente = pendAntesBoton; pttSolto = soltoAntesBoton; pttAprieta = aprietaAntesBoton;
             pttApretado = pttAntes;
             // La marca por captura: whisper tarda de 1 a 13 s en transcribir, asi que la frase
@@ -1640,16 +1644,16 @@ namespace Visor
             if (!arrancaEscuchando) fallos++;
             VozActiva = vozAntesArranque;
 
-            // La ventana de 45 s con guardas: entra la frase siguiente sin repetir la palabra,
-            // y no entra ni la de una sola palabra, ni la de poca confianza, ni la cuarta.
+            // La ventana de 45 s ya no manda nada al portal: en su equipo ocho de nueve ordenes
+            // eran la television. Con la ventana abierta, nada entra sin la palabra.
             CerrarVentana();
             AbrirVentana();
-            fallos += Caso(sb, "en la ventana, una frase de dos palabras entra sin la palabra", "abre word", 0.60, false, true, false, "abre word", true);
-            fallos += Caso(sb, "en la ventana, una sola palabra no entra", "word", 0.60, false, true, false, "", false);
-            fallos += Caso(sb, "en la ventana, la poca confianza no entra", "abre paint", 0.30, false, true, false, "", false);
-            fallos += Caso(sb, "en la ventana, la segunda frase entra", "abre paint", 0.60, false, true, false, "abre paint", true);
-            fallos += Caso(sb, "en la ventana, la tercera frase entra", "abre excel", 0.60, false, true, false, "abre excel", true);
-            fallos += Caso(sb, "en la ventana, la cuarta ya no entra", "abre notepad", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, una frase de dos palabras ya NO entra sin la palabra", "abre word", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, una sola palabra tampoco", "word", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la poca confianza tampoco", "abre paint", 0.30, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la segunda frase tampoco", "abre paint", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la tercera tampoco", "abre excel", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la cuarta tampoco", "abre notepad", 0.60, false, true, false, "", false);
             CerrarVentana();
             fallos += Caso(sb, "con la ventana cerrada, sin la palabra no entra", "abre word", 0.60, false, true, false, "", false);
             fallos += Caso(sb, "la palabra sola abre la ventana y no ejecuta nada", "visor", 0.90, false, true, false, "", false);

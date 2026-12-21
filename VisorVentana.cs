@@ -178,6 +178,9 @@ namespace Visor
             string cuerpo = CuerpoDeOrden(Id, texto, ambiente, confianza);
             string resp = PortalPost("/a/orden", cuerpo, 15000);
             if (string.IsNullOrEmpty(resp)) { sinPortal = true; error = "sin conexión con el portal"; return false; }
+            // La respuesta cruda del portal, en el registro: es lo unico que dice que contesto
+            // cuando la orden queda en vista y la ventana no tiene nada que enseñar.
+            AnotarRemoto("VOZ portal /a/orden contesto: " + (resp.Length > 180 ? resp.Substring(0, 180) : resp));
             Dictionary<string, object> d = Json(resp);
             if (d == null) { sinPortal = true; error = "el portal contestó algo que no entendí"; return false; }
             object v;
