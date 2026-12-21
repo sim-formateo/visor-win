@@ -253,6 +253,22 @@ namespace Visor
                 if (pruebaAct) { Environment.Exit(PruebaActualizar(tagPrueba)); return; }
                 if (probarObjetivo) { Environment.Exit(ProbarObjetivo(textoObjetivo)); return; }
 
+                // Sin permisos altos el mouse no funciona, y la actualizacion automatica volvia a
+                // arrancar el proceso por fuera de la tarea (el instalador lo relanza el mismo).
+                // Asi que al arrancar se comprueba: si no hay permisos, se vuelve a arrancar por
+                // la tarea, que si los tiene, y este proceso se cierra.
+                if (!ProcesoElevado() && args.Length == 0 && !HayOtraInstancia() && DebeReintentarElevacion())
+                {
+                    string detalleReinicio;
+                    if (ReiniciarPorLaTarea(out detalleReinicio))
+                    {
+                        AnotarConsola("arranque: " + detalleReinicio + "; me cierro para dejar el de la tarea");
+                        Environment.Exit(0);
+                    }
+                    AnotarConsola("arranque: " + detalleReinicio);
+                    AnotarRemoto("arranque: " + detalleReinicio);
+                }
+
                 MatarAnteriores();
                 bool nuevo = false;
                 System.Threading.Mutex unico = new System.Threading.Mutex(true, "VisorAgenteUnico", out nuevo);
@@ -3465,16 +3481,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 File.WriteAllText(Path.Combine(dir, "pendiente.txt"), r.version);
                 string volver = Path.Combine(dir, "volver.cmd");
-                File.WriteAllText(volver,
-                    "@echo off\r\n" +
-                    "timeout /t 25 /nobreak >nul\r\n" +
-                    "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
-                    "if errorlevel 1 start \"\" \"" + exe + "\"\r\n" +
-                    "timeout /t 95 /nobreak >nul\r\n" +
-                    "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
-                    "if not errorlevel 1 exit /b 0\r\n" +
-                    "copy /y \"" + respaldo + "\" \"" + exe + "\" >nul\r\n" +
-                    "start \"\" \"" + exe + "\"\r\n");
+                File.WriteAllText(volver, ScriptDeVuelta(exe, respaldo));
                 try
                 {
                     System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + volver + "\"");
@@ -3494,6 +3501,67 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 detalle = "fallo la revision: " + e.Message;
                 return "error";
             }
+        }
+
+        // El script que vuelve a levantar el agente despues de la actualizacion. Arranca por la
+        // TAREA programada, que es la que tiene /RL HIGHEST: cuando el reinicio salia de un
+        // "start" directo, el proceso volvia sin permisos altos y el mouse dejaba de funcionar
+        // hasta que el corria el instalador a mano. Si la tarea no esta, se lanza el exe y queda
+        // anotado que fue sin ella.
+        internal static string ScriptDeVuelta(string exe, string respaldo)
+        {
+            return "@echo off\r\n" +
+                "timeout /t 25 /nobreak >nul\r\n" +
+                "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
+                "if not errorlevel 1 exit /b 0\r\n" +
+                "schtasks /Run /TN \"Visor agente\" >nul 2>&1\r\n" +
+                "if errorlevel 1 start \"\" \"" + exe + "\"\r\n" +
+                "timeout /t 95 /nobreak >nul\r\n" +
+                "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
+                "if not errorlevel 1 exit /b 0\r\n" +
+                "copy /y \"" + respaldo + "\" \"" + exe + "\" >nul\r\n" +
+                "schtasks /Run /TN \"Visor agente\" >nul 2>&1\r\n" +
+                "if errorlevel 1 start \"\" \"" + exe + "\"\r\n";
+        }
+
+        // Si ya hay un Visor corriendo no se reintenta nada: el que ya esta manda, y arrancar
+        // otro por la tarea lo reiniciaria sin necesidad.
+        internal static bool HayOtraInstancia()
+        {
+            try
+            {
+                using (System.Threading.Mutex m = System.Threading.Mutex.OpenExisting("VisorAgenteUnico")) return true;
+            }
+            catch { return false; }
+        }
+
+        // Volver a arrancar por la tarea programada (la que tiene permisos altos).
+        internal static bool ReiniciarPorLaTarea(out string detalle)
+        {
+            int codigo = Correr("schtasks.exe", "/Run /TN \"Visor agente\"");
+            detalle = "reinicio por la tarea \"Visor agente\": codigo " + codigo;
+            if (codigo == 0) return true;
+            detalle += " (no se pudo: la tarea no esta o no dejo arrancarla; el agente sigue sin permisos altos)";
+            return false;
+        }
+
+        // Una sola vez cada minuto y medio: si la tarea arrancara el proceso sin permisos altos,
+        // el proceso nuevo volveria a intentarlo y seria un bucle de arranques.
+        internal static bool DebeReintentarElevacion()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "elevacion.txt");
+                if (File.Exists(f))
+                {
+                    DateTime ultimo;
+                    if (DateTime.TryParse(File.ReadAllText(f).Trim(), out ultimo)
+                        && (DateTime.Now - ultimo).TotalSeconds < 90) return false;
+                }
+                File.WriteAllText(f, DateTime.Now.ToString("s"));
+            }
+            catch { }
+            return true;
         }
 
         static void LanzarInstalador(string instalador, string detalle)
@@ -3825,6 +3893,25 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Escribir("entrada: escalado=" + (HayEscalado() ? "si" : "no") + " formula=" + (HayEscalado() ? "fisica" : "logica(2.3.88)")
                 + " rectangulo=" + PantallaParaLaEntrada());
             Escribir("pantalla de este runner: fisica=" + PantallaFisica() + " logica=" + SystemInformation.VirtualScreen + " dpi=" + DpiDeLaPantalla());
+
+            // El reinicio despues de actualizar tiene que pasar por la tarea (la que tiene
+            // permisos altos). Si vuelve a lanzar el exe directo, el agente queda sin permisos y
+            // el mouse deja de funcionar hasta que se corre el instalador otra vez.
+            string guion = ScriptDeVuelta("C:\\Visor\\VisorAgente.exe", "C:\\Visor\\respaldo.exe");
+            Caso("el reinicio de la actualizacion arranca por la tarea, no lanzando el exe",
+                guion.Contains("schtasks /Run /TN \"Visor agente\"")
+                && guion.IndexOf("schtasks /Run /TN \"Visor agente\"") < guion.IndexOf("start \"\" \"C:\\Visor\\VisorAgente.exe\""));
+            Caso("y si la tarea no esta, queda el arranque directo como respaldo",
+                guion.Contains("if errorlevel 1 start \"\" \"C:\\Visor\\VisorAgente.exe\""));
+            string detalleReinicio;
+            bool porTarea = ReiniciarPorLaTarea(out detalleReinicio);
+            // En el runner no existe la tarea: lo que se prueba es que el fallo se dice, no que
+            // arranque nada.
+            Caso("si la tarea no esta, el reinicio por tarea lo dice en vez de callarse",
+                !porTarea && detalleReinicio.Contains("sin permisos altos"));
+            Escribir("reinicio: " + detalleReinicio);
+            Caso("el reintento de elevacion se hace una vez y no en bucle",
+                DebeReintentarElevacion() && !DebeReintentarElevacion());
 
             Escribir(fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos));
             try { File.AppendAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), (fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos)) + Environment.NewLine); } catch { }
