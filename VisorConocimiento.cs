@@ -268,7 +268,7 @@ namespace Visor
             }
             catch (Exception e)
             {
-                error = "no pude pedir el vector al Ollama local (modelo " + ModeloEmbeddings + "): " + e.Message;
+                error = MensajeSinOllama(e.Message);
                 return null;
             }
         }
@@ -307,6 +307,22 @@ namespace Visor
 
         // Indexa una carpeta (o un archivo suelto). Devuelve el resumen para la pantalla y el
         // registro: cuantos archivos, cuantos pasajes, y que archivos no se pudieron leer.
+        // Lo que dice la pantalla cuando el indice esta vacio o tiene pasajes. Aparte para
+        // poder probarlo: el problema era justo que en pantalla no se entendia nada.
+        internal static string MensajeDeEstado(int pasajes, string carpeta)
+        {
+            if (pasajes > 0) return "pasajes en el indice: " + pasajes + " (carpeta " + carpeta + ")";
+            return "no hay manuales indexados todavia. Pulsa Probar para indexar el manual de ejemplo que viene con el Visor,"
+                + " o Abrir carpeta y copia ahi los tuyos (.md, .txt, .docx, .pdf). Carpeta: " + carpeta;
+        }
+
+        // El error de Ollama con lo que hay que hacer, no solo el mensaje del sistema.
+        internal static string MensajeSinOllama(string detalle)
+        {
+            return "no pude pedir el vector al Ollama local (modelo " + ModeloEmbeddings + "): " + detalle
+                + ". Comprueba que Ollama este corriendo (ollama list) y que el modelo este descargado; si no esta, traelo con: ollama pull " + ModeloEmbeddings;
+        }
+
         internal static string Indexar(string ruta, out string error)
         {
             error = "";
@@ -591,10 +607,17 @@ namespace Visor
                 indexar.Text = "Indexar";
                 indexar.SetBounds(116, 70, 120, 30);
                 f.Controls.Add(indexar);
-                Label estado = new Label();
-                estado.SetBounds(246, 76, 360, 20);
-                estado.Text = "pasajes en el indice: " + CargarIndice().pasajes.Count;
+                // El estado va en una caja de varias lineas, no en una etiqueta de 360x20: los
+                // errores de Ollama no caben en una linea y se cortaban, y en pantalla se veia
+                // como si no pasara nada ("no veo nada en manuales").
+                TextBox estado = new TextBox();
+                estado.Multiline = true;
+                estado.ReadOnly = true;
+                estado.ScrollBars = ScrollBars.Vertical;
+                estado.SetBounds(16, 104, 588, 46);
+                estado.BackColor = System.Drawing.Color.White;
                 f.Controls.Add(estado);
+                estado.Text = MensajeDeEstado(CargarIndice().pasajes.Count, CarpetaConocimiento());
                 indexar.Click += new EventHandler(delegate(object o1, EventArgs e1)
                 {
                     estado.Text = "indexando (los vectores los calcula el Ollama local)...";
@@ -604,20 +627,20 @@ namespace Visor
                 });
                 Label l2 = new Label();
                 l2.Text = "Pregunta sobre los manuales:";
-                l2.SetBounds(16, 116, 400, 20);
+                l2.SetBounds(16, 158, 400, 20);
                 f.Controls.Add(l2);
                 TextBox pregunta = new TextBox();
-                pregunta.SetBounds(16, 138, 470, 26);
+                pregunta.SetBounds(16, 180, 470, 26);
                 f.Controls.Add(pregunta);
                 Button preguntar = new Button();
                 preguntar.Text = "Preguntar";
-                preguntar.SetBounds(494, 138, 110, 26);
+                preguntar.SetBounds(494, 180, 110, 26);
                 f.Controls.Add(preguntar);
                 TextBox respuesta = new TextBox();
                 respuesta.Multiline = true;
                 respuesta.ScrollBars = ScrollBars.Vertical;
                 respuesta.ReadOnly = true;
-                respuesta.SetBounds(16, 174, 588, 268);
+                respuesta.SetBounds(16, 216, 588, 226);
                 f.Controls.Add(respuesta);
                 preguntar.Click += new EventHandler(delegate(object o1, EventArgs e1)
                 {
@@ -687,6 +710,19 @@ namespace Visor
             bool okBusqueda = sB15 > sOtro;
             sb.AppendLine((okBusqueda ? "ok   " : "FALLO") + "  la busqueda ordena por parecido: B15 " + sB15.ToString("0.00") + " contra rangos " + sOtro.ToString("0.00"));
             if (!okBusqueda) fallos++;
+
+            // 3b. La pantalla: con el indice vacio tiene que decir que hacer, y con pasajes
+            //     cuantos hay. Y el error de Ollama tiene que traer la orden para traer el modelo.
+            string vacioTxt = MensajeDeEstado(0, "C:\\x\\manuales");
+            string llenoTxt = MensajeDeEstado(7, "C:\\x\\manuales");
+            bool okMsj = vacioTxt.IndexOf("Pulsa Probar") >= 0 && vacioTxt.IndexOf("Abrir carpeta") >= 0
+                && llenoTxt.IndexOf("7") >= 0 && llenoTxt.IndexOf("C:\\x\\manuales") >= 0;
+            sb.AppendLine((okMsj ? "ok   " : "FALLO") + "  la pantalla dice que hacer con el indice vacio y cuantos pasajes hay: " + llenoTxt);
+            if (!okMsj) fallos++;
+            string errOllama = MensajeSinOllama("connection refused");
+            bool okErr = errOllama.IndexOf("ollama pull " + ModeloEmbeddings) >= 0 && errOllama.IndexOf("connection refused") >= 0;
+            sb.AppendLine((okErr ? "ok   " : "FALLO") + "  el error de Ollama dice que hacer: " + errOllama);
+            if (!okErr) fallos++;
 
             // 4. Sin pasajes no se inventa: el indice vacio tiene que decirlo.
             List<Hallazgo> vacio = new List<Hallazgo>();
