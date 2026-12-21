@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.7")]
+[assembly: System.Reflection.AssemblyVersion("2.4.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -36,36 +36,61 @@ namespace Visor
         // Lee visor.config.json, que va junto al ejecutable: {"servidor":"http://127.0.0.1:8787"}.
         // Si no esta o no se entiende, se queda Cloudflare y se dice en el registro: nunca se
         // arranca sin saber a donde le habla.
+        // Motivo por el que no se uso el archivo, si no se uso. Va al registro para que no
+        // haya que adivinar: si el archivo esta, se leyo, y aun asi el Visor habla con
+        // Cloudflare, la linea "servidor:" dice exactamente por que.
+        internal static string AvisoConfig = "";
+
         internal static void LeerConfigDelServidor()
         {
-            try
+            AvisoConfig = "";
+            string exe = Application.ExecutablePath;
+            string[] sitios = new string[]
             {
-                string exe = Application.ExecutablePath;
-                string[] sitios = new string[]
-                {
-                    Path.Combine(Path.GetDirectoryName(exe), "visor.config.json"),
-                    Path.Combine(Carpeta, "visor.config.json")
-                };
-                for (int i = 0; i < sitios.Length; i++)
+                Path.Combine(Path.GetDirectoryName(exe), "visor.config.json"),
+                Path.Combine(Carpeta, "visor.config.json")
+            };
+            bool alguno = false;
+            for (int i = 0; i < sitios.Length; i++)
+            {
+                try
                 {
                     if (!File.Exists(sitios[i])) continue;
-                    string txt = File.ReadAllText(sitios[i]);
-                    System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
-                    Dictionary<string, object> d = js.DeserializeObject(txt) as Dictionary<string, object>;
-                    object v;
-                    if (d != null && d.TryGetValue("servidor", out v) && v != null)
+                    alguno = true;
+                    string txt;
+                    try { txt = File.ReadAllText(sitios[i]); }
+                    catch (Exception e) { AvisoConfig = "no pude leer " + sitios[i] + ": " + e.Message; continue; }
+                    Dictionary<string, object> d = null;
+                    try
                     {
-                        string u = Convert.ToString(v).Trim().TrimEnd('/');
-                        if (u.StartsWith("http"))
+                        System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
+                        d = js.DeserializeObject(txt) as Dictionary<string, object>;
+                    }
+                    catch (Exception e) { AvisoConfig = sitios[i] + " no es JSON valido: " + e.Message; continue; }
+                    if (d == null) { AvisoConfig = sitios[i] + " no es un objeto JSON"; continue; }
+                    object v = null;
+                    if (!d.TryGetValue("servidor", out v))
+                    {
+                        // Tolerante con mayusculas: si escribio "Servidor", se acepta igual.
+                        foreach (string k in d.Keys)
                         {
-                            Servidor = u;
-                            OrigenDelServidor = sitios[i];
-                            return;
+                            if (string.Equals(k, "servidor", StringComparison.OrdinalIgnoreCase)) { v = d[k]; break; }
                         }
                     }
+                    if (v == null) { AvisoConfig = sitios[i] + " no trae la llave servidor"; continue; }
+                    string u = Convert.ToString(v).Trim().TrimEnd('/');
+                    if (!u.StartsWith("http"))
+                    {
+                        AvisoConfig = sitios[i] + " trae servidor='" + Convert.ToString(v) + "' y eso no empieza por http";
+                        continue;
+                    }
+                    Servidor = u;
+                    OrigenDelServidor = sitios[i];
+                    return;
                 }
+                catch (Exception e) { AvisoConfig = "no pude revisar " + sitios[i] + ": " + e.Message; }
             }
-            catch { }
+            if (!alguno) AvisoConfig = "no hay visor.config.json en " + sitios[0] + " ni en " + sitios[1];
         }
         public static string Carpeta;
         public static string Id;
@@ -231,7 +256,7 @@ namespace Visor
                 }
                 // El servidor tambien puede venir de un archivo junto al ejecutable, para
                 // cambiar de portal (local o Cloudflare) sin compilar otra version. El
-                // argumento de la linea de comandos manda sobre el archivo.
+                // ARCHIVO manda sobre el argumento: se lee despues y sobrescribe Servidor.
                 LeerConfigDelServidor();
             }
 
@@ -333,7 +358,8 @@ namespace Visor
                     string rutaExe = "";
                     string verArchivo = "";
                     try { rutaExe = Application.ExecutablePath; verArchivo = System.Diagnostics.FileVersionInfo.GetVersionInfo(rutaExe).FileVersion; } catch { }
-                    AnotarConsola("servidor: " + Servidor + " (" + OrigenDelServidor + ")");
+                    AnotarConsola("servidor: " + Servidor + " (" + OrigenDelServidor + ")"
+                        + (AvisoConfig.Length > 0 ? " [config: " + AvisoConfig + "]" : ""));
                     AnotarConsola("arranque v" + Version + " (binario " + verArchivo + ") " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " sesion " + sidArranque + " usuario " + Environment.UserName + " " + NombreWindows() + " exe=" + rutaExe);
                     AnotarConsola("sesion de la entrada: " + DiagnosticoDeSesion());
                 }
@@ -4000,6 +4026,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Servidor = "https://portal.14saa1.workers.dev";
                 LeerConfigDelServidor();
                 Caso("un archivo sin direccion http no cambia el servidor (sigue Cloudflare)", Servidor == "https://portal.14saa1.workers.dev");
+                Caso("y el registro dice por que no lo uso", AvisoConfig.Contains("no empieza por http"));
+                File.WriteAllText(cfg, "{\"Servidor\":\"http://127.0.0.1:8787\"}");
+                Servidor = "https://portal.14saa1.workers.dev"; OrigenDelServidor = "por defecto (Cloudflare)";
+                LeerConfigDelServidor();
+                Caso("la llave se acepta aunque venga con mayuscula", Servidor == "http://127.0.0.1:8787");
+                File.WriteAllText(cfg, "{ esto no es json }");
+                Servidor = "https://portal.14saa1.workers.dev"; OrigenDelServidor = "por defecto (Cloudflare)";
+                LeerConfigDelServidor();
+                Caso("un archivo roto no cambia el servidor", Servidor == "https://portal.14saa1.workers.dev");
+                Caso("y el registro dice que el archivo no es JSON valido", AvisoConfig.Contains("no es JSON valido"));
+                File.Delete(cfg);
+                LeerConfigDelServidor();
+                Caso("si el archivo no esta, el registro lo dice con las dos rutas", AvisoConfig.Contains("no hay visor.config.json en"));
             }
             catch (Exception e) { Escribir("no pude probar la configuracion del servidor: " + e.Message); }
             finally { try { File.Delete(cfg); } catch { } Servidor = "https://portal.14saa1.workers.dev"; }
