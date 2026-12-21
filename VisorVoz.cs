@@ -1150,14 +1150,25 @@ namespace Visor
             // orden va al portal y la decide la neurona. Solo si el portal NO contesta se
             // cae al plan local, y el registro lo dice con todas sus letras.
             string estado = "", pregunta = "", error = "";
-            bool detenida = false, sinPortal = false;
-            bool ok = OrdenPorPortal(orden, ambiente, confianza, out estado, out detenida, out pregunta, out error, out sinPortal);
+            bool detenida = false, sinPortal = false, vista = false;
+            string resumen = "", idOrden = "";
+            bool ok = OrdenPorPortal(orden, ambiente, confianza, out estado, out detenida, out pregunta, out error, out sinPortal,
+                out vista, out resumen, out idOrden);
             if (ok && detenida)
             {
                 EscribirVoz("VOZ detenida por el portal: " + pregunta);
                 AnotarRemoto("VOZ resultado: detenida por el portal, pregunta: " + pregunta);
                 AnotarConsola("VOZ detenida por el portal: " + pregunta);
                 AvisoPoner("me detuve");
+                return;
+            }
+            if (ok && vista)
+            {
+                // El portal la dejo en vista: se le enseña el resumen y la orden, y se le pide
+                // el si con dos botones. Antes solo decia "va por el portal" y se quedaba mudo.
+                EscribirVoz("VOZ vista: esperando el si del usuario (" + (resumen.Length > 0 ? resumen : "sin resumen") + ")");
+                AnotarRemoto("VOZ resultado: el portal la dejo en vista, preguntando antes de hacer nada");
+                PedirConfirmacion(idOrden, resumen, orden);
                 return;
             }
             if (ok)
@@ -1534,6 +1545,15 @@ namespace Visor
             if (!okVad) fallos++;
             // Tope duro: un micro que no calla nunca (pico 1.00) junto 265 s de audio en un solo
             // pedazo y whisper tardaba 30 s. A partir del tope se corta aunque no haya silencio.
+            // La vista previa del portal: el cuerpo que se manda al confirmar, y el estado que
+            // no es error aunque el portal lo marque asi.
+            string cuerpoVa = CuerpoDeConfirmacion("omxwxjk4m2cx");
+            bool okVista = cuerpoVa == "{\"id\":\"omxwxjk4m2cx\"}"
+                && EstadoParaLaPersona("error", "no comprobé que la orden completa quedara hecha") == "hecho, sin comprobar"
+                && EstadoParaLaPersona("error", "no pude abrir el programa") == "error"
+                && EstadoParaLaPersona("ok", "abrí Notepad") == "ok";
+            sb.AppendLine((okVista ? "ok   " : "FALLO") + "  la confirmacion lleva el id de la orden y 'no comprobe' se cuenta como hecho, sin comprobar: " + cuerpoVa);
+            if (!okVista) fallos++;
             // El aviso no se puede quedar en "va por el portal" para siempre: si la orden no
             // vuelve en 20 s se dice, y se dice una sola vez.
             DateTime baseEspera = DateTime.Now;
