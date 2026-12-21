@@ -8106,7 +8106,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Rectangle vp = new Rectangle(0, 0, 1920, 1080);
             bool okPuntoPrueba = PuntoParaProbar(vp, 960, 540) != "960,540"
                 && PuntoParaProbar(vp, 100, 100) == "960,540"
-                && PuntoParaProbar(vp, 960, 540) != PuntoParaProbar(vp, 960, 542);
+                && PuntoParaProbar(vp, 1919, 540) == "960,540";
             sb.AppendLine((okPuntoPrueba ? "ok   " : "FALLO") + "  la prueba de movimiento pide un punto distinto del actual: " + PuntoParaProbar(vp, 960, 540));
             if (!okPuntoPrueba) fallos++;
 
