@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.76")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.76")]
+[assembly: System.Reflection.AssemblyVersion("2.3.77")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.77")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3668,6 +3668,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Overlay ov = new Overlay();
             ov.Show();
             for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            // El aviso arranca acoplado y chico, y las ocho anclas caen donde deben.
+            bool okChico = !ov.Expandido && ov.Size.Width == 112 && ov.Size.Height == 26;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            bool okAnclas = Overlay.AnclaMasCercanaEn(new Point(area.Right - 2, area.Top + area.Height / 2), area, 112, 26, 8) == "derecha"
+                && Overlay.AnclaMasCercanaEn(new Point(area.Left + 2, area.Top + area.Height / 2), area, 112, 26, 8) == "izquierda"
+                && Overlay.AnclaMasCercanaEn(new Point(area.Left + 2, area.Top + 2), area, 112, 26, 8) == "arriba-izquierda"
+                && Overlay.AnclaMasCercanaEn(new Point(area.Right - 2, area.Bottom - 2), area, 112, 26, 8) == "abajo-derecha"
+                && Overlay.AnclaMasCercanaEn(new Point(area.Left + area.Width / 2, area.Top + 2), area, 112, 26, 8) == "arriba";
+            ov.Expandido = true; ov.AplicarAncla();
+            bool okGrande = ov.Size.Width == 210 && ov.Size.Height == 44;
+            ov.Expandido = false; ov.AplicarAncla();
+            Escribir((okChico ? "ok   " : "FALLO") + "  el aviso arranca acoplado y chico");
+            Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
+            Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
+            if (!(okChico && okAnclas && okGrande)) return 1;
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
@@ -6858,6 +6873,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         double objetivo = 0.35;
         Random azar = new Random(7);
         public string Estado = "en línea";
+        // El aviso arranca ACOPLADO al borde derecho, centro vertical: asi no se planta encima
+        // del contenido de otras ventanas, que es lo que le estorbaba todos los dias.
+        // Un clic lo expande; clic sostenido y arrastre lo mueven; al soltar se pega al ancla
+        // mas cercana (centro superior/inferior, esquinas y laterales).
+        public bool Expandido = false;
+        public string Ancla = "derecha";
         Color punto = Color.FromArgb(80, 220, 140);
         public bool AcrilicoAplicado = false;
 
@@ -6876,7 +6897,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(210, 44);
+            Expandido = false;
+            Ancla = "derecha";
+            Size = TamanoDeEstado();
             BackColor = Color.FromArgb(18, 24, 36);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -6887,17 +6910,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 string f = Path.Combine(Programa.Carpeta, "overlay.pos");
                 if (File.Exists(f))
                 {
-                    string[] xy = File.ReadAllText(f).Split(',');
-                    int x = 0, y = 0;
-                    if (xy.Length == 2 && int.TryParse(xy[0], out x) && int.TryParse(xy[1], out y))
+                    string guardado = File.ReadAllText(f).Trim();
+                    // Formato nuevo: "ancla|1" o "ancla|0". Viejo: "x,y".
+                    if (guardado.Contains("|"))
                     {
-                        Point p2 = new Point(x, y);
-                        Rectangle prueba = new Rectangle(p2, Size);
-                        if (Screen.FromRectangle(prueba).WorkingArea.IntersectsWith(prueba)) Location = p2;
+                        string[] dos = guardado.Split('|');
+                        if (dos[0].Length > 0) Ancla = dos[0];
+                        Expandido = dos.Length > 1 && dos[1] == "1";
+                    }
+                    else if (guardado.Contains(","))
+                    {
+                        string[] xy = guardado.Split(',');
+                        int x = 0, y = 0;
+                        if (xy.Length == 2 && int.TryParse(xy[0], out x) && int.TryParse(xy[1], out y))
+                            Ancla = AnclaMasCercana(new Point(x, y));
                     }
                 }
             }
             catch { }
+            Size = TamanoDeEstado();
+            AplicarAncla();
             using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             Ajustar();
             reloj = new System.Windows.Forms.Timer();
@@ -7015,8 +7047,43 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return p;
         }
 
+        // Modo acoplado: barrita chica con el punto de estado y la palabra. Nada de barras de
+        // nivel, para que quepa y para que no tape nada.
+        void PintarChico(Graphics g, Size s)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
+            using (GraphicsPath p = Redondo(r, 13))
+            {
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(52, 246, 249, 252))) g.FillPath(fondo, p);
+                using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(92, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    g.FillRectangle(brillo, r);
+                    g.Restore(st);
+                }
+                using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+            }
+            int cx = 14, cy = s.Height / 2;
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(40, punto.R, punto.G, punto.B)))
+                g.FillEllipse(halo, new Rectangle(cx - 7, cy - 7, 14, 14));
+            using (SolidBrush b = new SolidBrush(punto))
+                g.FillEllipse(b, new Rectangle(cx - 4, cy - 4, 8, 8));
+            // Texto oscuro sobre el vidrio claro, igual que en grande: el contraste no cambia
+            // por reducir la caja.
+            using (Font f = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 26, 34, 48)))
+            {
+                string corto = Estado;
+                if (corto.Length > 14) corto = corto.Substring(0, 14);
+                g.DrawString(corto, f, b, new PointF(26, cy - 9));
+            }
+        }
+
         public void PintarEn(Graphics g, Size s)
         {
+            if (!Expandido) { PintarChico(g, s); return; }
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
@@ -7102,6 +7169,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         LowLevelMouseProc proc;
         IntPtr enganche = IntPtr.Zero;
         bool arrastrando = false;
+        bool arrastroDeVerdad = false;
+        Point inicioArrastre;
         Point desfase;
 
         protected override void OnLoad(EventArgs e)
@@ -7133,18 +7202,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         if (r.Contains(pt))
                         {
                             arrastrando = true;
+                            arrastroDeVerdad = false;
+                            inicioArrastre = pt;
                             desfase = new Point(pt.X - Location.X, pt.Y - Location.Y);
                             return (IntPtr)1;
                         }
                     }
                     else if (msg == 0x0200 && arrastrando)
                     {
-                        Location = new Point(pt.X - desfase.X, pt.Y - desfase.Y);
+                        // Menos de 5 px es un clic, no un arrastre: asi un clic expande y un
+                        // clic sostenido mueve, sin que se confundan.
+                        if (Math.Abs(pt.X - inicioArrastre.X) + Math.Abs(pt.Y - inicioArrastre.Y) > 5) arrastroDeVerdad = true;
+                        if (arrastroDeVerdad) Location = new Point(pt.X - desfase.X, pt.Y - desfase.Y);
                         return (IntPtr)1;
                     }
                     else if (msg == 0x0205 && arrastrando)
                     {
                         arrastrando = false;
+                        if (arrastroDeVerdad) Ancla = AnclaMasCercana(pt);
+                        else Expandido = !Expandido;
+                        AplicarAncla();
                         GuardarPosicion();
                         return (IntPtr)1;
                     }
@@ -7156,7 +7233,70 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         public void GuardarPosicion()
         {
-            try { File.WriteAllText(Path.Combine(Programa.Carpeta, "overlay.pos"), Location.X + "," + Location.Y); } catch { }
+            try { File.WriteAllText(Path.Combine(Programa.Carpeta, "overlay.pos"), Ancla + "|" + (Expandido ? "1" : "0")); } catch { }
+        }
+
+        // Chico: barrita con el punto y el estado. Grande: la pildora de siempre con barras.
+        public Size TamanoDeEstado()
+        {
+            return Expandido ? new Size(210, 44) : new Size(112, 26);
+        }
+
+        public static readonly string[] Anclas = new string[] {
+            "derecha", "izquierda", "arriba", "abajo",
+            "arriba-izquierda", "arriba-derecha", "abajo-izquierda", "abajo-derecha" };
+
+        // Donde va segun el ancla, en la pantalla donde este el puntero.
+        // Donde queda una esquina o lateral, dado el area de trabajo y el tamano de la caja.
+        // Aparte para poder probarlo sin ventana.
+        internal static Point PuntoDeAncla(string ancla, Rectangle area, int w, int h, int m)
+        {
+            int x = area.Right - w - m, y = area.Top + (area.Height - h) / 2;
+            if (ancla == "izquierda") { x = area.Left + m; y = area.Top + (area.Height - h) / 2; }
+            else if (ancla == "arriba") { x = area.Left + (area.Width - w) / 2; y = area.Top + m; }
+            else if (ancla == "abajo") { x = area.Left + (area.Width - w) / 2; y = area.Bottom - h - m; }
+            else if (ancla == "arriba-izquierda") { x = area.Left + m; y = area.Top + m; }
+            else if (ancla == "arriba-derecha") { x = area.Right - w - m; y = area.Top + m; }
+            else if (ancla == "abajo-izquierda") { x = area.Left + m; y = area.Bottom - h - m; }
+            else if (ancla == "abajo-derecha") { x = area.Right - w - m; y = area.Bottom - h - m; }
+            return new Point(x, y);
+        }
+
+        public void AplicarAncla()
+        {
+            try
+            {
+                Size = TamanoDeEstado();
+                Rectangle area = Screen.FromPoint(Control.MousePosition).WorkingArea;
+                Location = PuntoDeAncla(Ancla, area, Width, Height, 8);
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), Expandido ? 21 : 13)) Region = new Region(p);
+                Invalidate();
+            }
+            catch { }
+        }
+
+        // El ancla mas cercana al punto donde solto: se comparan las ocho y gana la mas cerca.
+        public string AnclaMasCercana(Point donde)
+        {
+            try
+            {
+                Rectangle area = Screen.FromPoint(donde).WorkingArea;
+                return AnclaMasCercanaEn(donde, area, 112, 26, 8);
+            }
+            catch { return "derecha"; }
+        }
+
+        internal static string AnclaMasCercanaEn(Point donde, Rectangle area, int w, int h, int m)
+        {
+            string mejor = "derecha";
+            int distancia = int.MaxValue;
+            for (int i = 0; i < Anclas.Length; i++)
+            {
+                Point p = PuntoDeAncla(Anclas[i], area, w, h, m);
+                int d = Math.Abs(p.X - donde.X) + Math.Abs(p.Y - donde.Y);
+                if (d < distancia) { distancia = d; mejor = Anclas[i]; }
+            }
+            return mejor;
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
