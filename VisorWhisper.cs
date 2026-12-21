@@ -1,0 +1,346 @@
+// Motor de reconocimiento LOCAL (whisper.cpp) para no depender del motor de Windows.
+//
+// Por que: el unico motor instalado en su maquina es el es-ES de Espana (culturas=[es-ES]),
+// y con su acento mexicano y la tele de fondo el motor no devolvia ni una frase. Whisper
+// corre en su CPU, no manda audio a ningun lado y entiende mejor el acento.
+//
+// Esta version solo baja los archivos y MIDE: cuanto tarda por frase y que texto devuelve con
+// su voz. No se usa todavia para dar ordenes: primero el numero, despues la decision.
+//
+// Tamano: binario de Windows 8.7 MB + modelo base cuantizado 59.7 MB (unos 68 MB en total).
+// Todo queda en %LOCALAPPDATA%\Visor\modelos\. El audio no sale de la maquina.
+
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace Visor
+{
+    static partial class Programa
+    {
+        internal const string WhisperBinUrl = "https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip";
+        internal const string WhisperModeloUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin";
+        internal const string WhisperModeloNombre = "ggml-base-q5_1.bin";
+
+        internal static string CarpetaModelos()
+        {
+            string c = Path.Combine(Carpeta, "modelos");
+            try { Directory.CreateDirectory(c); } catch { }
+            return c;
+        }
+
+        // El ejecutable que trae el zip: las versiones nuevas lo llaman whisper-cli.exe y las
+        // viejas main.exe. Se buscan los dos, en la carpeta y en sus subcarpetas.
+        internal static string ExeWhisper()
+        {
+            try
+            {
+                string c = CarpetaModelos();
+                string[] nombres = new string[] { "whisper-cli.exe", "main.exe" };
+                for (int i = 0; i < nombres.Length; i++)
+                {
+                    string directo = Path.Combine(c, nombres[i]);
+                    if (File.Exists(directo)) return directo;
+                    string[] encontrados = Directory.GetFiles(c, nombres[i], SearchOption.AllDirectories);
+                    if (encontrados.Length > 0) return encontrados[0];
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        internal static string ModeloWhisper()
+        {
+            try
+            {
+                string f = Path.Combine(CarpetaModelos(), WhisperModeloNombre);
+                return File.Exists(f) ? f : "";
+            }
+            catch { return ""; }
+        }
+
+        internal static bool WhisperListo()
+        {
+            return ExeWhisper().Length > 0 && ModeloWhisper().Length > 0;
+        }
+
+        // Baja un archivo con reintentos y lo deja en la carpeta de modelos. No pisa lo que ya
+        // esta completo: la descarga se hace una sola vez.
+        static bool Bajar(string url, string destino, string etiqueta)
+        {
+            try
+            {
+                if (File.Exists(destino) && new FileInfo(destino).Length > 1024) return true;
+                string temporal = destino + ".parcial";
+                for (int intento = 1; intento <= 3; intento++)
+                {
+                    try
+                    {
+                        AnotarConsola("whisper: bajando " + etiqueta + " (intento " + intento + ")");
+                        AnotarRemoto("whisper: bajando " + etiqueta);
+                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                        req.UserAgent = "Visor/" + Version;
+                        req.Timeout = 60000;
+                        req.ReadWriteTimeout = 60000;
+                        req.AllowAutoRedirect = true;
+                        using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                        using (Stream entrada = r.GetResponseStream())
+                        using (FileStream salida = new FileStream(temporal, FileMode.Create, FileAccess.Write))
+                        {
+                            byte[] buf = new byte[81920];
+                            int leidos;
+                            long total = 0;
+                            while ((leidos = entrada.Read(buf, 0, buf.Length)) > 0)
+                            {
+                                salida.Write(buf, 0, leidos);
+                                total += leidos;
+                            }
+                            salida.Flush();
+                            if (total < 1024) throw new Exception("bajaron solo " + total + " bytes");
+                        }
+                        if (File.Exists(destino)) File.Delete(destino);
+                        File.Move(temporal, destino);
+                        AnotarConsola("whisper: listo " + etiqueta + " (" + new FileInfo(destino).Length + " bytes)");
+                        return true;
+                    }
+                    catch (Exception e)
+                    {
+                        AnotarConsola("whisper: fallo la descarga de " + etiqueta + ": " + Corto(e.Message));
+                        try { if (File.Exists(temporal)) File.Delete(temporal); } catch { }
+                        Thread.Sleep(2000 * intento);
+                    }
+                }
+            }
+            catch (Exception e) { AnotarConsola("whisper: no pude bajar " + etiqueta + ": " + Corto(e.Message)); }
+            return false;
+        }
+
+        // Deja el binario y el modelo en su sitio. Devuelve true si quedaron los dos.
+        internal static bool AsegurarWhisper()
+        {
+            try
+            {
+                string c = CarpetaModelos();
+                if (ExeWhisper().Length == 0)
+                {
+                    string zip = Path.Combine(c, "whisper-bin-x64.zip");
+                    if (!Bajar(WhisperBinUrl, zip, "el binario (8.7 MB)")) return false;
+                    string ps = "-NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + c + "' -Force\"";
+                    try
+                    {
+                        ProcessStartInfo pi = new ProcessStartInfo("powershell.exe", ps);
+                        pi.UseShellExecute = false;
+                        pi.CreateNoWindow = true;
+                        pi.RedirectStandardOutput = true;
+                        pi.RedirectStandardError = true;
+                        using (Process p = Process.Start(pi))
+                        {
+                            p.StandardOutput.ReadToEnd();
+                            p.StandardError.ReadToEnd();
+                            p.WaitForExit(120000);
+                        }
+                    }
+                    catch (Exception e) { AnotarConsola("whisper: no pude descomprimir el binario: " + Corto(e.Message)); }
+                    if (ExeWhisper().Length > 0) { try { File.Delete(zip); } catch { } }
+                }
+                if (ModeloWhisper().Length == 0)
+                {
+                    if (!Bajar(WhisperModeloUrl, Path.Combine(c, WhisperModeloNombre), "el modelo (59.7 MB)")) return false;
+                }
+                return WhisperListo();
+            }
+            catch (Exception e)
+            {
+                AnotarConsola("whisper: no pude dejarlo listo: " + Corto(e.Message));
+                return false;
+            }
+        }
+
+        // Transcribe un wav con el binario local y devuelve el texto y los milisegundos.
+        internal static string Transcribir(string wav, out int ms, out string error)
+        {
+            ms = 0;
+            error = "";
+            string exe = ExeWhisper();
+            string modelo = ModeloWhisper();
+            if (exe.Length == 0 || modelo.Length == 0) { error = "falta el binario o el modelo"; return ""; }
+            try
+            {
+                Stopwatch reloj = Stopwatch.StartNew();
+                ProcessStartInfo pi = new ProcessStartInfo(exe,
+                    "-m \"" + modelo + "\" -f \"" + wav + "\" -l es -nt -otxt -of \"" + Path.Combine(Carpeta, "whisper-salida") + "\"");
+                pi.UseShellExecute = false;
+                pi.CreateNoWindow = true;
+                pi.RedirectStandardOutput = true;
+                pi.RedirectStandardError = true;
+                string salida = "";
+                using (Process p = Process.Start(pi))
+                {
+                    salida = p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } error = "whisper se colgo"; return ""; }
+                }
+                reloj.Stop();
+                ms = (int)reloj.ElapsedMilliseconds;
+                string txt = Path.Combine(Carpeta, "whisper-salida.txt");
+                string texto = File.Exists(txt) ? File.ReadAllText(txt).Trim() : "";
+                if (texto.Length == 0) texto = LimpiarDictado(salida);
+                return texto;
+            }
+            catch (Exception e)
+            {
+                error = Corto(e.Message);
+                return "";
+            }
+        }
+
+        // Graba unos segundos del microfono a un wav de 16 kHz mono 16 bits.
+        internal static bool GrabarWav(string ruta, int ms, out double pico, out string error)
+        {
+            pico = 0;
+            error = "";
+            IntPtr hwi = IntPtr.Zero;
+            System.Collections.Generic.List<IntPtr> cabeceras = new System.Collections.Generic.List<IntPtr>();
+            System.Collections.Generic.List<IntPtr> memorias = new System.Collections.Generic.List<IntPtr>();
+            MemoryStream pcm = new MemoryStream();
+            object candado = new object();
+            try
+            {
+                WAVEFORMATEX wf = new WAVEFORMATEX();
+                wf.wFormatTag = 1;
+                wf.nChannels = 1;
+                wf.nSamplesPerSec = 16000;
+                wf.wBitsPerSample = 16;
+                wf.nBlockAlign = (short)(wf.nChannels * wf.wBitsPerSample / 8);
+                wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+                wf.cbSize = 0;
+                WaveInProc proc = delegate(IntPtr h, int msg, IntPtr inst, IntPtr p1, IntPtr p2)
+                {
+                    try
+                    {
+                        if (msg != 0x3C0) return;
+                        WAVEHDR hdr = (WAVEHDR)Marshal.PtrToStructure(p1, typeof(WAVEHDR));
+                        int n = hdr.dwBytesRecorded;
+                        if (n > 1 && hdr.lpData != IntPtr.Zero)
+                        {
+                            byte[] buf = new byte[n];
+                            Marshal.Copy(hdr.lpData, buf, 0, n);
+                            double m = 0;
+                            for (int i = 0; i + 1 < n; i += 2)
+                            {
+                                short sm = (short)(buf[i] | (buf[i + 1] << 8));
+                                double a = Math.Abs((double)sm) / 32768.0;
+                                if (a > m) m = a;
+                            }
+                            lock (candado) { pcm.Write(buf, 0, n); if (m > pico) pico = m; }
+                        }
+                        waveInAddBuffer(h, p1, Marshal.SizeOf(typeof(WAVEHDR)));
+                    }
+                    catch { }
+                };
+                int r = waveInOpen(out hwi, -1, ref wf, proc, IntPtr.Zero, 0x30000);   // -1 = el de omision
+                if (r != 0) { error = "no pude abrir el microfono (winmm " + r + ")"; hwi = IntPtr.Zero; return false; }
+                int tam = 3200;
+                for (int i = 0; i < 6; i++)
+                {
+                    IntPtr mem = Marshal.AllocHGlobal(tam);
+                    memorias.Add(mem);
+                    WAVEHDR hdr = new WAVEHDR();
+                    hdr.lpData = mem;
+                    hdr.dwBufferLength = tam;
+                    IntPtr ph = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                    Marshal.StructureToPtr(hdr, ph, false);
+                    cabeceras.Add(ph);
+                    waveInPrepareHeader(hwi, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                    waveInAddBuffer(hwi, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                }
+                waveInStart(hwi);
+                Thread.Sleep(ms);
+                waveInStop(hwi);
+                waveInReset(hwi);
+                byte[] datos;
+                lock (candado) { datos = pcm.ToArray(); }
+                EscribirWav(ruta, datos, 16000, 1, 16);
+                return datos.Length > 0;
+            }
+            catch (Exception e)
+            {
+                error = Corto(e.Message);
+                return false;
+            }
+            finally
+            {
+                if (hwi != IntPtr.Zero)
+                {
+                    for (int i = 0; i < cabeceras.Count; i++) { try { waveInUnprepareHeader(hwi, cabeceras[i], Marshal.SizeOf(typeof(WAVEHDR))); } catch { } }
+                    try { waveInClose(hwi); } catch { }
+                }
+                for (int i = 0; i < cabeceras.Count; i++) { try { Marshal.FreeHGlobal(cabeceras[i]); } catch { } }
+                for (int i = 0; i < memorias.Count; i++) { try { Marshal.FreeHGlobal(memorias[i]); } catch { } }
+            }
+        }
+
+        static void EscribirWav(string ruta, byte[] pcm, int hz, int canales, int bits)
+        {
+            using (FileStream f = new FileStream(ruta, FileMode.Create, FileAccess.Write))
+            using (BinaryWriter w = new BinaryWriter(f))
+            {
+                int bloque = canales * bits / 8;
+                w.Write(new char[] { 'R', 'I', 'F', 'F' });
+                w.Write(36 + pcm.Length);
+                w.Write(new char[] { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
+                w.Write(16);
+                w.Write((short)1);
+                w.Write((short)canales);
+                w.Write(hz);
+                w.Write(hz * bloque);
+                w.Write((short)bloque);
+                w.Write((short)bits);
+                w.Write(new char[] { 'd', 'a', 't', 'a' });
+                w.Write(pcm.Length);
+                w.Write(pcm);
+            }
+        }
+
+        // La orden que se corre para medir: baja lo que falte, graba unos segundos y transcribe.
+        // Deja el numero en el registro, que es lo que decide si esto sirve o no.
+        internal static int PruebaWhisper()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("WHISPER prueba " + DateTime.Now.ToString("s"));
+            if (!WhisperListo())
+            {
+                sb.AppendLine("falta el binario o el modelo: bajando (unos 68 MB, una sola vez)");
+                Escribir(sb.ToString());
+                bool ok = AsegurarWhisper();
+                sb.AppendLine("descarga: " + (ok ? "lista" : "NO se pudo completar"));
+                if (!ok) { Escribir(sb.ToString()); return 2; }
+            }
+            sb.AppendLine("binario: " + ExeWhisper());
+            sb.AppendLine("modelo: " + ModeloWhisper() + " (" + new FileInfo(ModeloWhisper()).Length + " bytes)");
+            int segundos = 5;
+            string wav = Path.Combine(Carpeta, "whisper-prueba.wav");
+            double pico;
+            string errorG;
+            bool grabo = GrabarWav(wav, segundos * 1000, out pico, out errorG);
+            sb.AppendLine("grabacion: " + (grabo ? (segundos + " s, pico " + pico.ToString("0.00")) : ("fallo: " + errorG)));
+            if (grabo)
+            {
+                int ms;
+                string errorT;
+                string texto = Transcribir(wav, out ms, out errorT);
+                sb.AppendLine("transcripcion: " + ms + " ms para " + segundos + " s de audio");
+                sb.AppendLine("texto: \"" + texto + "\"" + (errorT.Length > 0 ? (" (error: " + errorT + ")") : ""));
+            }
+            string todo = sb.ToString();
+            Escribir(todo);
+            string[] lineas = todo.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lineas.Length; i++) { try { AnotarRemoto(lineas[i].Trim()); } catch { } }
+            return grabo ? 0 : 1;
+        }
+    }
+}

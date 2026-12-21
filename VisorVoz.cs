@@ -1207,6 +1207,31 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // El motor local (whisper): aqui no hay modelo ni microfono, y lo que se prueba es
+            // que lo diga con motivo y que no intente bajar nada sin que se lo pidan.
+            bool okWhisperVacio = ExeWhisper() == "" && ModeloWhisper() == "" && !WhisperListo();
+            int msW; string errW;
+            string txtW = Transcribir(Path.Combine(Carpeta, "no-existe.wav"), out msW, out errW);
+            bool okWhisperError = txtW == "" && errW.Length > 0;
+            string wavPrueba = Path.Combine(Carpeta, "prueba-wav.wav");
+            try { EscribirWav(wavPrueba, new byte[] { 1, 2, 3, 4 }, 16000, 1, 16); } catch { }
+            bool okWav = false;
+            try
+            {
+                if (File.Exists(wavPrueba))
+                {
+                    byte[] cab = File.ReadAllBytes(wavPrueba);
+                    okWav = cab.Length == 48 && cab[0] == (byte)'R' && cab[1] == (byte)'I' && cab[8] == (byte)'W';
+                }
+            }
+            catch { }
+            sb.AppendLine((okWhisperVacio ? "ok   " : "FALLO") + "  sin modelo local, whisper no se da por listo");
+            if (!okWhisperVacio) fallos++;
+            sb.AppendLine((okWhisperError ? "ok   " : "FALLO") + "  transcribir sin binario ni modelo devuelve el motivo: " + errW);
+            if (!okWhisperError) fallos++;
+            sb.AppendLine((okWav ? "ok   " : "FALLO") + "  el wav que se le pasa a whisper lleva su cabecera");
+            if (!okWav) fallos++;
+
             // La palabra tambien entra si el motor oye algo a una letra ("vison", "bisor").
             bool okParecida = Parecida("visor", "vison") && Parecida("visor", "bisor")
                 && !Parecida("visor", "gato") && !Parecida("uno", "dos")

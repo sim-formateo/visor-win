@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.68")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.68")]
+[assembly: System.Reflection.AssemblyVersion("2.3.69")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.69")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -82,6 +82,7 @@ namespace Visor
             bool ventana = false;
             bool vidrioPrueba = false;
             bool microfonos = false;
+            bool pruebaWhisper = false;
             bool ratonPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
@@ -144,6 +145,7 @@ namespace Visor
                     if (args[i] == "--prueba-mouse") ratonPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--microfonos") { microfonos = true; }
+                    if (args[i] == "--prueba-whisper") { pruebaWhisper = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
@@ -207,6 +209,7 @@ namespace Visor
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (microfonos) { Environment.Exit(ProbarMicrofonos()); return; }
+                if (pruebaWhisper) { Environment.Exit(PruebaWhisper()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
                 if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
                 if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
