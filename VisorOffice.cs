@@ -29,7 +29,7 @@ namespace Visor
     {
         // El guion que habla con Office. Va aqui dentro, como el de la camara y el del OCR.
         // Devuelve por la salida el nombre del documento y el texto leido de vuelta.
-        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0, [string]$modo = 'nuevo', [string]$celda = '')
+        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0, [string]$modo = 'nuevo', [string]$celda = '', [string]$enganchar = 'no')
 $ErrorActionPreference = 'Stop'
 function Fallo($m) { Write-Output ('ERROR ' + $m); exit 1 }
 function Enganchar($id) {
@@ -73,11 +73,17 @@ try {
     $nombre = [string]$doc.Name
   }
   elseif ($p -eq 'excel') {
-    $app = Enganchar 'Excel.Application'
+    # LIBRO NUEVO POR DEFECTO (lo pidio el): hoja nueva y la celda exacta. Solo se usa el Excel
+    # que ya esta abierto si la orden lo dice, y entonces se pasa -enganchar si.
+    $app = $null
+    if ($enganchar -eq 'si') {
+      $app = Enganchar 'Excel.Application'
+      if (-not $app) { Write-Output 'AVISO habia que usar el Excel abierto pero no me pude enganchar a el (el Visor corre elevado y ese Excel no): abro uno nuevo' }
+    }
     if (-not $app) { $app = New-Object -ComObject Excel.Application; $creada = 'si'; $app.Visible = $true }
     if (-not $app.Visible) { $app.Visible = $true }
     $libro = $null
-    try { if ($app.Workbooks.Count -gt 0) { $libro = $app.Workbooks.Item($app.Workbooks.Count) } } catch { }
+    if ($enganchar -eq 'si') { try { if ($app.Workbooks.Count -gt 0) { $libro = $app.Workbooks.Item($app.Workbooks.Count) } } catch { } }
     if (-not $libro) { $libro = $app.Workbooks.Add(); try { $libro.Saved = $true } catch { } }
     $hoja = $libro.ActiveSheet
     $fila = 1
@@ -97,6 +103,7 @@ try {
       else { $destino.Value2 = $texto }
     }
     $libro.Activate()
+    Write-Output ('CELDA ' + [string]$destino.Address(0,0))
     $leido = [string]$destino.Text
     $formulaLeida = ''
     try { $formulaLeida = [string]$destino.Formula } catch { }
@@ -186,7 +193,8 @@ try {
                     "\" -programa \"" + programa + "\" -texto \"" + (texto == null ? "" : texto.Replace("\"", "'")) +
                     "\" -salida \"" + salida + "\"" + (color != 0 ? " -color " + color : "") +
                     " -modo \"" + (modo == null || modo.Length == 0 ? "nuevo" : modo) + "\"" +
-                    (string.IsNullOrEmpty(celda) ? "" : (" -celda \"" + celda.Replace("\"", "") + "\"")));
+                    (string.IsNullOrEmpty(celda) ? "" : (" -celda \"" + celda.Replace("\"", "") + "\"")) +
+                    " -enganchar " + (PideElOfficeAbierto() ? "si" : "no"));
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -302,6 +310,47 @@ try {
             return EscribirPorOffice(programa, texto, color, modo, "");
         }
 
+        // El texto de la orden que se esta ejecutando, para sacar de ahi lo que el plan no trajo.
+        internal static string TextoDeLaOrdenActual()
+        {
+            try
+            {
+                string t = Str(ordenActualParaPlan, "prompt");
+                if (t.Length == 0) t = Str(ordenActualParaPlan, "objetivo");
+                return t == null ? "" : t;
+            }
+            catch { return ""; }
+        }
+
+        // Usar el Office que ya esta abierto es SOLO cuando la orden lo dice. Por defecto,
+        // libro nuevo (lo pidio asi: "que solo cuando yo lo diga use el excel que este abierto").
+        internal static bool PideElOfficeAbierto(string texto)
+        {
+            if (texto == null) return false;
+            string t = texto.ToLowerInvariant();
+            return t.Contains("que esta abierto") || t.Contains("que ya esta abierto") || t.Contains("en el abierto")
+                || t.Contains("ese libro") || t.Contains("ese documento") || t.Contains("libro abierto")
+                || t.Contains("documento abierto") || t.Contains("en el excel que") || t.Contains("en el word que")
+                || t.Contains(".xlsx") || t.Contains(".docx") || t.Contains(".pptx");
+        }
+
+        internal static bool PideElOfficeAbierto()
+        {
+            return PideElOfficeAbierto(TextoDeLaOrdenActual());
+        }
+
+        // La celda que nombra la orden ("escribe luis en la celda e4" -> E4). Solo cuando la
+        // nombra de verdad: si no, se queda vacia y el guion usa su celda por defecto.
+        internal static string CeldaDeLaOrden(string texto)
+        {
+            if (texto == null) return "";
+            Match m = Regex.Match(texto.ToLowerInvariant(), "(?:celda|casilla|columna)\\s+([a-z]{1,2})\\s?([0-9]{1,4})");
+            if (!m.Success) return "";
+            string c = (m.Groups[1].Value + m.Groups[2].Value).ToUpperInvariant();
+            if (c.Length < 2) return "";
+            return c;
+        }
+
         // Lo que decide si lo pedido es una formula: empieza con "=".
         internal static bool EsFormula(string texto)
         {
@@ -315,6 +364,13 @@ try {
 
         internal static string EscribirPorOffice(string programa, string texto, string color, string modo, string celda, string modoReal)
         {
+            // Si el plan no trajo la celda, se saca de la orden: "escribe luis en la celda e4"
+            // tiene que acabar en E4 y no donde caiga.
+            if ((celda == null || celda.Trim().Length == 0) && programa == "excel")
+            {
+                string deLaOrden = CeldaDeLaOrden(TextoDeLaOrdenActual());
+                if (deLaOrden.Length > 0) celda = deLaOrden;
+            }
             string error; long ms; string documento; bool creada;
             string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), modo, celda, out error, out ms, out documento, out creada);
             if (leido == null)

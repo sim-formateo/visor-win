@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.7.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.7.2")]
+[assembly: System.Reflection.AssemblyVersion("2.7.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.7.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7959,6 +7959,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // Excel: la celda sale de la orden cuando el plan no la trae, y usar el libro abierto
+            // es solo si la orden lo pide.
+            bool okCelda = CeldaDeLaOrden("abre excel y escribe luis en la celda e4") == "E4"
+                && CeldaDeLaOrden("escribe hola en la casilla B15") == "B15"
+                && CeldaDeLaOrden("abre excel y escribe hola") == ""
+                && CeldaDeLaOrden(null) == "";
+            sb.AppendLine((okCelda ? "ok   " : "FALLO") + "  la celda se saca de la orden solo cuando la nombra");
+            if (!okCelda) fallos++;
+            bool okAbierto = PideElOfficeAbierto("escribe hola en el excel que ya esta abierto")
+                && PideElOfficeAbierto("pon esto en ese libro")
+                && !PideElOfficeAbierto("abre excel y escribe hola")
+                && !PideElOfficeAbierto("");
+            sb.AppendLine((okAbierto ? "ok   " : "FALLO") + "  usar el Office abierto es solo cuando la orden lo dice; si no, libro nuevo");
+            if (!okAbierto) fallos++;
+
             // El VNC local: la contrasena se genera una vez, mide lo que admite VNC y se queda.
             string pv = AsegurarPasswordVnc();
             bool okPass = pv.Length >= 6 && pv.Length <= 8;

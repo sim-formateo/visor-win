@@ -174,6 +174,7 @@ namespace Visor
             sb.AppendLine("6. El texto que hay que escribir va en el campo texto, tal cual debe quedar. Si la orden pide mayúsculas o minúsculas, usa el campo formato y no escribas esas palabras dentro del texto.");
             sb.AppendLine("7. No inventes verbos ni campos. Si la orden no se puede cumplir con estos verbos, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
             sb.AppendLine("8. Nada de planes largos: ocho pasos es el máximo, y una orden normal no pasa de tres.");
+            sb.AppendLine("9b. Si la orden dice una celda (E4, B15), va en el campo celda del paso que escribe, tal cual, en mayúsculas. Y si dice que use el programa que ya está abierto, se pone modo=abierto; si no lo dice, no.");
             sb.AppendLine("9. La ventana que está al frente NO es la orden: es solo el sitio donde está el foco. Si la orden no pide tocar esa ventana ni escribir en ella, no la uses. Ejemplo: con Word al frente, la orden \"pon música\" NO se convierte en una acción sobre Word; si no hay verbo para lo que pide la orden, devuelve {\"pasos\":[],\"porque\":\"motivo\"}.");
             sb.AppendLine();
             sb.AppendLine("Ejemplo 1. Orden: \"Abre Word y escribe hola mundo en mayúsculas\"");
