@@ -34,6 +34,8 @@ namespace Visor
     {
         // ---------- estado que leen la ventana y el aviso ----------
         internal static double NivelVoz = 0.0;      // 0.0 a 1.0, nivel real del microfono
+        // Debajo de este pico, la frase no es una orden: es la tele o la platica de fondo.
+        internal static double NivelMinimoFrase = 0.04;
         internal static bool VozActiva = false;     // hay motor y microfono utilizables
         internal static string VozMotivo = "";      // por que no hay voz, en claro
         // El modo escucha arranca PRENDIDO: el dice "en la pc no escucha, solo dice en linea".
@@ -206,6 +208,38 @@ namespace Visor
             if (n > 1) n = 1;
             NivelVoz = n;
             ultimoNivel = DateTime.Now;
+            // Guarda el pico de los ultimos segundos: con la tele de fondo el motor inventa
+            // frases, y sin nivel no deben llegar al modelo ni como ambiente.
+            lock (candadoPico)
+            {
+                picoHora[picoSiguiente] = DateTime.Now;
+                picoValor[picoSiguiente] = n;
+                picoSiguiente = (picoSiguiente + 1) % picoHora.Length;
+            }
+        }
+
+        static readonly object candadoPico = new object();
+        static readonly DateTime[] picoHora = new DateTime[120];
+        static readonly double[] picoValor = new double[120];
+        static int picoSiguiente = 0;
+
+        // La compuerta, en una funcion aparte para poder probarla sin microfono.
+        internal static bool PasaNivel(double pico)
+        {
+            return pico >= NivelMinimoFrase;
+        }
+
+        // Nivel mas alto visto en los ultimos milisegundos. 0 si no hay muestras.
+        internal static double PicoUltimos(int ms)
+        {
+            double max = 0;
+            DateTime desde = DateTime.Now.AddMilliseconds(-ms);
+            lock (candadoPico)
+            {
+                for (int i = 0; i < picoHora.Length; i++)
+                    if (picoHora[i] >= desde && picoValor[i] > max) max = picoValor[i];
+            }
+            return max;
         }
 
         // Si deja de llegar audio, la barra baja sola: no se queda pegada arriba.
@@ -524,6 +558,16 @@ namespace Visor
                 string texto = e.Result.Text;
                 double conf = e.Result.Confidence;
                 bool esDespierto = e.Result.Grammar != null && e.Result.Grammar.Name == "despierto";
+                // Compuerta de ruido: si mientras se dijo la frase no hubo nivel, no es una
+                // orden. Queda en el registro y NO se manda al modelo.
+                double pico = PicoUltimos(2500);
+                if (!PasaNivel(pico))
+                {
+                    string sinNivel = "VOZ sin nivel \"" + texto + "\" pico=" + pico.ToString("0.00") + " conf=" + conf.ToString("0.00") + " -> no se manda";
+                    EscribirVoz(sinNivel);
+                    AnotarRemoto(sinNivel);
+                    return;
+                }
                 string motivo = "";
                 bool ambiente = false;
                 string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo, out ambiente);
@@ -662,7 +706,7 @@ namespace Visor
             if (!VozActiva) return "sin microfono";
             if (pttApretado) return "escuchando (boton)";
             if (!EscuchaSiempre) return "en linea";
-            if (VentanaAbierta()) return "escuchando " + SegundosQueQuedan() + "s";
+            // La ventana de ambiente ya no existe: el aviso no la anuncia.
             return "esperando " + PalabraClave;
         }
 
@@ -745,7 +789,7 @@ namespace Visor
             if (empujando)
             {
                 // El esta apretando el boton: es para el. Va directo, sin preguntarle al modelo.
-                if (confianza < 0.45) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+                if (confianza < 0.30) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
                 return SinDespertador(limpio);
             }
             if (!permanente) { motivo = "no estaba escuchando"; return ""; }
@@ -765,13 +809,10 @@ namespace Visor
                 ambiente = true;
                 return sin;
             }
-            if (VentanaAbierta())
-            {
-                if (confianza < 0.20) { motivo = "poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
-                ambiente = true;
-                return limpio;
-            }
-            motivo = "ambiente: sin la palabra y sin ventana abierta";
+            // Aqui estaba la ventana de 45 s: despues de decir la palabra, cualquier frase iba
+            // al modelo como ambiente. Con la tele encendida eso le mando quince frases de la
+            // television como ordenes. Se quito: la puerta es la palabra o el atajo, y nada mas.
+            motivo = "sin la palabra y sin push-to-talk";
             return "";
         }
 
@@ -828,12 +869,17 @@ namespace Visor
                     pttApretado = true;
                     pttDesde = DateTime.Now;
                     AvisoPoner("te escucho");
+                    // Que quede en el registro: si aprieta el atajo y no aparece esta linea, el
+                    // problema es el gancho del teclado y no el motor.
+                    AnotarConsola("VOZ ptt: apretado");
+                    AnotarRemoto("VOZ ptt: apretado (habla y suelta)");
                 }
                 else
                 {
                     if (!pttApretado) return;
                     pttApretado = false;
                     double ms = (DateTime.Now - pttDesde).TotalMilliseconds;
+                    AnotarRemoto("VOZ ptt: soltado a los " + ((int)(ms / 1000)) + " s");
                     bool doble = ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
                     if (doble)
                     {
@@ -1045,30 +1091,23 @@ namespace Visor
             fallos += Caso(sb, "ptt ejecuta sin palabra de activacion y sin preguntar al modelo", "abre word", 0.90, true, false, false, "abre word", false);
             fallos += Caso(sb, "sin ptt y sin escucha no ejecuta", "abre word", 0.90, false, false, false, "", false);
             // La puerta: la palabra de activacion y la ventana que deja abierta.
-            fallos += Caso(sb, "sin la palabra y sin ventana se descarta como ambiente", "hoy hace mucho calor", 0.90, false, true, false, "", false);
+            fallos += Caso(sb, "sin la palabra se descarta, aunque sea platica", "hoy hace mucho calor", 0.90, false, true, false, "", false);
             fallos += Caso(sb, "con la palabra delante entra y se le quita", "visor abre word", 0.90, false, true, true, "abre word", true);
             fallos += Caso(sb, "oye visor se quita igual", "oye visor abre word", 0.90, false, true, true, "abre word", true);
             fallos += Caso(sb, "poca confianza con ptt no ejecuta", "abre word", 0.20, true, false, false, "", false);
             fallos += Caso(sb, "confianza ridicula en escucha no se manda", "abre word", 0.10, false, true, false, "", false);
             fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word", false);
             fallos += Caso(sb, "hora con dos puntos se respeta", "visor programa a las 8:30 abre word", 0.90, false, true, true, "programa a las 8:30 abre word", true);
-            // Solo la palabra: abre la ventana y no manda nada al modelo.
+            // El defecto que se vio con la tele: sin la palabra NO se manda nada al modelo,
+            // ni aunque se acabe de decir la palabra en la frase anterior.
             CerrarVentana();
-            fallos += Caso(sb, "solo la palabra abre la ventana y no manda nada al modelo", "visor", 0.90, false, true, true, "", false);
-            bool abrio = VentanaAbierta() && SegundosQueQuedan() > 40;
-            sb.AppendLine((abrio ? "ok   " : "FALLO") + "  decir solo la palabra deja la ventana abierta (" + SegundosQueQuedan() + " s)");
-            if (!abrio) fallos++;
-            fallos += Caso(sb, "con la ventana abierta la frase entra sin repetir la palabra", "abre excel", 0.90, false, true, false, "abre excel", true);
-            // Al ejecutar, la ventana se renueva: es lo que deja dar varias ordenes seguidas.
-            CerrarVentana();
-            EscuchaSiempre = true;          // la ventana solo tiene sentido con el modo prendido
-            VentanaTrasEjecutar();
-            bool renovo = VentanaAbierta();
-            EscuchaSiempre = false;
-            sb.AppendLine((renovo ? "ok   " : "FALLO") + "  ejecutar una accion reabre la ventana");
-            if (!renovo) fallos++;
-            CerrarVentana();
-            fallos += Caso(sb, "con la ventana cerrada vuelve a pedir la palabra", "abre excel", 0.90, false, true, false, "", false);
+            fallos += Caso(sb, "solo la palabra no manda nada al modelo", "visor", 0.90, false, true, true, "", false);
+            fallos += Caso(sb, "despues de la palabra, la tele NO entra: se exige la palabra en la misma frase", "abre excel", 0.90, false, true, false, "", false);
+            fallos += Caso(sb, "ni con la tele hablando en voz alta entra sin la palabra", "el partido empieza a las ocho", 0.95, false, true, false, "", false);
+            // Compuerta de ruido: sin nivel no es una orden.
+            bool okNivel = !PasaNivel(0.00) && !PasaNivel(0.02) && PasaNivel(0.30);
+            sb.AppendLine((okNivel ? "ok   " : "FALLO") + "  la compuerta de ruido descarta lo que no trae nivel (pico minimo " + NivelMinimoFrase.ToString("0.00") + ")");
+            if (!okNivel) fallos++;
             // El aviso tiene que decir sin ambiguedad en cual de los tres estados esta.
             // El aviso solo dice "esperando"/"escuchando" si hay motor; sin motor dice la verdad.
             bool vozAntes = VozActiva;
@@ -1079,11 +1118,11 @@ namespace Visor
             EscuchaSiempre = true;
             CerrarVentana();
             e1 = EstadoDeEscucha().StartsWith("esperando");
-            AbrirVentana();
-            e2 = EstadoDeEscucha().StartsWith("escuchando");
-            CerrarVentana();
+            // Ya no hay ventana de ambiente: con el modo prendido y sin el boton, el aviso se
+            // queda en "esperando visor" y no promete que esta escuchando ordenes.
+            e2 = EstadoDeEscucha().StartsWith("esperando");
             EscuchaSiempre = false;
-            sb.AppendLine(((e0 && e1 && e2) ? "ok   " : "FALLO") + "  el aviso distingue apagado / esperando la palabra / escuchando");
+            sb.AppendLine(((e0 && e1 && e2) ? "ok   " : "FALLO") + "  el aviso distingue apagado / esperando la palabra (y no promete escucha sin la palabra)");
             if (!(e0 && e1 && e2)) fallos++;
             VozActiva = false;
             bool e3 = EstadoDeEscucha() == "sin microfono";
