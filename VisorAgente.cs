@@ -2478,7 +2478,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "minimizar_app") r = MinimizarApp(Str(p, "app"));
                     else if (tipo == "maximizar") r = MaximizarFrente();
                     else if (tipo == "leer_ocr") r = LeerOcr(Str(p, "ventana"));
-                    else if (tipo == "office_escribir") r = EscribirPorOffice(ProgramaOfficePedido(Str(p, "app")), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"), Str(p, "modo"));
+                    else if (tipo == "office_escribir") r = EscribirPorOffice(ProgramaOfficePedido(Str(p, "app")), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"), Str(p, "modo"), Str(p, "celda"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));

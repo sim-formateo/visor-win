@@ -29,7 +29,7 @@ namespace Visor
     {
         // El guion que habla con Office. Va aqui dentro, como el de la camara y el del OCR.
         // Devuelve por la salida el nombre del documento y el texto leido de vuelta.
-        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0, [string]$modo = 'nuevo')
+        internal const string GuionOffice = @"param([string]$programa = '', [string]$texto = '', [string]$salida = '', [int]$color = 0, [string]$modo = 'nuevo', [string]$celda = '')
 $ErrorActionPreference = 'Stop'
 function Fallo($m) { Write-Output ('ERROR ' + $m); exit 1 }
 function Enganchar($id) {
@@ -83,9 +83,27 @@ try {
     $fila = 1
     try { $fila = $hoja.Cells($hoja.Rows.Count, 1).End(-4162).Row + 1 } catch { $fila = 1 }
     if ($fila -lt 1) { $fila = 1 }
-    $hoja.Cells.Item($fila, 1).Value2 = $texto
+    # La celda que pidio la orden ("en la celda B15"), no donde caiga.
+    $destino = $null
+    if ($celda) {
+      try { $destino = $hoja.Range($celda) } catch { $destino = $null }
+      if (-not $destino) { Fallo ('no encuentro la celda ' + $celda) }
+    }
+    if (-not $destino) { $destino = $hoja.Cells.Item($fila, 1) }
+    if ($texto) {
+      # Si empieza con = es una FORMULA: se pone en .Formula, no como texto. Antes "1+1" se
+      # escribia como texto y la celda decia 1+1 en vez de 2.
+      if ($texto.StartsWith('=')) { $destino.Formula = $texto }
+      else { $destino.Value2 = $texto }
+    }
     $libro.Activate()
-    $leido = [string]$hoja.Cells.Item($fila, 1).Text
+    $leido = [string]$destino.Text
+    $formulaLeida = ''
+    try { $formulaLeida = [string]$destino.Formula } catch { }
+    $celdaLeida = ''
+    try { $celdaLeida = [string]$destino.Address(0, 0) } catch { }
+    Write-Output ('CELDA ' + $celdaLeida)
+    Write-Output ('FORMULA ' + $formulaLeida)
     $nombre = [string]$libro.Name
   }
   elseif ($p -eq 'powerpoint') {
@@ -143,10 +161,20 @@ try {
         }
 
         internal static string avisoOffice = "";
+        // Lo que dejo la ultima escritura de Office: la formula y la celda que se usaron.
+        internal static string UltimaFormulaOffice = "";
+        internal static string UltimaCeldaOffice = "";
+        internal static string ultimoDetalleOffice = "";
 
         internal static string OfficeEscribir(string programa, string texto, int color, string modo, out string error, out long ms, out string documento, out bool creada)
         {
+            return OfficeEscribir(programa, texto, color, modo, "", out error, out ms, out documento, out creada);
+        }
+
+        internal static string OfficeEscribir(string programa, string texto, int color, string modo, string celda, out string error, out long ms, out string documento, out bool creada)
+        {
             error = ""; ms = 0; documento = ""; creada = false; avisoOffice = "";
+            UltimaFormulaOffice = ""; UltimaCeldaOffice = ""; ultimoDetalleOffice = "";
             DateTime t0 = DateTime.Now;
             try
             {
@@ -157,7 +185,8 @@ try {
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + RutaGuionOffice() +
                     "\" -programa \"" + programa + "\" -texto \"" + (texto == null ? "" : texto.Replace("\"", "'")) +
                     "\" -salida \"" + salida + "\"" + (color != 0 ? " -color " + color : "") +
-                    " -modo \"" + (modo == null || modo.Length == 0 ? "nuevo" : modo) + "\"");
+                    " -modo \"" + (modo == null || modo.Length == 0 ? "nuevo" : modo) + "\"" +
+                    (string.IsNullOrEmpty(celda) ? "" : (" -celda \"" + celda.Replace("\"", "") + "\"")));
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -182,6 +211,8 @@ try {
                     {
                         string l = linea.Trim();
                         if (l.StartsWith("AVISO ")) { avisoOffice = l.Substring(6); continue; }
+                        if (l.StartsWith("FORMULA ")) { UltimaFormulaOffice = l.Substring(8).Trim(); continue; }
+                        if (l.StartsWith("CELDA ")) { UltimaCeldaOffice = l.Substring(6).Trim(); continue; }
                         if (l.StartsWith("DOC "))
                         {
                             string[] partes = l.Substring(4).Split('|');
@@ -266,12 +297,32 @@ try {
             return EscribirPorOffice(programa, texto, color, "nuevo");
         }
 
-        internal static string EscribirPorOffice(string programa, string texto, string color, string modo)
+        // Lo que decide si lo pedido es una formula: empieza con "=".
+        internal static bool EsFormula(string texto)
+        {
+            return texto != null && texto.TrimStart().StartsWith("=");
+        }
+
+        internal static string EscribirPorOffice(string programa, string texto, string color, string modo, string celda)
+        {
+            return EscribirPorOffice(programa, texto, color, modo, celda, "nuevo");
+        }
+
+        internal static string EscribirPorOffice(string programa, string texto, string color, string modo, string celda, string modoReal)
         {
             string error; long ms; string documento; bool creada;
-            string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), modo, out error, out ms, out documento, out creada);
+            string leido = OfficeEscribir(programa, texto, ColorDeNombre(color), modo, celda, out error, out ms, out documento, out creada);
             if (leido == null)
                 throw new Exception("no pude escribir en " + programa + " por automatización: " + error);
+            // Si lo que se pidio empieza con "=", la celda tiene que haber quedado con FORMULA, no
+            // con el texto. Se comprueba aqui y se dice en el paso.
+            if (programa == "excel" && EsFormula(texto))
+            {
+                string formulaPuesta = UltimaFormulaOffice;
+                if (formulaPuesta.Length == 0 || formulaPuesta.TrimStart().StartsWith("=") == false)
+                    throw new Exception("pedí la fórmula \"" + texto + "\" en la celda y la celda quedó con \"" + (formulaPuesta.Length > 0 ? formulaPuesta : leido) + "\": no es una fórmula");
+                ultimoDetalleOffice = "la celda " + UltimaCeldaOffice + " quedó con la fórmula " + formulaPuesta + " y muestra " + leido.Trim();
+            }
 
             // a. La ventana al frente es la del documento donde escribí, y su título lo nombra.
             string exe = ExeDeApp(programa);
@@ -334,6 +385,7 @@ try {
             ContarPalabrasDeLaVentana(h, out palabrasOk);
             return "escribí " + texto.Length + " caracteres en " + programa + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
                 (avisoOffice.Length > 0 ? "; " + avisoOffice : "") +
+                (ultimoDetalleOffice.Length > 0 ? "; " + ultimoDetalleOffice : "") +
                 (enPantallaDeInicio ? "; escribí en la pantalla de inicio de " + programa + ", el documento todavía no tenía nombre" : "") +
                 "); leí de vuelta \"" + vistoTexto + "\"; la ventana \"" + titulo + "\"" +
                 (palabrasOk >= 0 ? " marca " + palabrasOk + " palabras" : "") + " (" + ms + " ms)";

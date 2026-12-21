@@ -416,7 +416,7 @@ namespace Visor
             if (accion == "abrir") return AbrirApp(Str(campos, "app"));
             if (accion == "uia_pulsar") return UiaPulsar(Str(campos, "nombre"), Str(campos, "ventana"));
             if (accion == "uia_escribir") return UiaEscribir2(AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "campo"), Str(campos, "ventana"));
-            if (accion == "office_escribir") return EscribirPorOffice(ProgramaOfficePedido(Str(campos, "app")), AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "color"), Str(campos, "modo"));
+            if (accion == "office_escribir") return EscribirPorOffice(ProgramaOfficePedido(Str(campos, "app")), AplicarFormato(Str(campos, "texto"), Str(campos, "formato")), Str(campos, "color"), Str(campos, "modo"), Str(campos, "celda"));
             if (accion == "teclas") return Teclas(Str(campos, "teclas"));
             if (accion == "esperar") { int ms = Num(campos, "ms", 800); Thread.Sleep(ms); return "espere " + ms + " ms"; }
             if (accion == "leer_uia") return LeerUia(Str(campos, "ventana"), "local");
