@@ -1404,6 +1404,17 @@ namespace Visor
             return MandarEntrada(new ENTRADA[] { e });
         }
 
+        // Movimiento relativo: dx/dy en pixeles, sin ABSOLUTE ni VIRTUALDESK.
+        static int Raton(uint banderas, int x, int y, int dx, int dy)
+        {
+            ENTRADA e = new ENTRADA();
+            e.type = 0;
+            e.mi.dx = dx;
+            e.mi.dy = dy;
+            e.mi.dwFlags = banderas;
+            return MandarEntrada(new ENTRADA[] { e });
+        }
+
         static int Mover(int x, int y)
         {
             return Raton(0x0001 | 0x8000, x, y);
@@ -4874,6 +4885,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // hilo al escritorio que de verdad recibe la entrada.
             if (via.Length == 0)
             {
+                // Si el movimiento absoluto no llego, se prueba uno RELATIVO: dice si lo que
+                // falla es la coordenada absoluta o si en esta maquina no entra ninguna
+                // inyeccion. Sin ese dato, "no se movio" no distingue las dos cosas.
+                POINT antesRel;
+                bool hayAntesRel = GetCursorPos(out antesRel);
+                int cRel = Raton(0x0001, 0, 0, 40, 0);
+                Thread.Sleep(150);
+                POINT quedoRel;
+                bool hayQuedoRel = GetCursorPos(out quedoRel);
+                bool relMovio = hayAntesRel && hayQuedoRel && (quedoRel.X != antesRel.X || quedoRel.Y != antesRel.Y);
+                extra += " relativo(40,0)=codigo " + cRel + (relMovio ? " movio si" : " movio no");
+                if (relMovio)
+                {
+                    // Se devuelve a donde estaba antes de seguir con las otras pruebas.
+                    Raton(0x0001, 0, 0, -40, 0);
+                    Thread.Sleep(100);
+                }
                 string recorte = RecorteDelCursor();
                 if (recorte.Length > 0)
                 {

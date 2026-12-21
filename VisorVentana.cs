@@ -174,6 +174,35 @@ namespace Visor
 
         internal static bool OrdenPorPortal(string texto, bool ambiente, double confianza, out string estado, out bool detenida, out string pregunta, out string error, out bool sinPortal)
         {
+            string resumen, idOrden;
+            bool vista;
+            return OrdenPorPortal(texto, ambiente, confianza, out estado, out detenida, out pregunta, out error, out sinPortal, out vista, out resumen, out idOrden);
+        }
+
+        // La respuesta completa, con lo que hace falta para la vista previa: "vista" (el portal
+        // dejo la orden esperando el si), "resumen" (una frase en llano) y el id con el que se
+        // confirma.
+        // El portal marca "error" cuando la maquina ejecuto pero no pudo comprobar el resultado
+        // ("no comprobé que la orden completa quedara hecha"). Eso no es un fallo: a la persona
+        // se le dice "hecho, sin comprobar".
+        internal static string EstadoParaLaPersona(string estado, string detalle)
+        {
+            if (estado == "error" && detalle != null && detalle.IndexOf("no comprob", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "hecho, sin comprobar";
+            return estado;
+        }
+
+        // Confirmar o rechazar una orden que el portal dejo en vista. Va por /a/ porque la
+        // maquina trae su token, no una sesion de navegador.
+        internal static string CuerpoDeConfirmacion(string idOrden)
+        {
+            return "{\"id\":\"" + Esc(idOrden) + "\"}";
+        }
+
+        internal static bool OrdenPorPortal(string texto, bool ambiente, double confianza, out string estado, out bool detenida, out string pregunta, out string error, out bool sinPortal,
+            out bool vista, out string resumen, out string idOrden)
+        {
+            vista = false; resumen = ""; idOrden = "";
             estado = ""; pregunta = ""; error = ""; detenida = false; sinPortal = false;
             string cuerpo = CuerpoDeOrden(Id, texto, ambiente, confianza);
             string resp = PortalPost("/a/orden", cuerpo, 15000);
@@ -197,8 +226,96 @@ namespace Visor
             }
             estado = Str(d, "estado");
             if (d.TryGetValue("detenida", out v) && v != null) { try { detenida = Convert.ToBoolean(v); } catch { } }
+            if (d.TryGetValue("vista", out v) && v != null) { try { vista = Convert.ToBoolean(v); } catch { } }
             pregunta = Str(d, "pregunta");
+            resumen = Str(d, "resumen");
+            idOrden = Str(d, "orden");
+            if (idOrden.Length == 0) idOrden = Str(d, "id");
             return true;
+        }
+
+        // Confirmar o rechazar la orden que el portal dejo en vista, desde la maquina.
+        internal static string ConfirmarOrden(string idOrden, bool hacer)
+        {
+            string ruta = hacer ? "/a/orden/va" : "/a/orden/no";
+            string resp = PortalPost(ruta, CuerpoDeConfirmacion(idOrden), 15000);
+            string linea = "VOZ confirmacion: " + (hacer ? "hacer" : "no hacer") + " (" + ruta + ") -> "
+                + (string.IsNullOrEmpty(resp) ? "sin respuesta del portal" : (resp.Length > 160 ? resp.Substring(0, 160) : resp));
+            AnotarConsola(linea);
+            AnotarRemoto(linea);
+            return resp;
+        }
+
+        // El cuadro de la vista previa: lo que el portal resumio, la orden tal cual, y dos
+        // botones. Se cierra solo cuando el portal contesta.
+        internal static void PedirConfirmacion(string idOrden, string resumen, string prompt)
+        {
+            PedirConfirmacion(idOrden, resumen, prompt, "");
+        }
+
+        // Con la pregunta de la neurona: cuando el planificador pregunta algo ("Que quieres que
+        // haga en Excel?"), el cuadro la muestra y el contesta ahi mismo en vez de esperar.
+        internal static void PedirConfirmacion(string idOrden, string resumen, string prompt, string pregunta)
+        {
+            AnotarRemoto("VOZ vista: el portal dejo la orden esperando el si. resumen=\"" + resumen + "\" orden=\"" + prompt + "\" id=" + idOrden);
+            AvisoPoner("confirmar");
+            Thread h = new Thread(delegate()
+            {
+                try
+                {
+                    Form f = new Form();
+                    f.Text = "Visor - confirmar";
+                    f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.TopMost = true;
+                    f.MinimizeBox = false;
+                    f.MaximizeBox = false;
+                    f.ClientSize = new Size(460, 190);
+                    f.BackColor = Color.FromArgb(246, 249, 253);
+                    if (pregunta.Length > 0)
+                    {
+                        // La pregunta de la neurona, tal cual: es la que el tiene que contestar.
+                        Label q = new Label();
+                        q.Text = pregunta;
+                        q.Font = new Font("Segoe UI Semibold", 10f);
+                        q.ForeColor = Color.FromArgb(176, 96, 24);
+                        q.SetBounds(18, 62, 424, 44);
+                        f.Controls.Add(q);
+                        f.ClientSize = new Size(460, 232);
+                    }
+                    Label r = new Label();
+                    r.Text = resumen.Length > 0 ? resumen : "El portal dejo esta orden esperando tu si.";
+                    r.Font = new Font("Segoe UI Semibold", 11f);
+                    r.ForeColor = Color.FromArgb(26, 34, 48);
+                    r.SetBounds(18, 16, 424, 46);
+                    f.Controls.Add(r);
+                    Label p = new Label();
+                    p.Text = "\"" + prompt + "\"";
+                    p.Font = new Font("Segoe UI", 9.5f);
+                    p.ForeColor = Color.FromArgb(70, 82, 100);
+                    p.SetBounds(18, pregunta.Length > 0 ? 108 : 62, 424, 44);
+                    f.Controls.Add(p);
+                    Button si = new Button();
+                    si.Text = "Hacer";
+                    si.SetBounds(18, pregunta.Length > 0 ? 162 : 122, 200, 40);
+                    si.BackColor = Color.FromArgb(30, 92, 74);
+                    si.ForeColor = Color.White;
+                    si.FlatStyle = FlatStyle.Flat;
+                    f.Controls.Add(si);
+                    Button no = new Button();
+                    no.Text = "No hacer";
+                    no.SetBounds(238, pregunta.Length > 0 ? 162 : 122, 200, 40);
+                    no.FlatStyle = FlatStyle.Flat;
+                    f.Controls.Add(no);
+                    si.Click += new EventHandler(delegate(object o1, EventArgs e1) { f.Close(); ConfirmarOrden(idOrden, true); AvisoPoner("ejecutando"); });
+                    no.Click += new EventHandler(delegate(object o1, EventArgs e1) { f.Close(); ConfirmarOrden(idOrden, false); AvisoPoner("cancelada"); });
+                    Application.Run(f);
+                }
+                catch (Exception e) { AnotarRemoto("VOZ vista: no pude abrir el cuadro de confirmacion: " + e.Message); }
+            });
+            h.IsBackground = true;
+            h.SetApartmentState(ApartmentState.STA);
+            h.Start();
         }
 
         // Respaldo cuando el portal no contesta: el plan local del agente, con sus recetas
