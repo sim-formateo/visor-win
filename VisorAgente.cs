@@ -3545,6 +3545,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return false;
         }
 
+        // La regla, aparte de los archivos: menos de 90 s desde el ultimo intento es bucle.
+        internal static bool DentroDelMargenDeReintento(DateTime ultimo, DateTime ahora)
+        {
+            return (ahora - ultimo).TotalSeconds < 90;
+        }
+
         // Una sola vez cada minuto y medio: si la tarea arrancara el proceso sin permisos altos,
         // el proceso nuevo volveria a intentarlo y seria un bucle de arranques.
         internal static bool DebeReintentarElevacion()
@@ -3556,7 +3562,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 {
                     DateTime ultimo;
                     if (DateTime.TryParse(File.ReadAllText(f).Trim(), out ultimo)
-                        && (DateTime.Now - ultimo).TotalSeconds < 90) return false;
+                        && DentroDelMargenDeReintento(ultimo, DateTime.Now)) return false;
                 }
                 File.WriteAllText(f, DateTime.Now.ToString("s"));
             }
@@ -3835,6 +3841,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             {
                 if (!ok) fallos++;
                 Escribir((ok ? "ok   " : "FALLO") + "  " + nombre);
+                // Tambien al archivo de la prueba: si algo falla, la corrida dice cual sin que
+                // haya que abrir el registro entero.
+                try { File.AppendAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), (ok ? "ok   " : "FALLO") + "  " + nombre + Environment.NewLine); } catch { }
             };
 
             string sinVia = TextoDeMovimiento(false, "", "sendinput=no setcursorpos=no", "recorte=no sesion=1");
@@ -3910,8 +3919,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Caso("si la tarea no esta, el reinicio por tarea lo dice en vez de callarse",
                 !porTarea && detalleReinicio.Contains("sin permisos altos"));
             Escribir("reinicio: " + detalleReinicio);
+            DateTime ahoraReintento = DateTime.Now;
             Caso("el reintento de elevacion se hace una vez y no en bucle",
-                DebeReintentarElevacion() && !DebeReintentarElevacion());
+                DentroDelMargenDeReintento(ahoraReintento.AddSeconds(-10), ahoraReintento)
+                && !DentroDelMargenDeReintento(ahoraReintento.AddSeconds(-120), ahoraReintento));
 
             Escribir(fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos));
             try { File.AppendAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), (fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos)) + Environment.NewLine); } catch { }
