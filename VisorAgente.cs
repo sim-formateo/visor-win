@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.82")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.82")]
+[assembly: System.Reflection.AssemblyVersion("2.3.83")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.83")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -6164,7 +6164,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
         // Espera a que el cursor llegue al punto: el movimiento no es instantaneo, y leer
-        // de inmediato daba falsos negativos que hacian tomar el camino pesado sin motivo.
+        // de inmediato daba falsos negativos. Se le da tiempo de sobra: comprobar no puede
+        // costar que el clic siguiente caiga donde no debe.
         static bool LlegoElCursor(int x, int y, int msMax)
         {
             DateTime ini = DateTime.Now;
@@ -6176,22 +6177,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
-        // Mueve y comprueba, sin tocar nada mas: SendInput y, si no llego, SetCursorPos.
-        // El recorte del cursor y el enganche al escritorio de entrada se prueban aparte, en
-        // la prueba de arranque, porque en medio de un evento pueden romper el propio evento.
+        // Mueve con SendInput absoluto y comprueba. NO se usa SetCursorPos aqui a proposito:
+        // mueve el cursor pero el clic siguiente por SendInput cae donde estaba antes (ya se
+        // vio en la CI del 20 dic), o sea que el remedio rompe justo lo que se quiere probar.
+        // Si no llega, se dice; SetCursorPos queda solo para la prueba de arranque, donde no
+        // hay ningun clic detras.
         internal static string MoverComprobado(int x, int y, out int codigo, out string pasos)
         {
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
             codigo = MoverEntrada(x, y);                       // SendInput absoluto
-            bool fue = LlegoElCursor(x, y, 240);
-            sb.Append("sendinput=" + (fue ? "si" : "no"));
-            if (fue) { pasos = sb.ToString(); return "sendinput"; }
-            int c2 = MoverCursor(x, y);                        // SetCursorPos
-            fue = LlegoElCursor(x, y, 240);
-            sb.Append(" setcursorpos=" + (fue ? "si" : "no"));
-            if (fue) { codigo = c2; pasos = sb.ToString(); return "setcursorpos"; }
-            pasos = sb.ToString();
-            return "";
+            bool fue = LlegoElCursor(x, y, 600);
+            pasos = "sendinput=" + (fue ? "si" : "no");
+            return fue ? "sendinput" : "";
         }
 
         // La decision, aparte de la entrada de verdad, para poder probarla sin raton.
