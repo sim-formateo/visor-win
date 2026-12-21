@@ -109,6 +109,9 @@ namespace Visor
             else if (Str(orden, "action") == "prueba_movimiento") PruebaMovimiento(orden);
             // Cambiar la palabra de activacion desde el portal, o preguntarla si no trae ninguna.
             else if (Str(orden, "action") == "palabra") Programa.Palabra(orden);
+            // Medir el motor local (whisper) desde el portal: graba 5 s y deja el tiempo y el
+            // texto en el registro, sin que el tenga que abrir una terminal.
+            else if (Programa.AccionDeVoz(Str(orden, "action"))) Programa.PruebaVozPorPortal(orden);
             else Plan(orden);
         }
 

@@ -1207,6 +1207,16 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // La orden del portal y su resumen, sin microfono ni red.
+            bool okAccion = AccionDeVoz("prueba_voz") && AccionDeVoz("prueba_whisper") && !AccionDeVoz("palabra");
+            string resumenPrueba = ResumenDePruebaVoz("WHISPER prueba\ntranscripcion: 1234 ms para 5 s de audio\ntexto: \"abre word\"");
+            bool okResumen = resumenPrueba.Contains("1234 ms") && resumenPrueba.Contains("abre word")
+                && ResumenDePruebaVoz("nada").Contains("no se pudo transcribir");
+            sb.AppendLine((okAccion ? "ok   " : "FALLO") + "  la orden del portal prueba_voz se reconoce (y prueba_whisper tambien)");
+            if (!okAccion) fallos++;
+            sb.AppendLine((okResumen ? "ok   " : "FALLO") + "  el resumen de la prueba de voz lleva el tiempo y el texto: " + resumenPrueba);
+            if (!okResumen) fallos++;
+
             // El motor local (whisper): aqui no hay modelo ni microfono, y lo que se prueba es
             // que lo diga con motivo y que no intente bajar nada sin que se lo pidan.
             bool okWhisperVacio = ExeWhisper() == "" && ModeloWhisper() == "" && !WhisperListo();

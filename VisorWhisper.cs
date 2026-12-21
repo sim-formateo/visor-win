@@ -12,6 +12,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -94,10 +95,23 @@ namespace Visor
                             byte[] buf = new byte[81920];
                             int leidos;
                             long total = 0;
+                            long esperado = r.ContentLength;
+                            long ultimoAviso = -1;
                             while ((leidos = entrada.Read(buf, 0, buf.Length)) > 0)
                             {
                                 salida.Write(buf, 0, leidos);
                                 total += leidos;
+                                // Que se vea que avanza: cada 5 MB, en el registro y en la ventana.
+                                long bloque = total / (5L * 1024 * 1024);
+                                if (bloque != ultimoAviso)
+                                {
+                                    ultimoAviso = bloque;
+                                    string avance = "bajando " + etiqueta + " " + (total / (1024 * 1024)) + " de "
+                                        + (esperado > 0 ? (esperado / (1024 * 1024)).ToString() : "?") + " MB";
+                                    AnotarConsola("whisper: " + avance);
+                                    AnotarRemoto("whisper: " + avance);
+                                    try { Estado(avance); } catch { }
+                                }
                             }
                             salida.Flush();
                             if (total < 1024) throw new Exception("bajaron solo " + total + " bytes");
@@ -309,7 +323,7 @@ namespace Visor
 
         // La orden que se corre para medir: baja lo que falte, graba unos segundos y transcribe.
         // Deja el numero en el registro, que es lo que decide si esto sirve o no.
-        internal static int PruebaWhisper()
+        internal static string PruebaWhisperTexto()
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("WHISPER prueba " + DateTime.Now.ToString("s"));
@@ -341,7 +355,56 @@ namespace Visor
             Escribir(todo);
             string[] lineas = todo.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < lineas.Length; i++) { try { AnotarRemoto(lineas[i].Trim()); } catch { } }
-            return grabo ? 0 : 1;
+            return todo;
+        }
+
+        internal static int PruebaWhisper()
+        {
+            string todo = PruebaWhisperTexto();
+            return todo.Contains("grabacion: fallo") || todo.Contains("descarga: NO") ? 1 : 0;
+        }
+
+        // El resumen que se manda como paso, aparte para poder probarlo sin microfono ni red.
+        internal static string ResumenDePruebaVoz(string todo)
+        {
+            string ms = "", texto = "";
+            if (todo != null)
+            {
+                foreach (string renglon in todo.Split('\n'))
+                {
+                    string r = renglon.Trim();
+                    if (r.StartsWith("transcripcion:")) ms = r;
+                    if (r.StartsWith("texto:")) texto = r;
+                }
+            }
+            return "prueba de voz local: " + (ms.Length > 0 ? ms : "no se pudo transcribir") + (texto.Length > 0 ? " · " + texto : "");
+        }
+
+        internal static bool AccionDeVoz(string accion)
+        {
+            return accion == "prueba_voz" || accion == "prueba_whisper";
+        }
+
+        // Orden del portal: medir el motor local sin que el tenga que abrir una terminal. Deja
+        // en el registro las mismas lineas y cierra con un paso que el portal puede pintar.
+        internal static void PruebaVozPorPortal(Dictionary<string, object> orden)
+        {
+            string id = Str(orden, "id");
+            try
+            {
+                AnotarConsola("VOZ prueba local pedida desde el portal");
+                AnotarRemoto("VOZ prueba local pedida desde el portal (habla 5 segundos)");
+                try { AvisoPoner("grabando 5 s para la prueba"); } catch { }
+                string todo = PruebaWhisperTexto();
+                try { AvisoPoner(EstadoDeEscucha()); } catch { }
+                string resumen = ResumenDePruebaVoz(todo);
+                try { Paso(id, 1, 1, resumen, ms.Length > 0 ? "ok" : "error", true, null); } catch { }
+            }
+            catch (Exception e)
+            {
+                try { AnotarRemoto("VOZ prueba local: fallo: " + Corto(e.Message)); } catch { }
+                try { Paso(id, 1, 1, "prueba de voz local: fallo (" + Corto(e.Message) + ")", "error", true, null); } catch { }
+            }
         }
     }
 }
