@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.1")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.1")]
+[assembly: System.Reflection.AssemblyVersion("2.8.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.2")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5108,10 +5108,37 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return FotoDirecto(out b64);
         }
 
+        // El ultimo motivo por el que el cuadro por VNC no salio, para no repetirlo en cada
+        // cuadro (la captura corre varias veces por segundo).
+        static string detalleCuadroVnc = "";
+
         static byte[] FotoDirecto(out string b64)
         {
             b64 = "";
             UltimoError = "";
+            // Primero por el servidor VNC local: en esta maquina CopyFromScreen y DrawIconEx
+            // fallan (11:19 y 12:44 en su bitacora), y el VNC si sabe como esta la pantalla y
+            // cual es la forma del cursor. Si no contesta, se sigue por donde siempre.
+            try
+            {
+                if (VncParaLaEntrada())
+                {
+                    string det = "";
+                    Bitmap bv = null;
+                    try { bv = VncCuadro.Pedir(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, 2500, out det); }
+                    catch (Exception ev) { det = "excepcion: " + Corto(ev.Message); }
+                    if (bv != null)
+                    {
+                        using (bv) return AJPEG(bv, out b64);
+                    }
+                    if (det != detalleCuadroVnc)
+                    {
+                        detalleCuadroVnc = det;
+                        Anotar("cuadro por VNC no salio: " + det + " (sigo por la captura de siempre)");
+                    }
+                }
+            }
+            catch (Exception ev2) { Anotar("cuadro por VNC fallo: " + Corto(ev2.Message)); }
             try
             {
                 Rectangle r = SystemInformation.VirtualScreen;
@@ -5514,6 +5541,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // antes de decir que no se movio. Una prueba que grita en falso es peor que no tenerla, y
         // esta decia "NO SE MOVIO" mientras los eventos reales se aplicaban.
         // "x,y" del cursor, en pixeles fisicos de la pantalla virtual. Vacio si no se pudo leer.
+        // Donde esta el cursor, en pixeles de la pantalla virtual. Es lo que se usa para
+        // dibujar el cursor del servidor VNC en su sitio.
+        internal static bool PosicionDelCursorEnPantalla(out int x, out int y)
+        {
+            x = 0; y = 0;
+            try
+            {
+                POINT p;
+                if (GetCursorPos(out p)) { x = p.X; y = p.Y; return true; }
+            }
+            catch { }
+            return false;
+        }
+
         internal static string PosicionDelCursor()
         {
             try
@@ -8235,6 +8276,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && Vnc.EventosDeTexto("").Count == 0 && Vnc.EventosDeTexto(null).Count == 0;
             sb.AppendLine((okEvTexto ? "ok   " : "FALLO") + "  escribir un texto son dos eventos por caracter, en orden");
             if (!okEvTexto) fallos++;
+
+            // El cuadro por VNC: el formato y las codificaciones que se piden van byte a byte,
+            // porque si el formato no es el que se cree, la imagen sale con los colores
+            // cambiados o cortada, y eso no se puede probar aqui sin servidor.
+            byte[] fmt = VncCuadro.FormatoPedido();
+            bool okFmt = fmt.Length == 20 && fmt[0] == 0 && fmt[4] == 32 && fmt[5] == 24 && fmt[6] == 0 && fmt[7] == 1
+                && fmt[8] == 0 && fmt[9] == 255 && fmt[10] == 0 && fmt[11] == 255 && fmt[12] == 0 && fmt[13] == 255
+                && fmt[14] == 16 && fmt[15] == 8 && fmt[16] == 0;
+            sb.AppendLine((okFmt ? "ok   " : "FALLO") + "  el formato que se pide al VNC es 32 bits B,G,R,X con el rojo en 16: " + AHex(fmt));
+            if (!okFmt) fallos++;
+
+            byte[] encs = VncCuadro.EncodingsPedidos();
+            bool okEncs = encs.Length == 12 && encs[0] == 2 && encs[3] == 2
+                && encs[4] == 0 && encs[5] == 0 && encs[6] == 0 && encs[7] == 0
+                && encs[8] == 0xff && encs[9] == 0xff && encs[10] == 0xff && encs[11] == 0x11;
+            sb.AppendLine((okEncs ? "ok   " : "FALLO") + "  se piden dos codificaciones: Raw (0) y la forma del cursor (-239): " + AHex(encs));
+            if (!okEncs) fallos++;
+
+            byte[] pedido = VncCuadro.PedirCuadro(1920, 1080, false);
+            bool okPedido = pedido.Length == 10 && pedido[0] == 3 && pedido[1] == 0
+                && pedido[6] == 0x07 && pedido[7] == 0x80 && pedido[8] == 0x04 && pedido[9] == 0x38;
+            sb.AppendLine((okPedido ? "ok   " : "FALLO") + "  el pedido de cuadro lleva la pantalla entera: " + AHex(pedido));
+            if (!okPedido) fallos++;
 
             string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
             try
