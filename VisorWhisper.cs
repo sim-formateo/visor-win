@@ -116,9 +116,9 @@ namespace Visor
                     {
                         Dictionary<string, object> rel = o as Dictionary<string, object>;
                         if (rel == null) continue;
-                        object as;
-                        if (!rel.TryGetValue("assets", out as)) continue;
-                        object[] assets = as as object[];
+                        object listaAssets;
+                        if (!rel.TryGetValue("assets", out listaAssets)) continue;
+                        object[] assets = listaAssets as object[];
                         if (assets == null) continue;
                         foreach (object a2 in assets)
                         {
