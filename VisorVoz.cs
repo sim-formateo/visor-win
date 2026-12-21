@@ -49,6 +49,10 @@ namespace Visor
         internal static string PalabraClave = "visor";
         internal static int SegundosDeVentana = 45;
         static DateTime ventanaHasta = DateTime.MinValue;
+        // Cuantas frases lleva la ventana abierta. Tope de tres: la television ya le mando
+        // quince frases al modelo una vez y por eso la ventana se cerro; con tope vuelve,
+        // pero sin abrirle la puerta al ambiente de la casa.
+        internal static int FrasesEnVentana = 0;
 
         static SpeechRecognitionEngine motorVoz = null;
         static bool pttApretado = false;
@@ -740,6 +744,22 @@ namespace Visor
         internal static void AbrirVentana()
         {
             ventanaHasta = DateTime.Now.AddSeconds(SegundosDeVentana);
+            FrasesEnVentana = 0;
+        }
+
+        // Palabras de una frase, para la guarda de "dos palabras o mas".
+        internal static int ContarPalabras(string t)
+        {
+            if (string.IsNullOrEmpty(t)) return 0;
+            int n = 0;
+            bool dentro = false;
+            for (int i = 0; i < t.Length; i++)
+            {
+                bool letra = char.IsLetterOrDigit(t[i]);
+                if (letra && !dentro) { n++; dentro = true; }
+                else if (!letra) dentro = false;
+            }
+            return n;
         }
 
         internal static void CerrarVentana()
@@ -770,7 +790,9 @@ namespace Visor
             if (!VozActiva) return "sin microfono";
             if (pttApretado) return "escuchando (boton)";
             if (!EscuchaSiempre) return "en linea";
-            // La ventana de ambiente ya no existe: el aviso no la anuncia.
+            // Con la ventana abierta el aviso lo dice: asi se ve que esta oyendo ordenes
+            // sin la palabra, y no parece que se quedo sordo.
+            if (VentanaAbierta()) return "escuchando, quedan " + SegundosQueQuedan() + " s";
             return "esperando " + PalabraClave;
         }
 
@@ -873,10 +895,21 @@ namespace Visor
                 ambiente = true;
                 return sin;
             }
-            // Aqui estaba la ventana de 45 s: despues de decir la palabra, cualquier frase iba
-            // al modelo como ambiente. Con la tele encendida eso le mando quince frases de la
-            // television como ordenes. Se quito: la puerta es la palabra o el atajo, y nada mas.
-            motivo = "sin la palabra y sin push-to-talk";
+            // La ventana de 45 s, de vuelta y con guardas. Despues de decir la palabra (o de
+            // una orden que se ejecuto) las frases siguientes valen sin repetirla, pero solo
+            // si traen dos palabras o mas, la confianza pasa de 0.35 y la ventana no ha dado
+            // ya tres frases. Asi la tele no la llena como paso en la 2.3.67.
+            if (permanente && VentanaAbierta())
+            {
+                int palabras = ContarPalabras(limpio);
+                if (palabras < 2) { motivo = "en la ventana pero una sola palabra"; return ""; }
+                if (confianza <= 0.35) { motivo = "en la ventana pero poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+                if (FrasesEnVentana >= 3) { motivo = "la ventana ya dio tres frases"; return ""; }
+                FrasesEnVentana++;
+                ambiente = true;
+                return limpio;
+            }
+            motivo = "sin la palabra y sin push-to-talk (ventana cerrada)";
             return "";
         }
 
@@ -1085,6 +1118,7 @@ namespace Visor
             else CerrarVentana();
             AvisoPoner(EstadoDeEscucha());
             RefrescarMicro();
+            try { if (Programa.W != null) Programa.W.RefrescarEscucha(); } catch { }
             if (cambio)
             {
                 string linea = "escucha permanente: " + (on ? "prendida" : "apagada") + " (" + origen + ")";
@@ -1366,6 +1400,21 @@ namespace Visor
             sb.AppendLine((arrancaEscuchando ? "ok   " : "FALLO") + "  el modo escucha arranca prendido y el aviso dice " + EstadoDeEscucha());
             if (!arrancaEscuchando) fallos++;
             VozActiva = vozAntesArranque;
+
+            // La ventana de 45 s con guardas: entra la frase siguiente sin repetir la palabra,
+            // y no entra ni la de una sola palabra, ni la de poca confianza, ni la cuarta.
+            CerrarVentana();
+            AbrirVentana();
+            fallos += Caso(sb, "en la ventana, una frase de dos palabras entra sin la palabra", "abre word", 0.60, false, true, false, "abre word", true);
+            fallos += Caso(sb, "en la ventana, una sola palabra no entra", "word", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la poca confianza no entra", "abre paint", 0.30, false, true, false, "", false);
+            fallos += Caso(sb, "en la ventana, la segunda frase entra", "abre paint", 0.60, false, true, false, "abre paint", true);
+            fallos += Caso(sb, "en la ventana, la tercera frase entra", "abre excel", 0.60, false, true, false, "abre excel", true);
+            fallos += Caso(sb, "en la ventana, la cuarta ya no entra", "abre notepad", 0.60, false, true, false, "", false);
+            CerrarVentana();
+            fallos += Caso(sb, "con la ventana cerrada, sin la palabra no entra", "abre word", 0.60, false, true, false, "", false);
+            fallos += Caso(sb, "la palabra sola abre la ventana y no ejecuta nada", "visor", 0.90, false, true, false, "", false);
+            CerrarVentana();
 
             // La orden del portal deja la palabra vigente y la cambia, y en los dos casos la
             // ultima linea del paso dice "palabra: <la que quedo>".

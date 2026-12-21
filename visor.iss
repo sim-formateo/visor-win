@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.3.83"
+#define MyAppVersion "2.3.84"
 
 [Setup]
 AppName={#MyAppName}

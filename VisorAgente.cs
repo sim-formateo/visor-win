@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.83")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.83")]
+[assembly: System.Reflection.AssemblyVersion("2.3.84")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.84")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3722,6 +3722,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
             // El aviso arranca acoplado y chico, y las ocho anclas caen donde deben.
             bool okChico = !ov.Expandido && ov.Size.Width == 112 && ov.Size.Height == 26;
+            bool okGuardado = Overlay.AnclaDeGuardado("300,500") == "derecha"
+                && Overlay.AnclaDeGuardado("abajo-derecha|1") == "abajo-derecha"
+                && Overlay.AnclaDeGuardado("lo que sea") == "derecha"
+                && Overlay.AnclaDeGuardado("") == "derecha";
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             bool okAnclas = Overlay.AnclaMasCercanaEn(new Point(area.Right - 2, area.Top + area.Height / 2), area, 112, 26, 8) == "derecha"
                 && Overlay.AnclaMasCercanaEn(new Point(area.Left + 2, area.Top + area.Height / 2), area, 112, 26, 8) == "izquierda"
@@ -3732,9 +3736,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okGrande = ov.Size.Width == 210 && ov.Size.Height == 44;
             ov.Expandido = false; ov.AplicarAncla();
             Escribir((okChico ? "ok   " : "FALLO") + "  el aviso arranca acoplado y chico");
+            Escribir((okGuardado ? "ok   " : "FALLO") + "  el ancla guardada se lee bien: el formato viejo x,y no lo deja pegado abajo");
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
-            if (!(okChico && okAnclas && okGrande)) return 1;
+            if (!(okChico && okAnclas && okGrande && okGuardado)) return 1;
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
@@ -7208,19 +7213,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (File.Exists(f))
                 {
                     string guardado = File.ReadAllText(f).Trim();
-                    // Formato nuevo: "ancla|1" o "ancla|0". Viejo: "x,y".
+                    // Solo vale el formato nuevo: "ancla|1" o "ancla|0". El viejo "x,y" era de
+                    // cuando el aviso flotaba donde cayera, y al traducirlo a un ancla lo dejaba
+                    // pegado abajo, encima de la barra de tareas, en vez del borde derecho que
+                    // es donde va. Por eso ese formato se ignora.
                     if (guardado.Contains("|"))
                     {
                         string[] dos = guardado.Split('|');
-                        if (dos[0].Length > 0) Ancla = dos[0];
+                        if (dos[0].Length > 0) Ancla = AnclaDeGuardado(guardado);
                         Expandido = dos.Length > 1 && dos[1] == "1";
-                    }
-                    else if (guardado.Contains(","))
-                    {
-                        string[] xy = guardado.Split(',');
-                        int x = 0, y = 0;
-                        if (xy.Length == 2 && int.TryParse(xy[0], out x) && int.TryParse(xy[1], out y))
-                            Ancla = AnclaMasCercana(new Point(x, y));
                     }
                 }
             }
@@ -7373,7 +7374,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 26, 34, 48)))
             {
                 string corto = Estado;
-                if (corto.Length > 14) corto = corto.Substring(0, 14);
+                // Antes se cortaba a catorce letras y "esperando visor" salia como "esperando
+                // viso". Ahora se mide: si cabe, va entero; si no, se recorta con puntos.
+                float ancho = s.Width - 30f;
+                if (g.MeasureString(corto, f).Width > ancho)
+                {
+                    while (corto.Length > 1 && g.MeasureString(corto + "\u2026", f).Width > ancho)
+                        corto = corto.Substring(0, corto.Length - 1);
+                    corto = corto + "\u2026";
+                }
                 g.DrawString(corto, f, b, new PointF(26, cy - 9));
             }
         }
@@ -7546,6 +7555,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Donde va segun el ancla, en la pantalla donde este el puntero.
         // Donde queda una esquina o lateral, dado el area de trabajo y el tamano de la caja.
         // Aparte para poder probarlo sin ventana.
+        // Cual de las ocho anclas dice el archivo guardado. Si no es una de las ocho (o es el
+        // formato viejo "x,y"), el aviso arranca pegado al borde derecho: es donde va.
+        internal static string AnclaDeGuardado(string guardado)
+        {
+            if (string.IsNullOrEmpty(guardado)) return "derecha";
+            string g = guardado.Trim();
+            int barra = g.IndexOf('|');
+            if (barra >= 0) g = g.Substring(0, barra);
+            for (int i = 0; i < Anclas.Length; i++)
+                if (string.Equals(Anclas[i], g, StringComparison.OrdinalIgnoreCase)) return Anclas[i];
+            return "derecha";
+        }
+
         internal static Point PuntoDeAncla(string ancla, Rectangle area, int w, int h, int m)
         {
             int x = area.Right - w - m, y = area.Top + (area.Height - h) / 2;
@@ -7737,6 +7759,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         Button botonModelo;
         Label tokenEstado;
         Button boton;
+        Button botonEscucha;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
         ToolStripMenuItem itemModo = null;
@@ -8074,7 +8097,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             ActualizarEstadoToken();
 
             Button micro = new Button();
-            micro.Text = "Micrófono";
+            // No es un indicador de estado: es el boton de hablar. Decia "Micrófono" y se leia
+            // como si el microfono estuviera prendido o apagado; ahora lo dice.
+            micro.Text = "Hablar (mantener)";
             micro.Location = new Point(44, 242);
             micro.Size = new Size(150, 34);
             micro.FlatStyle = FlatStyle.Flat;
@@ -8088,25 +8113,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             micro.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(false); });
             Controls.Add(micro);
 
-            Button escuchar = new Button();
-            escuchar.Text = "Escuchar";
-            escuchar.Location = new Point(204, 242);
-            escuchar.Size = new Size(230, 34);
-            escuchar.FlatStyle = FlatStyle.Flat;
-            escuchar.FlatAppearance.BorderSize = 0;
-            escuchar.BackColor = Material(TemaClaro);
-            escuchar.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244);
-            escuchar.Font = new Font("Segoe UI Semibold", 9f);
-            escuchar.Cursor = Cursors.Hand;
-            using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, escuchar.Width, escuchar.Height), 10)) escuchar.Region = new Region(re);
-            escuchar.Click += new EventHandler(delegate(object o, EventArgs e)
+            botonEscucha = new Button();
+            botonEscucha.Text = "Escuchar";
+            botonEscucha.Location = new Point(204, 242);
+            botonEscucha.Size = new Size(230, 34);
+            botonEscucha.FlatStyle = FlatStyle.Flat;
+            botonEscucha.FlatAppearance.BorderSize = 0;
+            botonEscucha.BackColor = Material(TemaClaro);
+            botonEscucha.ForeColor = TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244);
+            botonEscucha.Font = new Font("Segoe UI Semibold", 9f);
+            botonEscucha.Cursor = Cursors.Hand;
+            using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, botonEscucha.Width, botonEscucha.Height), 10)) botonEscucha.Region = new Region(re);
+            botonEscucha.Click += new EventHandler(delegate(object o, EventArgs e)
             {
                 // Tambien por el camino unico: el texto ya no pide palabra de activacion,
                 // porque ahora decide el modelo si le hablan a el.
                 Programa.PonerEscucha(!Programa.EscuchaSiempre, "boton Escuchar de la ventana");
-                escuchar.Text = Programa.EscuchaSiempre ? "Escuchando" : "Escuchar";
+                RefrescarEscucha();
             });
-            Controls.Add(escuchar);
+            Controls.Add(botonEscucha);
+            // Se pinta desde el estado real, no desde lo ultimo que alguien pulso: antes el
+            // boton podia decir "Escuchando" con el modo apagado y parecia que no oia.
+            RefrescarEscucha();
 
             Label equis = new Label();
             equis.Text = "\u2715";
@@ -8442,6 +8470,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 ActualizarEstadoToken();
             }
             catch (Exception ex) { try { Programa.AnotarConsola("no pude mostrar el campo del token: " + ex.Message); } catch { } }
+        }
+
+        // El boton del modo escucha, pintado desde el estado de verdad. Se llama al crearlo y
+        // cada vez que el modo cambia por otra via (el portal, el menu, el doble toque).
+        internal void RefrescarEscucha()
+        {
+            try
+            {
+                if (botonEscucha == null) return;
+                if (InvokeRequired) { BeginInvoke(new Action(RefrescarEscucha)); return; }
+                botonEscucha.Text = Programa.EscuchaSiempre ? "Escuchando" : "Escuchar";
+                botonEscucha.BackColor = Programa.EscuchaSiempre ? Color.FromArgb(30, 92, 74) : Material(TemaClaro);
+                botonEscucha.ForeColor = Programa.EscuchaSiempre ? Color.FromArgb(226, 246, 238) : (TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244));
+            }
+            catch { }
         }
 
         public void ActualizarEstadoToken()
