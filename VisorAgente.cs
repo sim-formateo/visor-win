@@ -7446,9 +7446,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okUCur = uCur.Contains("&cx=400&cy=225") && uCur.Contains("&cur=1");
             sb.AppendLine((okUCur ? "ok   " : "FALLO") + "  la direccion del cuadro lleva el cursor real y cur=1: " + uCur);
             if (!okUCur) fallos++;
+            // Sin cursor conocido se manda -1 explicito (no se omite): si se omite, el portal no
+            // distingue "no lo mandó" de "no hay cursor" y se queda con su -1 por defecto, pero
+            // ademas no puede saber que el agente lo intento. Lo que no se manda es cur=1.
             string uSin = UrlDeCuadro("sala-1", 5, 800, 450, true, -1, -1, false);
-            bool okUSin = !uSin.Contains("&cx=") && !uSin.Contains("&cur=");
-            sb.AppendLine((okUSin ? "ok   " : "FALLO") + "  sin cursor conocido no se inventa cx ni cur: " + uSin);
+            bool okUSin = uSin.Contains("&cx=-1&cy=-1") && !uSin.Contains("&cur=");
+            sb.AppendLine((okUSin ? "ok   " : "FALLO") + "  sin cursor conocido se manda cx=-1 cy=-1 explicito y sin cur: " + uSin);
             if (!okUSin) fallos++;
 
             // El arrastre como lo manda el portal: "arrastrar" con x2,y2 igual al origen es el
