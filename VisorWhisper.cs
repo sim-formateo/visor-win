@@ -924,6 +924,26 @@ namespace Visor
             // El bucle lo detecta solo al ver la tecla suelta; aqui no hay nada que forzar.
         }
 
+        // Si vale gastar whisper en esta frase. Con el boton apretado siempre vale; lo que no
+        // viene del boton tiene que traer voz de verdad (pico >= 0.15) y no puede ser una frase
+        // cada menos de 4 s. Antes se transcribia la tele: 87 veces en 13 minutos.
+        internal static bool ValeTranscribir(double pico, bool conBoton, double segundosDesdeLaUltima, out string motivo)
+        {
+            motivo = "";
+            if (conBoton) return true;
+            if (pico < 0.15)
+            {
+                motivo = "pico " + pico.ToString("0.00") + " sin el boton: suena a ruido de fondo";
+                return false;
+            }
+            if (segundosDesdeLaUltima < 4)
+            {
+                motivo = "ya se transcribio una frase hace " + ((int)segundosDesdeLaUltima) + " s y esta no viene del boton";
+                return false;
+            }
+            return true;
+        }
+
         // Una sola transcripcion a la vez, y en un hilo de prioridad baja.
         static int transcripcionEnCurso = 0;
         static DateTime ultimaTranscripcionAmbiente = DateTime.MinValue;
@@ -968,21 +988,14 @@ namespace Visor
                 // Sin esto la maquina pasaba el dia transcribiendo la tele: 87 transcripciones en
                 // 13 minutos, y el clic y la voz se sentian muertos.
                 bool conBoton = pttApretado;
-                if (!conBoton)
+                double desdeLaUltima = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
+                string motivoGasto;
+                if (!ValeTranscribir(pico, conBoton, desdeLaUltima, out motivoGasto))
                 {
-                    if (pico < 0.15)
-                    {
-                        AnotarRemoto("whisper: pico " + pico.ToString("0.00") + " sin el boton -> no se transcribe (suena a ruido de fondo)");
-                        return;
-                    }
-                    double desdeLaUltima = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
-                    if (desdeLaUltima < 4)
-                    {
-                        AnotarRemoto("whisper: ya se transcribio una frase hace " + ((int)desdeLaUltima) + " s y esta no viene del boton -> se tira");
-                        return;
-                    }
-                    ultimaTranscripcionAmbiente = DateTime.Now;
+                    AnotarRemoto("whisper: no se transcribe " + motivoGasto);
+                    return;
                 }
+                if (!conBoton) ultimaTranscripcionAmbiente = DateTime.Now;
                 string wav = Path.Combine(Carpeta, "frase.wav");
                 EscribirWav(wav, pcm, 16000, 1, 16);
                 int ms;

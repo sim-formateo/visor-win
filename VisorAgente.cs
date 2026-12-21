@@ -3998,6 +3998,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch (Exception e) { Escribir("no pude probar la configuracion del servidor: " + e.Message); }
             finally { try { File.Delete(cfg); } catch { } Servidor = "https://portal.14saa1.workers.dev"; }
 
+            // La transcripcion ya no corre en el hilo del micro y las frases de fondo se tiran:
+            // esas dos cosas son lo que tenia ahogada la maquina.
+            string motivoGasto = "";
+            Caso("con el boton siempre se transcribe; sin el boton solo si hay voz (pico 0.15) y una cada 4 s",
+                ValeTranscribir(0.02, true, 0, out motivoGasto)
+                && !ValeTranscribir(0.02, false, 60, out motivoGasto)
+                && !ValeTranscribir(0.60, false, 1, out motivoGasto)
+                && ValeTranscribir(0.60, false, 10, out motivoGasto));
+
             string posCursor = PosicionDelCursor();
             Caso("la posicion del cursor se puede leer y va en la consulta del portal",
                 posCursor.Length == 0 || (posCursor.Contains(",") && posCursor.Split(',').Length == 2));
@@ -7313,6 +7322,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         // Ciclo de la vista en vivo. Sale cuando el portal dice que ya, cuando
         // se vence el tiempo pedido o cuando la persona pausa el agente.
+        static long eventosVivo = 0, eventosPunteroVivo = 0;
+        static DateTime ultimoResumenVivo = DateTime.MinValue;
+
         static void Vivo(Dictionary<string, object> orden)
         {
             string id = Str(orden, "id");
@@ -7488,9 +7500,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                             {
                                 Dictionary<string, object> ev = lista[k] as Dictionary<string, object>;
                                 if (ev == null) continue;
+                                eventosVivo++;
+                                string tipoEv = Str(ev, "tipo");
+                                if (tipoEv == "mover" || tipoEv == "clic" || tipoEv == "arrastrar" || tipoEv == "rueda") eventosPunteroVivo++;
                                 try { VivoAplicar(ev); }
                                 catch (Exception eEv) { Anotar("vivo: evento fallo: " + eEv.Message); }
                             }
+                        }
+                        // Cada 10 s, cuantos cuadros subieron y cuantos eventos bajaron: si los
+                        // cuadros suben y los eventos quedan en 0, el clic no esta llegando y se
+                        // sabe en cual eslabon (el portal no los manda).
+                        if ((DateTime.Now - ultimoResumenVivo).TotalSeconds >= 10)
+                        {
+                            ultimoResumenVivo = DateTime.Now;
+                            AnotarRemoto("vivo: cuadros subidos=" + seqSubidos + " eventos recibidos=" + eventosVivo
+                                + " (de esos, puntero=" + eventosPunteroVivo + ") en la sala " + sala);
                         }
                         object sg;
                         if (d.TryGetValue("seguir", out sg) && !Convert.ToBoolean(sg)) break;
