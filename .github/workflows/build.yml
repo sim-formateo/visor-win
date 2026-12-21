@@ -824,8 +824,10 @@ jobs:
 
           # El reinicio se hace por la MISMA tarea que en su maquina ("Visor local"), asi que
           # la prueba cubre tambien ese paso.
-          $node = (Get-Command node).Source
-          schtasks /Create /TN "Visor local" /TR "cmd /c cd /d $raiz && \"$node\" servidor.mjs" /SC ONCE /ST 00:00 /F | Out-Null
+          # Un .bat de arranque, para no pelear con las comillas dentro de schtasks.
+          $arranque = Join-Path $raiz 'arranque.bat'
+          Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`nnode servidor.mjs"
+          schtasks /Create /TN "Visor local" /TR "`"$arranque`"" /SC ONCE /ST 00:00 /F | Out-Null
           schtasks /Run /TN "Visor local" | Out-Null
           Start-Sleep -Seconds 6
           $antesContesta = $false
@@ -834,7 +836,18 @@ jobs:
 
           # La URL del release ANTERIOR: sus assets son los buenos y ya existen.
           $base = 'https://github.com/sim-formateo/visor-win/releases/download/v2.9.3'
-          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
+
+          # Primero, la guarda: con un portal.js que el Visor no conoce, NO tiene que tocarlo.
+          $g = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
+          $fg = Join-Path $env:TEMP 'prueba-portal.txt'
+          $textoGuarda = if (Test-Path $fg) { Get-Content $fg -Raw } else { '' }
+          Write-Host $textoGuarda
+          if ($g.ExitCode -eq 0) { throw "con un portal.js que no conoce, la actualizacion no tenia que aceptarlo" }
+          if ($textoGuarda -notmatch 'no la toco') { throw "la guarda no dijo 'no la toco': $textoGuarda" }
+          if ((Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower() -eq '5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92') { throw "toco el portal.js que dijo que no iba a tocar" }
+          Write-Host "guarda OK: no toco un portal.js que no conoce"
+
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base, '--forzar-guarda') -PassThru -Wait -NoNewWindow
           $f = Join-Path $env:TEMP 'prueba-portal.txt'
           if (Test-Path $f) { Get-Content $f }
           "### Actualizacion del portal de punta a punta" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

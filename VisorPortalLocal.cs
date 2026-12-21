@@ -41,6 +41,9 @@ namespace Visor
         // Solo para la prueba de punta a punta: la carpeta y la direccion de donde bajar.
         internal static string CarpetaPortalForzada = "";
         internal static string UrlBasePortalForzada = "";
+        // Solo para la prueba: saltarse la guarda de "lo que no conozco no lo toco" para poder
+        // partir de un portal.js cualquiera. En la maquina del usuario esto NUNCA se pone.
+        internal static bool SaltarGuardaPortal = false;
 
         // La linea de la bitacora, aparte, para poder probarla sin tocar nada.
         internal static string TextoDelPortal(bool yaEstaba, bool ocupado, string motivo, bool aplicado, string versionVista, bool restaurado)
@@ -314,7 +317,7 @@ namespace Visor
                 bool conocidoViejo = false;
                 for (int i = 0; i < ShaPortalJsViejos.Length; i++)
                     if (string.Equals(shaPortalEnDisco, ShaPortalJsViejos[i], StringComparison.OrdinalIgnoreCase)) conocidoViejo = true;
-                if (!conocidoViejo)
+                if (!conocidoViejo && !SaltarGuardaPortal)
                 {
                     string aviso = "portal: hay una version que no conozco (portal.js sha256 " + shaPortalEnDisco + "); no la toco";
                     try { AnotarConsola(aviso); } catch { }

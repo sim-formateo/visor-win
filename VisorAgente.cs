@@ -276,7 +276,9 @@ namespace Visor
                         // --prueba-portal <carpeta> [<urlBase del release>]
                         pruebaPortal = true;
                         if (i + 1 < args.Length) CarpetaPortalForzada = args[i + 1];
-                        if (i + 2 < args.Length) UrlBasePortalForzada = args[i + 2];
+                        if (i + 2 < args.Length && !args[i + 2].StartsWith("--")) UrlBasePortalForzada = args[i + 2];
+                        for (int j = i; j < args.Length && j < i + 5; j++)
+                            if (args[j] == "--forzar-guarda") SaltarGuardaPortal = true;
                     }
                     if (args[i] == "--banco") { bancoPrueba = true; }
                     if (args[i] == "--prueba-aprender") { pruebaAprender = true; }
