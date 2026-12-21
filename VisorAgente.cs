@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.0")]
+[assembly: System.Reflection.AssemblyVersion("2.8.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.1")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -458,7 +458,7 @@ namespace Visor
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
                 // El VNC local se mira en segundo plano: si no esta, se dice y no pasa nada mas.
-                try { ThreadPool.QueueUserWorkItem(delegate(object o) { InformarVnc(true); }); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { InformarVnc(true); try { VncParaLaEntrada(); } catch { } }); } catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
@@ -1382,6 +1382,14 @@ namespace Visor
         internal static int TeclearTexto(string texto)
         {
             if (texto == null) return -1;
+            // Con el VNC local disponible el texto va por RFB: SendInput se da por bueno en
+            // esta maquina y las teclas no llegan a nadie.
+            if (VncParaLaEntrada())
+            {
+                string error = Vnc.MandarEventos(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, Vnc.EventosDeTexto(texto));
+                if (error.Length == 0) return 0;
+                vncEntrada = -1;
+            }
             int fallo = 0;
             for (int i = 0; i < texto.Length; i++)
             {
@@ -5358,8 +5366,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             POINT antes;
             bool hayAntes = GetCursorPos(out antes);
             Rectangle v = PantallaParaLaEntrada();
+            // El destino NO puede ser donde ya esta el cursor: si lo es, la prueba no prueba
+            // nada y antes cantaba "SE MOVIO" sin haber movido nada (falso verde en su maquina,
+            // 12:44: pedi 960,540 antes=960,540 quedo=960,540 -> SE MOVIO).
+            string puntoObjetivo = PuntoParaProbar(v, hayAntes ? antes.X : v.Left + v.Width / 2, hayAntes ? antes.Y : v.Top + v.Height / 2);
+            string[] xyObjetivo = puntoObjetivo.Split(',');
             int objetivoX = v.Left + v.Width / 2;
             int objetivoY = v.Top + v.Height / 2;
+            try { objetivoX = int.Parse(xyObjetivo[0]); objetivoY = int.Parse(xyObjetivo[1]); } catch { }
+            bool elPuntoYaEraElActual = hayAntes && Math.Abs(antes.X - objetivoX) <= 2 && Math.Abs(antes.Y - objetivoY) <= 2;
             int codigo;
             string pasos;
             string via = MoverComprobado(objetivoX, objetivoY, out codigo, out pasos);
@@ -5412,13 +5427,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool elevado = ProcesoElevado();
             string conexion = EstadoDeConexion();
             string causa = CausaDeNoMovimiento();
-            AnotarRemoto("movimiento: " + (cayo ? "cayo donde se pidio" : (movio ? "cayo en otro lado" : "NO SE MOVIO"))
+            AnotarRemoto("movimiento: " + (elPuntoYaEraElActual ? "no probe nada (el punto pedido era el actual)"
+                    : (cayo ? "cayo donde se pidio" : (movio ? "cayo en otro lado" : "NO SE MOVIO")))
                 + " elevado=" + (elevado ? "si" : "no") + " conexion=" + conexion + " causa=" + causa);
             string linea = "prueba de movimiento: pedi " + objetivoX + "," + objetivoY + " codigo=" + codigo
                 + " via=" + (via.Length == 0 ? "ninguna" : via)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
-                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
+                + " -> " + (elPuntoYaEraElActual ? "NO PRUEBA NADA (el punto pedido es donde ya estaba el cursor)"
+                    : (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO")))
                 + " elevado=" + (elevado ? "si" : "no")
                 + " pantalla: fisica=" + v.Left + "," + v.Top + " " + v.Width + "x" + v.Height
                 + " logica=" + SystemInformation.VirtualScreen.Width + "x" + SystemInformation.VirtualScreen.Height
@@ -7416,8 +7433,87 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return e == 0 ? -1 : e;
         }
 
-        // Un boton del raton por SendInput, que si dice si fallo (mouse_event no dice nada).
+        // Que botones quedan apretados segun el VNC. Se lleva aparte porque el PointerEvent
+        // de RFB no dice "aprieta": dice como queda el raton despues del evento.
+        static int mascaraVnc = 0;
+
+        // Se puede mandar la entrada por el VNC local. Se mira una vez y se recuerda; si no
+        // esta, se vuelve a mirar cada dos minutos, porque el servicio se puede instalar con
+        // el agente ya corriendo.
+        static int vncEntrada = 0;
+        static DateTime vncMirado = DateTime.MinValue;
+
+        internal static bool VncParaLaEntrada()
+        {
+            if (vncEntrada > 0) return true;
+            if (vncEntrada < 0 && (DateTime.Now - vncMirado).TotalSeconds < 120) return false;
+            vncMirado = DateTime.Now;
+            vncEntrada = -1;
+            try
+            {
+                if (!PuertoVncEscucha()) return false;
+                string pw = AsegurarPasswordVnc();
+                if (pw.Length == 0) return false;
+                System.Net.Sockets.TcpClient c = Vnc.Conectar(Vnc.PuertoPorDefecto);
+                try
+                {
+                    int a, b;
+                    Vnc.Entrar(c, pw, out a, out b);
+                    vncEntrada = 1;
+                    return true;
+                }
+                finally { try { c.Close(); } catch { } }
+            }
+            catch { return false; }
+        }
+
+        // Un boton del raton. Con el VNC local disponible va por RFB, que es la unica via que
+        // inyecta de verdad en esta maquina; si no, por SendInput como siempre.
         internal static int Boton(uint banderas, uint datos)
+        {
+            if (VncParaLaEntrada())
+            {
+                int x = 0, y = 0;
+                POINT p;
+                if (GetCursorPos(out p)) { x = p.X; y = p.Y; }
+                string pw = AsegurarPasswordVnc();
+                List<byte[]> ev = new List<byte[]>();
+                if (banderas == 0x0800)
+                {
+                    // Rueda: en VNC son los botones 4 y 5, un aprieta-suelta por muesca.
+                    int d = (int)datos / 120;
+                    int boton = d >= 0 ? 8 : 16;
+                    int veces = Math.Abs(d);
+                    for (int i = 0; i < veces; i++)
+                    {
+                        ev.Add(Vnc.EventoPuntero(x, y, mascaraVnc | boton));
+                        ev.Add(Vnc.EventoPuntero(x, y, mascaraVnc));
+                    }
+                }
+                else
+                {
+                    int m = mascaraVnc;
+                    if (banderas == 0x0002) m |= 1;
+                    else if (banderas == 0x0008) m |= 4;
+                    else if (banderas == 0x0020) m |= 2;
+                    else if (banderas == 0x0004) m &= ~1;
+                    else if (banderas == 0x0010) m &= ~4;
+                    else if (banderas == 0x0040) m &= ~2;
+                    ev.Add(Vnc.EventoPuntero(x, y, m));
+                    string error = Vnc.MandarEventos(pw, Vnc.PuertoPorDefecto, ev);
+                    if (error.Length == 0) { mascaraVnc = m; return 0; }
+                    vncEntrada = -1;
+                    return MandarEntradaPorWin32(banderas, datos);
+                }
+                string errorRueda = Vnc.MandarEventos(pw, Vnc.PuertoPorDefecto, ev);
+                if (errorRueda.Length == 0) return 0;
+                vncEntrada = -1;
+            }
+            return MandarEntradaPorWin32(banderas, datos);
+        }
+
+        // Un boton del raton por SendInput, que si dice si fallo (mouse_event no dice nada).
+        internal static int MandarEntradaPorWin32(uint banderas, uint datos)
         {
             ENTRADA e = new ENTRADA();
             e.type = 0;
@@ -8110,6 +8206,36 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okPuntoPrueba ? "ok   " : "FALLO") + "  la prueba de movimiento pide un punto distinto del actual: " + PuntoParaProbar(vp, 960, 540));
             if (!okPuntoPrueba) fallos++;
 
+            // Los eventos que se mandan por RFB: el puntero con su mascara de botones y la
+            // tecla con su keysym. Son bytes puros, asi que se prueban aqui sin servidor.
+            byte[] evP = Vnc.EventoPuntero(300, 700, 1);
+            bool okEvP = evP.Length == 6 && evP[0] == 5 && evP[1] == 1 && evP[2] == 0x01 && evP[3] == 0x2C
+                && evP[4] == 0x02 && evP[5] == 0xBC;
+            sb.AppendLine((okEvP ? "ok   " : "FALLO") + "  el PointerEvent lleva la mascara y la posicion: " + AHex(evP));
+            if (!okEvP) fallos++;
+
+            byte[] evT = Vnc.EventoTecla(0xff0d, true);
+            byte[] evT2 = Vnc.EventoTecla(0xff0d, false);
+            bool okEvT = evT.Length == 8 && evT[0] == 4 && evT[1] == 1 && evT[6] == 0xff && evT[7] == 0x0d
+                && evT2[1] == 0;
+            sb.AppendLine((okEvT ? "ok   " : "FALLO") + "  el KeyEvent dice si aprieta o suelta y lleva el keysym: " + AHex(evT));
+            if (!okEvT) fallos++;
+
+            bool okKeysym = Vnc.KeysymDe('a') == 0x61 && Vnc.KeysymDe('\n') == 0xff0d
+                && Vnc.KeysymDe('n') == 0x6e && Vnc.KeysymDe((char)0xf1) == 0xf1
+                && Vnc.KeysymDe((char)0x20ac) == 0x010020ac
+                && Vnc.KeysymDeNombre("enter") == 0xff0d && Vnc.KeysymDeNombre("borrar") == 0xff08
+                && Vnc.KeysymDeNombre("loquesea") == 0;
+            sb.AppendLine((okKeysym ? "ok   " : "FALLO") + "  los keysyms: letras por su codigo, enie y acentos por Latin-1, el resto por Unicode");
+            if (!okKeysym) fallos++;
+
+            List<byte[]> evTexto = Vnc.EventosDeTexto("hola");
+            bool okEvTexto = evTexto.Count == 8 && evTexto[0][1] == 1 && evTexto[1][1] == 0
+                && evTexto[6][1] == 1 && evTexto[7][1] == 0
+                && Vnc.EventosDeTexto("").Count == 0 && Vnc.EventosDeTexto(null).Count == 0;
+            sb.AppendLine((okEvTexto ? "ok   " : "FALLO") + "  escribir un texto son dos eventos por caracter, en orden");
+            if (!okEvTexto) fallos++;
+
             string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
             try
             {
@@ -8226,7 +8352,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // La prueba de movimiento: aqui no mueve nada (el runner no tiene escritorio
             // interactivo), pero tiene que devolver un veredicto claro y no reventar.
             string pm = PruebaDeMovimiento();
-            bool okPm = pm.Contains("prueba de movimiento") && (pm.Contains("NO SE MOVIO") || pm.Contains("SE MOVIO"));
+            bool okPm = pm.Contains("prueba de movimiento") && (pm.Contains("NO SE MOVIO") || pm.Contains("SE MOVIO") || pm.Contains("NO PRUEBA NADA"));
             sb.AppendLine((okPm ? "ok   " : "FALLO") + "  la prueba de movimiento da veredicto: " + pm);
             if (!okPm) fallos++;
 

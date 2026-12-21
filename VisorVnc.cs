@@ -476,5 +476,94 @@ namespace Visor
             }
             return TextoDeLaPrueba(true, true, movio, "", x + "," + y, estaba, quedo);
         }
+
+        // ---- eventos: lo que hay que mandar para que el toque y la tecla entren de verdad ----
+
+        // PointerEvent: tipo 5, mascara de botones, x, y. La mascara dice que botones quedan
+        // apretados DESPUES del evento: 1 izquierdo, 2 medio, 4 derecho, 8 y 16 la rueda.
+        internal static byte[] EventoPuntero(int x, int y, int mascara)
+        {
+            return new byte[] { 5, (byte)(mascara & 0xff),
+                (byte)((x >> 8) & 0xff), (byte)(x & 0xff),
+                (byte)((y >> 8) & 0xff), (byte)(y & 0xff) };
+        }
+
+        // KeyEvent: tipo 4, abajo/arriba, dos bytes de relleno y el keysym X11.
+        internal static byte[] EventoTecla(int keysym, bool abajo)
+        {
+            return new byte[] { 4, (byte)(abajo ? 1 : 0), 0, 0,
+                (byte)((keysym >> 24) & 0xff), (byte)((keysym >> 16) & 0xff),
+                (byte)((keysym >> 8) & 0xff), (byte)(keysym & 0xff) };
+        }
+
+        // El keysym de un caracter: los de Latin-1 valen su codigo y el resto va como Unicode
+        // (0x01000000 + codigo), que es lo que entiende TightVNC. Asi la enie y los acentos
+        // entran sin depender de la distribucion del teclado.
+        internal static int KeysymDe(char c)
+        {
+            int v = (int)c;
+            if (v >= 0x20 && v <= 0x7e) return v;
+            if (v >= 0xa0 && v <= 0xff) return v;
+            if (c == '\n' || c == '\r') return 0xff0d;
+            if (c == '\t') return 0xff09;
+            if (c == '\b') return 0xff08;
+            return 0x01000000 | v;
+        }
+
+        // Las teclas que no son texto, por nombre. 0 = no la conozco.
+        internal static int KeysymDeNombre(string nombre)
+        {
+            switch ((nombre == null ? "" : nombre).Trim().ToLower())
+            {
+                case "enter": case "intro": case "return": return 0xff0d;
+                case "tab": return 0xff09;
+                case "esc": case "escape": return 0xff1b;
+                case "borrar": case "backspace": return 0xff08;
+                case "supr": case "delete": return 0xffff;
+                case "arriba": case "up": return 0xff52;
+                case "abajo": case "down": return 0xff54;
+                case "izquierda": case "left": return 0xff51;
+                case "derecha": case "right": return 0xff53;
+                case "inicio": case "home": return 0xff50;
+                case "fin": case "end": return 0xff57;
+                case "win": return 0xffeb;
+                default: return 0;
+            }
+        }
+
+        // Los eventos de escribir un texto entero, en orden. Aparte de la red para poder
+        // probarlo sin servidor.
+        internal static List<byte[]> EventosDeTexto(string texto)
+        {
+            List<byte[]> ev = new List<byte[]>();
+            if (texto == null) return ev;
+            for (int i = 0; i < texto.Length; i++)
+            {
+                int k = KeysymDe(texto[i]);
+                ev.Add(EventoTecla(k, true));
+                ev.Add(EventoTecla(k, false));
+            }
+            return ev;
+        }
+
+        // Manda una lista de eventos en UNA sola conexion: entrar y autenticarse por cada
+        // tecla costaria mas que la tecla. Devuelve "" si fueron, o el motivo.
+        internal static string MandarEventos(string password, int puerto, List<byte[]> eventos)
+        {
+            if (eventos == null || eventos.Count == 0) return "";
+            if (string.IsNullOrEmpty(password)) return "no hay contrasena del VNC guardada";
+            TcpClient c = null;
+            try
+            {
+                c = Conectar(puerto);
+                int ancho, alto;
+                Entrar(c, password, out ancho, out alto);
+                NetworkStream s = c.GetStream();
+                for (int i = 0; i < eventos.Count; i++) Escribir(s, eventos[i]);
+                return "";
+            }
+            catch (Exception e) { return Corto(e); }
+            finally { try { if (c != null) c.Close(); } catch { } }
+        }
     }
 }
