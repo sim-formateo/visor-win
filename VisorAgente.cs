@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.7.4")]
-[assembly: System.Reflection.AssemblyFileVersion("2.7.4")]
+[assembly: System.Reflection.AssemblyVersion("2.7.5")]
+[assembly: System.Reflection.AssemblyFileVersion("2.7.5")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5544,8 +5544,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool hayAntes = GetCursorPos(out antes);
             string deDonde = hayAntes ? (antes.X + "," + antes.Y) : "?";
             Rectangle v = SystemInformation.VirtualScreen;
+            // El punto de la prueba tiene que estar LEJOS de donde ya esta el cursor: pedir el
+            // punto donde ya esta no prueba nada y se leia como si el movimiento hubiera entrado.
+            string puntoDePrueba = PuntoParaProbar(v, hayAntes ? antes.X : v.Left + v.Width / 2, hayAntes ? antes.Y : v.Top + v.Height / 2);
+            string[] xyPrueba = puntoDePrueba.Split(',');
             int x = v.Left + v.Width / 2;
             int y = v.Top + v.Height / 2;
+            try { x = int.Parse(xyPrueba[0]); y = int.Parse(xyPrueba[1]); } catch { }
             // a) SetCursorPos
             int ca = MoverCursor(x, y);
             POINT p1; int t1;
@@ -5589,6 +5594,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
             sb.Append(linea);
+            // La via que de verdad puede funcionar en esta maquina: el servidor VNC local.
+            string porVnc;
+            try { porVnc = Vnc.ProbarMovimiento(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto); }
+            catch (Exception e6) { porVnc = "vnc: no pude probarlo (" + Corto(e6.Message) + ")"; }
+            sb.Append(Environment.NewLine).Append("prueba de movimiento ").Append(porVnc);
             sb.Append(Environment.NewLine).Append("entrada profundo: ").Append(InformarDiagnosticoProfundo());
             return sb.ToString();
         }
@@ -7276,6 +7286,41 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return DiagnosticoDeVias;
         }
 
+        // Hexadecimal, para las pruebas del DES y del saludo VNC.
+        internal static string AHex(byte[] b)
+        {
+            if (b == null) return "";
+            StringBuilder sb = new StringBuilder(b.Length * 2);
+            for (int i = 0; i < b.Length; i++) sb.Append(b[i].ToString("X2"));
+            return sb.ToString();
+        }
+
+        internal static byte[] DeHex(string h)
+        {
+            if (h == null) return new byte[0];
+            h = h.Replace(" ", "").Replace("-", "").Trim();
+            if (h.Length % 2 != 0) return new byte[0];
+            byte[] r = new byte[h.Length / 2];
+            for (int i = 0; i < r.Length; i++) r[i] = Convert.ToByte(h.Substring(i * 2, 2), 16);
+            return r;
+        }
+
+        // Un punto de la pantalla que este lejos de donde ya esta el cursor. Pedir el punto
+        // donde ya esta no prueba nada: hay que mover la flecha de verdad.
+        internal static string PuntoParaProbar(Rectangle v, int cx, int cy)
+        {
+            int x = v.Left + v.Width / 2;
+            int y = v.Top + v.Height / 2;
+            if (Math.Abs(x - cx) <= 120 && Math.Abs(y - cy) <= 120)
+            {
+                int paso = Math.Max(240, v.Width / 6);
+                x = cx + (cx - v.Left < v.Width / 2 ? paso : -paso);
+                if (x < v.Left + 5) x = v.Left + 5;
+                if (x > v.Right - 6) x = v.Right - 6;
+            }
+            return x + "," + y;
+        }
+
         // La decision, aparte de la entrada de verdad, para poder probarla sin raton.
         internal static string TextoDeMovimiento(bool seMovio, string via, string pasos, string causa)
         {
@@ -7296,8 +7341,44 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool hayQuedo = GetCursorPos(out quedo);
             bool seMovio = hayAntes && hayQuedo && (quedo.X != antes.X || quedo.Y != antes.Y);
             // Pedir el punto donde ya estaba no es un fallo: no habia nada que mover.
-            if (!seMovio && via.Length > 0 && hayQuedo && Math.Abs(quedo.X - x) <= 2 && Math.Abs(quedo.Y - y) <= 2)
+            bool yaEstaba = hayQuedo && Math.Abs(quedo.X - x) <= 2 && Math.Abs(quedo.Y - y) <= 2;
+            if (!seMovio && via.Length > 0 && yaEstaba)
                 seMovio = true;
+
+            // Si Win32 acepto el evento y la flecha no se movio, se prueba por el servidor VNC
+            // local: en esta maquina SendInput, SetCursorPos y mouse_event se dan por buenos y
+            // no mueven nada, y el servicio VNC si inyecta en la sesion de la consola.
+            if (!seMovio && !yaEstaba)
+            {
+                string pw = "";
+                try { pw = AsegurarPasswordVnc(); } catch { }
+                string porque = "";
+                int anchoVnc = 0, altoVnc = 0;
+                try { porque = Vnc.MoverConVnc(x, y, pw, Vnc.PuertoPorDefecto, out anchoVnc, out altoVnc); }
+                catch (Exception e5) { porque = Corto(e5.Message); }
+                if (porque.Length == 0)
+                {
+                    POINT q2;
+                    bool hq2 = GetCursorPos(out q2);
+                    if (hq2 && Math.Abs(q2.X - x) <= 2 && Math.Abs(q2.Y - y) <= 2)
+                    {
+                        seMovio = true;
+                        via = "vnc";
+                        pasos = "pedi " + x + "," + y + " y quedo en " + q2.X + "," + q2.Y;
+                        codigo = 0;
+                    }
+                    else
+                    {
+                        pasos = (pasos == null ? "" : pasos) + " | vnc: lo mande y el cursor quedo en "
+                            + (hq2 ? (q2.X + "," + q2.Y) : "?");
+                    }
+                }
+                else
+                {
+                    pasos = (pasos == null ? "" : pasos) + " | vnc: " + porque;
+                }
+            }
+
             detalle = (detalle == null ? "" : detalle) + TextoDeMovimiento(seMovio, via, pasos, CausaDeNoMovimiento());
             return codigo;
         }
@@ -7985,6 +8066,58 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!(okPass && okPass2)) fallos++;
             sb.AppendLine((okEstado ? "ok   " : "FALLO") + "  el estado del VNC se puede leer: " + estadoVnc);
             if (!okEstado) fallos++;
+
+            // El cliente VNC: el DES tiene que dar el vector de libro, la clave se arma como en
+            // vncauth y las decisiones se leen bien. El saludo de verdad solo se puede probar en
+            // la maquina que tiene el servidor, y ahi se prueba: aqui se dice que no se pudo.
+            byte[] vectorSalida = Des.Bloque(DeHex("0123456789ABCDEF"), DeHex("133457799BBCDFF1"));
+            bool okDes = AHex(vectorSalida) == "85E813540F0AB405";
+            sb.AppendLine((okDes ? "ok   " : "FALLO") + "  el DES del saludo VNC da el vector de libro 85E813540F0AB405: " + AHex(vectorSalida));
+            if (!okDes) fallos++;
+
+            byte[] claveVnc = Des.ClaveDeVnc("A");
+            bool okClave = claveVnc.Length == 8 && claveVnc[0] == 0x82 && claveVnc[1] == 0 && claveVnc[7] == 0
+                && Des.ClaveDeVnc("Ab3dE5g7").Length == 8;
+            sb.AppendLine((okClave ? "ok   " : "FALLO") + "  la clave de VNC es la contrasena con los bits al reves y rellenada con ceros");
+            if (!okClave) fallos++;
+
+            byte[] reto = new byte[16];
+            for (int i = 0; i < 16; i++) reto[i] = (byte)(i + 1);
+            string resp1 = AHex(Des.RespuestaAlReto("Ab3dE5g7", reto));
+            string resp2 = AHex(Des.RespuestaAlReto("Ab3dE5g7", reto));
+            string resp3 = AHex(Des.RespuestaAlReto("Ab3dE5g8", reto));
+            bool okReto = resp1.Length == 32 && resp1 == resp2 && resp1 != resp3;
+            sb.AppendLine((okReto ? "ok   " : "FALLO") + "  la respuesta al reto de 16 bytes sale igual dos veces y cambia con la contrasena: " + resp1);
+            if (!okReto) fallos++;
+
+            bool okTextos = Vnc.TextoDeLaPrueba(false, false, false, "sin servidor", "", "10,10", "").Contains("no pude entrar")
+                && Vnc.TextoDeLaPrueba(true, false, false, "mala contrasena", "", "10,10", "").Contains("no pude autenticarme")
+                && Vnc.TextoDeLaPrueba(true, true, true, "", "500,300", "10,10", "500,300").Contains("movio=si")
+                && Vnc.TextoDeLaPrueba(true, true, false, "", "500,300", "10,10", "10,10").Contains("movio=no")
+                && !Vnc.TextoDeLaPrueba(true, true, false, "", "500,300", "10,10", "10,10").Contains("movio=si");
+            sb.AppendLine((okTextos ? "ok   " : "FALLO") + "  la linea de la prueba del VNC dice si entro, si se autentico y si movio");
+            if (!okTextos) fallos++;
+
+            bool okPunto = Vnc.PuntoDistinto(1920, 1080, 960, 540) != "960,540"
+                && Vnc.PuntoDistinto(1920, 1080, 100, 100) == "960,540";
+            sb.AppendLine((okPunto ? "ok   " : "FALLO") + "  el punto de la prueba del VNC no es donde ya esta el cursor: " + Vnc.PuntoDistinto(1920, 1080, 960, 540));
+            if (!okPunto) fallos++;
+
+            Rectangle vp = new Rectangle(0, 0, 1920, 1080);
+            bool okPuntoPrueba = PuntoParaProbar(vp, 960, 540) != "960,540"
+                && PuntoParaProbar(vp, 100, 100) == "960,540"
+                && PuntoParaProbar(vp, 960, 540) != PuntoParaProbar(vp, 960, 542);
+            sb.AppendLine((okPuntoPrueba ? "ok   " : "FALLO") + "  la prueba de movimiento pide un punto distinto del actual: " + PuntoParaProbar(vp, 960, 540));
+            if (!okPuntoPrueba) fallos++;
+
+            string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
+            try
+            {
+                if (PuertoVncEscucha()) vivo = Vnc.ProbarMovimiento(pv, Vnc.PuertoPorDefecto);
+            }
+            catch (Exception e7) { vivo = "vnc: la prueba en vivo fallo: " + Corto(e7.Message); }
+            sb.AppendLine("info    prueba del VNC en vivo: " + vivo);
+
             try { File.Delete(RutaPasswordVnc()); } catch { }
 
             // Las tareas desde el portal: que acciones se aceptan y de donde sale el nombre.
