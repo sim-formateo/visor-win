@@ -22,6 +22,7 @@ on:
       - "VisorOllama.cs"
       - "VisorInstalar.cs"
       - "visor.iss"
+      - "herramientas/**"
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
@@ -729,6 +730,71 @@ jobs:
           if ($o3 -notmatch 'OJO') { throw "no aviso con OJO" }
           "### Registro del portal`n- arranque viejo: no pude confirmar (no acusa a Cloudflare)`n- arranque nuevo con portal: LISTO`n- arranque nuevo con Cloudflare: OJO" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $global:LASTEXITCODE = 0
+
+      - name: Probar el instalador del VNC (lo que decide, sin instalar nada)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-vnc'
+          if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
+          New-Item -ItemType Directory -Path $raiz -Force | Out-Null
+          $script = '.\herramientas\instalar-vnc.ps1'
+
+          # La contrasena buena: la que escribe el Visor, 8 letras y numeros.
+          $pass = Join-Path $raiz 'vnc-password.txt'
+          Set-Content -Path $pass -Value 'Ab3dE5g7' -Encoding ASCII
+          $msiFalso = Join-Path $raiz 'tightvnc-2.8.91-gpl-setup-64bit.msi'
+          Set-Content -Path $msiFalso -Value 'no soy un msi' -Encoding ASCII
+
+          # 1. El plan: dice como se instala, tapa la contrasena y no toca nada.
+          $o1 = (& $script -SoloPlan -PasswordFile $pass -Instalador $msiFalso 6>&1 | Out-String)
+          $c1 = $LASTEXITCODE
+          Write-Host $o1
+          if ($c1 -ne 0) { throw "el plan tenia que salir con 0 y salio con $c1" }
+          foreach ($t in @('ADDLOCAL=Server','SERVER_REGISTER_AS_SERVICE=1','SERVER_ADD_FIREWALL_EXCEPTION=0','VIEWER_ADD_FIREWALL_EXCEPTION=0','VALUE_OF_USEVNCAUTHENTICATION=1','VALUE_OF_ALLOWLOOPBACK=1','/qn','/norestart')) {
+            if ($o1 -notmatch [regex]::Escape($t)) { throw "el plan no lleva $t" }
+          }
+          if ($o1 -match 'Ab3dE5g7') { throw "el plan ensena la contrasena del Visor en claro" }
+          if ($o1 -notmatch 'VALUE_OF_PASSWORD=\*{8}') { throw "el plan no tapa la contrasena con 8 asteriscos" }
+          if ($o1 -notmatch 'LISTO') { throw "el plan no termina con su linea de resultado" }
+          if (Get-Service -Name tvnserver -ErrorAction SilentlyContinue) { throw "el plan no tenia que instalar nada y el servicio existe" }
+
+          # 2. Sin la contrasena del Visor: se para y lo dice, no inventa una.
+          $sinPass = Join-Path $raiz 'no-existe.txt'
+          $o2 = (& $script -SoloPlan -PasswordFile $sinPass -Instalador $msiFalso 6>&1 | Out-String)
+          $c2 = $LASTEXITCODE
+          Write-Host $o2
+          if ($c2 -ne 11) { throw "sin contrasena tenia que pararse con 11 y salio con $c2" }
+          if ($o2 -notmatch 'NO PUDE') { throw "sin contrasena no dijo NO PUDE" }
+
+          # 3. Una contrasena que VNC no admite: se para y no la ensena.
+          $mala = Join-Path $raiz 'mala.txt'
+          Set-Content -Path $mala -Value 'ab cd!' -Encoding ASCII
+          $o3 = (& $script -SoloPlan -PasswordFile $mala -Instalador $msiFalso 6>&1 | Out-String)
+          $c3 = $LASTEXITCODE
+          Write-Host $o3
+          if ($c3 -ne 11) { throw "con una contrasena invalida tenia que pararse con 11 y salio con $c3" }
+          if ($o3 -match 'ab cd') { throw "enseno la contrasena invalida" }
+
+          # 4. Un instalador que no pesa lo que tiene que pesar: no se usa.
+          $o4 = (& $script -PasswordFile $pass -Instalador $msiFalso 6>&1 | Out-String)
+          $c4 = $LASTEXITCODE
+          Write-Host $o4
+          if ($c4 -ne 12) { throw "con un instalador que no es el bueno tenia que pararse con 12 y salio con $c4" }
+          if ($o4 -notmatch 'NO PUDE') { throw "con el instalador malo no dijo NO PUDE" }
+
+          # 5. El script no puede abrir nada en el firewall: se mira el texto.
+          $texto = Get-Content $script -Raw
+          foreach ($prohibido in @('netsh advfirewall','New-NetFirewallRule','Set-NetFirewallRule','Enable-NetFirewallRule','-Allow *')) {
+            if ($texto -match [regex]::Escape($prohibido)) { throw "el script abre el firewall con $prohibido" }
+          }
+          if ($texto -notmatch 'SERVER_ADD_FIREWALL_EXCEPTION=0') { throw "el script no pide explicitamente no tocar el firewall" }
+          if ($texto -notmatch 'VALUE_OF_ALLOWLOOPBACK=1') { throw "el script no deja el servidor en loopback" }
+
+          if (Get-Service -Name tvnserver -ErrorAction SilentlyContinue) { throw "la prueba dejo el servicio instalado" }
+          $global:LASTEXITCODE = 0
+          "### Instalador del VNC`n- plan: propiedades correctas, contrasena tapada, nada instalado`n- sin contrasena: se para (11)`n- contrasena invalida: se para (11) y no la ensena`n- instalador que no es el bueno: se para (12)`n- no abre el firewall y deja solo loopback" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
