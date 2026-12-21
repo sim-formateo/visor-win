@@ -7524,7 +7524,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 {
                     int a, b;
                     Vnc.Entrar(c, pw, out a, out b);
-                    vncEntrada = 1;
+                    // Cuando el VNC aparece con el Visor ya corriendo, esto deja rastro: si no,
+                    // el cambio no se ve en la bitacora y parece que no se volvio a mirar.
+                    if (vncEntrada != 1)
+                    {
+                        vncEntrada = 1;
+                        try
+                        {
+                            string linea = "vnc entrada: por_rfb=si (el servidor VNC contesto; los clics, la rueda y las teclas van por ahi)";
+                            AnotarConsola(linea);
+                            try { AnotarRemoto(linea); } catch { }
+                        }
+                        catch { }
+                    }
                     return true;
                 }
                 finally { try { c.Close(); } catch { } }
