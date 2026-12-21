@@ -64,6 +64,11 @@ namespace Visor
         static DateTime pttAprieta = DateTime.MinValue;
         static bool pttPendiente = false;
         static DateTime pttDesde = DateTime.MinValue;
+        // Cuando se capturo el audio de la ultima frase (no cuando termino la transcripcion):
+        // whisper tarda de 1 a 13 s y la ventana de 8 s se quedaba corta, asi que una frase
+        // dicha con el boton apretado salia como ptt=no y no se ejecutaba.
+        internal static DateTime capturaInicio = DateTime.MinValue;
+        internal static DateTime capturaFin = DateTime.MinValue;
         static DateTime ultimoToque = DateTime.MinValue;
         static DateTime ultimoNivel = DateTime.MinValue;
         static DateTime ultimoAmbiente = DateTime.MinValue;
@@ -636,19 +641,29 @@ namespace Visor
             // La tecla fisica manda: si en este instante Ctrl+Alt+V esta apretado, es una orden
             // para el, aunque la bandera del gancho se haya quedado atras por cualquier motivo.
             bool empujando = pttApretado || TeclasDelAtajoApretadas();
-            // La frase que llega despues de soltar el boton sigue siendo del boton: el motor
-            // transcribe con retraso. Se toma la primera frase dentro de los ocho segundos
-            // siguientes al soltar, y solo esa.
-            if (!empujando && pttPendiente && pttSolto != DateTime.MinValue
-                && (DateTime.Now - pttSolto).TotalSeconds <= 8
-                && (pttSolto - pttAprieta).TotalMilliseconds >= 250)
+            // La frase que llega despues de soltar el boton sigue siendo del boton, pero se marca
+            // por CUANDO SE CAPTURO EL AUDIO, no por cuando termino la transcripcion: whisper
+            // tarda entre 1 y 13 segundos y la ventana de 8 s se quedaba corta justo cuando mas
+            // tardaba, asi que la frase salia con ptt=no y no se ejecutaba. Si no hay marca de
+            // captura (motor viejo), queda el respaldo de 20 s.
+            string comoSeMarco = "";
+            if (!empujando && pttPendiente && pttSolto != DateTime.MinValue)
             {
-                empujando = true;
-                pttPendiente = false;
+                bool porCaptura = capturaFin != DateTime.MinValue
+                    && capturaFin >= pttAprieta
+                    && capturaInicio <= pttSolto.AddSeconds(2);
+                bool porVentana = (DateTime.Now - pttSolto).TotalSeconds <= 20
+                    && (pttSolto - pttAprieta).TotalMilliseconds >= 250;
+                if (porCaptura || porVentana)
+                {
+                    empujando = true;
+                    pttPendiente = false;
+                    comoSeMarco = porCaptura ? " captura=si" : " captura=no(ventana)";
+                }
             }
             string orden = DecidirVoz(texto, conf, empujando, EscuchaSiempre, false, out motivo, out ambiente);
             string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
-                + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (empujando ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+                + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (empujando ? "si" : "no") + comoSeMarco + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
             PrimeraFraseEscucha = false;
             EscribirVoz(linea);
             AnotarRemoto("VOZ " + MarcaDeAhora() + " " + linea);
@@ -1344,6 +1359,38 @@ namespace Visor
             sb.AppendLine((botonNoEsAtajo ? "ok   " : "FALLO") + "  y no prende ni apaga la escucha: el doble toque es del atajo, no del boton");
             if (!botonNoEsAtajo) fallos++;
             pttPendiente = pendAntesBoton; pttSolto = soltoAntesBoton; pttAprieta = aprietaAntesBoton;
+            pttApretado = pttAntes;
+            // La marca por captura: whisper tarda de 1 a 13 s en transcribir, asi que la frase
+            // capturada con el boton apretado tiene que ejecutarse aunque llegue mucho despues.
+            // Con la ventana de 8 s se tiraba justo cuando mas tardaba (cero ptt=si en su equipo).
+            DateTime capIniAntes = capturaInicio, capFinAntes = capturaFin;
+            bool pendAntesCaptura = pttPendiente;
+            bool escuchaAntesCaptura = EscuchaSiempre;
+            EscuchaSiempre = false;
+            SinEjecutar = true;
+            pttApretado = false;
+            pttAprieta = DateTime.Now.AddSeconds(-15);
+            pttSolto = DateTime.Now.AddSeconds(-12);
+            pttPendiente = true;
+            capturaInicio = DateTime.Now.AddSeconds(-14);
+            capturaFin = DateTime.Now.AddSeconds(-13);
+            string tarde = AtenderFrase("abre paint", 0.90, 0.50);
+            bool okCaptura = tarde == "abre paint";
+            sb.AppendLine((okCaptura ? "ok   " : "FALLO") + "  una frase capturada con el boton se ejecuta aunque la transcripcion llegue 12 s despues (antes se tiraba por la ventana de 8 s): \"" + tarde + "\"");
+            if (!okCaptura) fallos++;
+            // Y una frase capturada cuando NO estaba apretado no se cuela como del boton.
+            pttPendiente = true;
+            pttAprieta = DateTime.Now.AddSeconds(-40);
+            pttSolto = DateTime.Now.AddSeconds(-30);
+            capturaInicio = DateTime.Now.AddSeconds(-29);
+            capturaFin = DateTime.Now.AddSeconds(-28);
+            string ajeno = AtenderFrase("abre paint", 0.90, 0.50);
+            bool okAjeno = ajeno == "";
+            sb.AppendLine((okAjeno ? "ok   " : "FALLO") + "  una frase capturada fuera del boton no se marca como del boton: \"" + ajeno + "\"");
+            if (!okAjeno) fallos++;
+            capturaInicio = capIniAntes; capturaFin = capFinAntes;
+            pttPendiente = pendAntesCaptura; EscuchaSiempre = escuchaAntesCaptura;
+            SinEjecutar = sinEjecutarAntes;
             pttApretado = pttAntes;
             bool okAtajo = conAtajo == "abre word" && sinAtajo == "" && sinNivelFrase == "";
             sb.AppendLine((okAtajo ? "ok   " : "FALLO") + "  con el atajo apretado la frase se manda sin la palabra (" + conAtajo + "), sin atajo no (" + sinAtajo + "), y sin nivel tampoco (" + sinNivelFrase + ")");

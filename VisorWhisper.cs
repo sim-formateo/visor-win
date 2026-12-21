@@ -871,9 +871,10 @@ namespace Visor
                         frase.SetLength(0);
                         if (datos.Length > 3200)
                         {
+                            DateTime finFrase = DateTime.Now;
                             AnotarRemoto("whisper: frase cortada de " + datos.Length + " bytes pico=" + PicoDe(datos).ToString("0.00")
                                 + (eraAtajo ? " (con el boton)" : "") + " -> transcribiendo");
-                            TranscribirFraseLocal(datos);
+                            TranscribirFraseLocal(datos, inicio, finFrase);
                         }
                     }
                 }
@@ -892,10 +893,15 @@ namespace Visor
             // El bucle lo detecta solo al ver la tecla suelta; aqui no hay nada que forzar.
         }
 
-        static void TranscribirFraseLocal(byte[] pcm)
+        // capturaIni/capturaFin: cuando se capturo el audio, no cuando se transcribio. La
+        // decision de si la frase era del boton se toma con esos tiempos (whisper tarda de 1 a
+        // 13 s y antes la frase se le escapaba de la ventana).
+        static void TranscribirFraseLocal(byte[] pcm, DateTime capturaIni, DateTime capturaFin)
         {
             try
             {
+                capturaInicio = capturaIni;
+                capturaFin = capturaFin;
                 double pico = PicoDe(pcm);
                 if (!PasaNivel(pico))
                 {
@@ -910,6 +916,8 @@ namespace Visor
                 string error;
                 string texto = Transcribir(wav, out ms, out error);
                 string cabeza = "VOZ " + MarcaDeAhora() + " whisper " + ms + " ms pico=" + pico.ToString("0.00")
+                    + " espera=" + ((DateTime.Now - capturaFin).TotalSeconds).ToString("0.0") + "s"
+                    + " audio=" + ((capturaFin - capturaIni).TotalSeconds).ToString("0.0") + "s"
                     + (error.Length > 0 ? (" error=" + error) : "") + " -> \"" + (texto == null ? "" : texto) + "\"";
                 EscribirVoz(cabeza);
                 AnotarRemoto(cabeza);

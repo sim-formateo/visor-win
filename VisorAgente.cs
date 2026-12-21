@@ -4747,21 +4747,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool hayQuedo = GetCursorPos(out quedo);
             bool movio = hayAntes && hayQuedo && (Math.Abs(quedo.X - antes.X) > 2 || Math.Abs(quedo.Y - antes.Y) > 2);
             bool cayo = hayQuedo && Math.Abs(quedo.X - objetivoX) <= 2 && Math.Abs(quedo.Y - objetivoY) <= 2;
+            // El portal corta cada linea a 200 caracteres y el corte se estaba comiendo justo
+            // elevado, conexion y causa: el dato que hace falta para diagnosticar. Primero va un
+            // renglon corto con eso, y despues la linea larga con los detalles.
+            bool elevado = ProcesoElevado();
+            string conexion = EstadoDeConexion();
+            string causa = CausaDeNoMovimiento();
+            AnotarRemoto("movimiento: " + (cayo ? "cayo donde se pidio" : (movio ? "cayo en otro lado" : "NO SE MOVIO"))
+                + " elevado=" + (elevado ? "si" : "no") + " conexion=" + conexion + " causa=" + causa);
             string linea = "prueba de movimiento: pedi " + objetivoX + "," + objetivoY + " codigo=" + codigo
                 + " via=" + (via.Length == 0 ? "ninguna" : via)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
                 + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
+                + " elevado=" + (elevado ? "si" : "no")
                 + " pantalla: fisica=" + v.Left + "," + v.Top + " " + v.Width + "x" + v.Height
                 + " logica=" + SystemInformation.VirtualScreen.Width + "x" + SystemInformation.VirtualScreen.Height
                 + " dpi=" + DpiDeLaPantalla()
                 + " pedido_absoluto=" + AbsolutoDeSendInput(objetivoX, v.Left, v.Width) + "," + AbsolutoDeSendInput(objetivoY, v.Top, v.Height)
-                + (cayo ? "" : (" causas: " + pasos + extra
-                    + " sendinput_codigo=" + codigo + " win32=" + ultimoErrorEntrada
-                    + " elevado=" + (ProcesoElevado() ? "si" : "no")
-                    + " conexion=" + EstadoDeConexion()
-                    + (EstadoDeConexion() == "desconectada" ? " (sesion desconectada: Windows no deja inyectar entrada; hay que devolverla a consola con tscon)" : "")
-                    + " causa: " + CausaDeNoMovimiento()));
+                + (cayo ? "" : (" conexion=" + conexion
+                    + (conexion == "desconectada" ? " (sesion desconectada: Windows no deja inyectar entrada; hay que devolverla a consola con tscon)" : "")
+                    + " causas: " + pasos + extra
+                    + " win32=" + ultimoErrorEntrada));
             if (hayAntes)
             {
                 int volvio = MoverEntrada(antes.X, antes.Y);
