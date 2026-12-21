@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.2")]
+[assembly: System.Reflection.AssemblyVersion("2.6.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -456,7 +456,7 @@ namespace Visor
                 // arrancar, en segundo plano para no retrasar la ventana.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
-                try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); }); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
@@ -495,6 +495,79 @@ namespace Visor
                 }
             }
             catch (Exception e) { Anotar("version: no pude mirar la ultima publicada: " + e.Message); }
+        }
+
+        // Si hay una version nueva publicada, se instala sola al arrancar, sin que el usuario
+        // toque nada. Dos topes, para que no se convierta en un bucle: la misma version no se
+        // intenta dos veces en seis horas (si la instalacion falla, no se repite cada arranque)
+        // y no se hace si ya hay una orden en curso o una vista en vivo abierta.
+        internal static bool DebeAutoActualizar(string nueva, string corre, string[] marca)
+        {
+            if (nueva == null || nueva.Length == 0) return false;
+            if (corre != null && corre.Length > 0 && Comparar(nueva, corre) <= 0) return false;
+            if (marca != null && marca.Length >= 2 && marca[0] != null && marca[0].Trim() == nueva)
+            {
+                DateTime cuandon;
+                if (DateTime.TryParse(marca[1], out cuandon) && (DateTime.Now - cuandon).TotalHours < 6) return false;
+            }
+            return true;
+        }
+
+        internal static void AutoActualizarSiHayNueva()
+        {
+            try
+            {
+                if (VersionNueva == null || VersionNueva.Length == 0) return;
+                string marcaF = Path.Combine(Carpeta, "actualizacion-intento.txt");
+                string[] marca = new string[0];
+                try { if (File.Exists(marcaF)) marca = File.ReadAllLines(marcaF); } catch { }
+                if (!DebeAutoActualizar(VersionNueva, Version, marca))
+                {
+                    AnotarConsola("actualizacion: no la instalo sola (ya se intento la v" + VersionNueva + " hace menos de 6 horas, o no es mas nueva)");
+                    return;
+                }
+                if (Ocupado)
+                {
+                    AnotarConsola("actualizacion: hay una orden en curso; la instalo cuando termine");
+                    return;
+                }
+                string nueva = VersionNueva;
+                AnotarConsola("actualizacion: hay v" + nueva + " publicada y la instalo sola (corre v" + Version + ")");
+                try { AnotarRemoto("actualizacion automatica: bajo e instalo la v" + nueva + " (corre v" + Version + ")"); } catch { }
+                try { Estado("actualizando a la v" + nueva); } catch { }
+                Thread h = new Thread(delegate()
+                {
+                    try
+                    {
+                        // Un respiro para que la ventana y el primer latido salgan antes.
+                        Thread.Sleep(15000);
+                        try { File.WriteAllText(marcaF, nueva + Environment.NewLine + DateTime.Now.ToString("s") + Environment.NewLine); } catch { }
+                        string detalle, instalador;
+                        string res = ActualizarAhora(true, nueva, out detalle, out instalador);
+                        AnotarConsola("actualizacion automatica: " + res + " | " + detalle);
+                        try { AnotarRemoto("actualizacion automatica: " + res + " | " + detalle); } catch { }
+                        // Mismos caminos que el boton Actualizar: el exe ya verificado se
+                        // reemplaza cerrando este programa (Windows no deja moverlo vivo) y el
+                        // instalador se lanza cuando toca. Sin intervencion del usuario.
+                        if (res == "listo_exe")
+                        {
+                            AnotarConsola("actualizacion automatica: " + detalle + ". Reemplazo el exe y reinicio.");
+                            Environment.Exit(0);
+                        }
+                        else if (res == "listo")
+                        {
+                            Estado("instalando " + detalle);
+                            LanzarInstalador(instalador, detalle);
+                        }
+                        else if (res == "al_dia") Estado("ya estas al dia");
+                        else Estado("no pude actualizar: " + detalle);
+                    }
+                    catch (Exception e) { Anotar("actualizacion automatica fallo: " + e.Message); }
+                });
+                h.IsBackground = true;
+                h.Start();
+            }
+            catch (Exception e) { Anotar("actualizacion automatica: " + e.Message); }
         }
 
         static void Escribir(string t)
@@ -7606,6 +7679,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // La auto-actualizacion: solo si es mas nueva, y no dos veces la misma en 6 horas.
+            bool okAuto = DebeAutoActualizar("2.6.3", "2.6.2", null)
+                && !DebeAutoActualizar("2.6.2", "2.6.2", null)
+                && !DebeAutoActualizar("2.6.2", "2.6.3", null)
+                && !DebeAutoActualizar("", "2.6.2", null)
+                && !DebeAutoActualizar("2.6.3", "2.6.2", new string[] { "2.6.3", DateTime.Now.AddMinutes(-10).ToString("s") })
+                && DebeAutoActualizar("2.6.3", "2.6.2", new string[] { "2.6.3", DateTime.Now.AddHours(-8).ToString("s") });
+            sb.AppendLine((okAuto ? "ok   " : "FALLO") + "  la auto-actualizacion solo actua con una version mas nueva y no repite la misma en 6 horas");
+            if (!okAuto) fallos++;
+
             // Las cuatro vias de entrada, en una pasada y sin que nadie corra nada: en el
             // runner no habra escritorio interactivo, pero la prueba tiene que devolver las
             // cuatro con su resultado y el escritorio, no quedarse en blanco.
