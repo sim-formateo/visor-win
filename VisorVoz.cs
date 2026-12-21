@@ -874,16 +874,19 @@ namespace Visor
             string p = palabra.Trim();
             if (p.Length == 0) return false;
             if (p == PalabraClave) return true;
+            // "visor" SIEMPRE vale, aunque alguien haya cambiado la palabra desde el portal: el
+            // la usa como el boton y no puede dejar de disparar porque otro cambio la palabra.
+            if (p == "visor") return true;
             // Variantes que el motor devuelve seguido al oir "visor" en espanol. Se aceptan tal
             // cual: exigir una sola letra de diferencia dejaba fuera "viso" y "vison", que es
             // lo que mas sale.
-            if (PalabraClave == "visor")
+            if (true)
             {
                 string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol", "visr", "bisol", "virsor" };
                 for (int i = 0; i < variantes.Length; i++)
                     if (p == variantes[i]) return true;
             }
-            return Parecida(PalabraClave, p);
+            return Parecida(PalabraClave, p) || Parecida("visor", p);
         }
 
         // Donde esta la palabra dentro de las TRES primeras palabras, o -1. Antes se exigia la
