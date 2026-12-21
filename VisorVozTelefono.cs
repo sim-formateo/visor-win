@@ -100,7 +100,7 @@ namespace Visor
                 }
                 int ms = 0;
                 string errorTrans;
-                string texto = VisorWhisper.Transcribir(temporal, out ms, out errorTrans);
+                string texto = Transcribir(temporal, out ms, out errorTrans);
                 texto = texto == null ? "" : texto.Trim();
                 if (texto.Length == 0)
                 {
