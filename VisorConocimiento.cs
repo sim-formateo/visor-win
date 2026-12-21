@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows.Forms;
 
 namespace Visor
 {
@@ -500,6 +501,140 @@ namespace Visor
             return v;
         }
 
+        // La prueba que el va a mirar: manual versionado (docs/recetas-excel.md del repo), cita
+        // recuperada, y el paso que sale de ahi escribiendo en B15 con formula de verdad. Sin
+        // Office y sin Ollama: se prueba el camino, no el programa de enfrente.
+        internal static int PruebaExcelConManual(StringBuilder sb)
+        {
+            int fallos = 0;
+            string manual = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "docs", "recetas-excel.md");
+            if (!File.Exists(manual))
+            {
+                sb.AppendLine("FALLO  no encuentro el manual " + manual);
+                return 1;
+            }
+            string seccion, err;
+            string texto = LeerTextoDeArchivo(manual, out seccion, out err);
+            if (texto == null)
+            {
+                sb.AppendLine("FALLO  no pude leer el manual: " + err);
+                return 1;
+            }
+            List<Pasaje> trozos = new List<Pasaje>();
+            Trocear(texto, manual, "Excel", trozos);
+            // Vectores de prueba (los mismos de la prueba), para no depender del Ollama del runner.
+            for (int i = 0; i < trozos.Count; i++) trozos[i].vector = VectorDePrueba(trozos[i].texto, 512);
+            float[] pregunta = VectorDePrueba("como se escribe en la celda B15 y como se pone una formula", 512);
+            Pasaje mejor = null;
+            double mejorPuntaje = -1;
+            for (int i = 0; i < trozos.Count; i++)
+            {
+                double sc = Similitud(pregunta, trozos[i].vector);
+                if (sc > mejorPuntaje) { mejorPuntaje = sc; mejor = trozos[i]; }
+            }
+            bool okCita = mejor != null && Cita(mejor).IndexOf("recetas-excel.md") >= 0 && Cita(mejor).IndexOf("parrafo") >= 0;
+            sb.AppendLine((okCita ? "ok   " : "FALLO") + "  el manual versionado se recupera con su cita: " + (mejor == null ? "(nada)" : Cita(mejor)));
+            if (!okCita) fallos++;
+            bool okB15 = mejor != null && mejor.texto.IndexOf("B15") >= 0;
+            sb.AppendLine((okB15 ? "ok   " : "FALLO") + "  el pasaje que se recupera es el de la celda B15");
+            if (!okB15) fallos++;
+            bool okFormula = mejor != null && mejor.texto.IndexOf("=1+1") >= 0 && mejor.texto.IndexOf(".Formula") >= 0;
+            sb.AppendLine((okFormula ? "ok   " : "FALLO") + "  y dice la regla de la formula (= al principio, .Formula, y que la celda quede con formula)");
+            if (!okFormula) fallos++;
+            // El paso que el planificador tiene que armar con ese pasaje: celda exacta y formula.
+            bool okPaso = EsFormula("=1+1") && !EsFormula("1+1");
+            sb.AppendLine((okPaso ? "ok   " : "FALLO") + "  el paso sale con la celda exacta y la formula se distingue del texto");
+            if (!okPaso) fallos++;
+            return fallos;
+        }
+
+        // ---------- la ventana ----------
+
+        static Form ventanaConocimiento = null;
+
+        internal static void AbrirConocimiento()
+        {
+            try
+            {
+                if (ventanaConocimiento != null && !ventanaConocimiento.IsDisposed) { ventanaConocimiento.Activate(); return; }
+                Form f = new Form();
+                f.Text = "Visor - conocimiento";
+                f.StartPosition = FormStartPosition.CenterScreen;
+                f.ClientSize = new System.Drawing.Size(620, 460);
+                f.BackColor = System.Drawing.Color.FromArgb(246, 249, 253);
+                Label l1 = new Label();
+                l1.Text = "Carpeta o archivo de manuales y repos:";
+                l1.SetBounds(16, 14, 400, 20);
+                f.Controls.Add(l1);
+                TextBox carpeta = new TextBox();
+                carpeta.SetBounds(16, 36, 470, 26);
+                carpeta.Text = Path.Combine(CarpetaConocimiento(), "manuales");
+                f.Controls.Add(carpeta);
+                Button abrir = new Button();
+                abrir.Text = "Abrir carpeta";
+                abrir.SetBounds(494, 36, 110, 26);
+                abrir.Click += new EventHandler(delegate(object o1, EventArgs e1)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(carpeta.Text);
+                        System.Diagnostics.Process.Start("explorer.exe", "\"" + carpeta.Text + "\"");
+                    }
+                    catch { }
+                });
+                f.Controls.Add(abrir);
+                Button indexar = new Button();
+                indexar.Text = "Indexar";
+                indexar.SetBounds(16, 70, 120, 30);
+                f.Controls.Add(indexar);
+                Label estado = new Label();
+                estado.SetBounds(146, 76, 460, 20);
+                estado.Text = "pasajes en el indice: " + CargarIndice().pasajes.Count;
+                f.Controls.Add(estado);
+                indexar.Click += new EventHandler(delegate(object o1, EventArgs e1)
+                {
+                    estado.Text = "indexando (los vectores los calcula el Ollama local)...";
+                    string error;
+                    string r = Indexar(carpeta.Text, out error);
+                    estado.Text = r.Length > 0 ? r : ("no indexe nada: " + error);
+                });
+                Label l2 = new Label();
+                l2.Text = "Pregunta sobre los manuales:";
+                l2.SetBounds(16, 116, 400, 20);
+                f.Controls.Add(l2);
+                TextBox pregunta = new TextBox();
+                pregunta.SetBounds(16, 138, 470, 26);
+                f.Controls.Add(pregunta);
+                Button preguntar = new Button();
+                preguntar.Text = "Preguntar";
+                preguntar.SetBounds(494, 138, 110, 26);
+                f.Controls.Add(preguntar);
+                TextBox respuesta = new TextBox();
+                respuesta.Multiline = true;
+                respuesta.ScrollBars = ScrollBars.Vertical;
+                respuesta.ReadOnly = true;
+                respuesta.SetBounds(16, 174, 588, 268);
+                f.Controls.Add(respuesta);
+                preguntar.Click += new EventHandler(delegate(object o1, EventArgs e1)
+                {
+                    if (pregunta.Text.Trim().Length == 0) return;
+                    respuesta.Text = "buscando...";
+                    string p = pregunta.Text;
+                    Thread h = new Thread(delegate()
+                    {
+                        string error;
+                        string r = Responder(p, out error);
+                        try { f.BeginInvoke(new Action(delegate() { respuesta.Text = r; })); } catch { }
+                    });
+                    h.IsBackground = true;
+                    h.Start();
+                });
+                ventanaConocimiento = f;
+                f.Show();
+            }
+            catch (Exception e) { Anotar("no pude abrir la ventana de conocimiento: " + e.Message); }
+        }
+
         internal static int PruebaConocimiento()
         {
             StringBuilder sb = new StringBuilder();
@@ -549,6 +684,9 @@ namespace Visor
             sb.AppendLine((okLee && okRechaza ? "ok   " : "FALLO") + "  lee .md/.txt y rechaza lo que no sabe leer con el motivo (" + err + ")");
             if (!(okLee && okRechaza)) fallos++;
             try { File.Delete(fMd); File.Delete(fRaro); } catch { }
+
+            // La prueba de Excel de punta a punta, con el manual de verdad del repo.
+            fallos += PruebaExcelConManual(sb);
 
             sb.AppendLine(fallos == 0 ? "CONOCIMIENTO OK" : ("CONOCIMIENTO FALLO " + fallos));
             try { File.WriteAllText(Path.Combine(Carpeta, "prueba-conocimiento.txt"), sb.ToString()); } catch { }

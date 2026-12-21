@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.1")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.1")]
+[assembly: System.Reflection.AssemblyVersion("2.4.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.2")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -127,6 +127,7 @@ namespace Visor
             bool overlayPrueba = false;
             bool pruebaVoz = false;
             bool conocimientoPrueba = false;
+            bool conocimientoVentana = false;
             bool pruebaTareas = false;
             bool pruebaReemplazo = false;
             bool pruebaCamara = false;
@@ -186,6 +187,7 @@ namespace Visor
                     if (args[i] == "--prueba-mouse") ratonPrueba = true;
                     if (args[i] == "--prueba-entrada") entradaPrueba = true;
                     if (args[i] == "--prueba-conocimiento") conocimientoPrueba = true;
+                    if (args[i] == "--conocimiento") conocimientoVentana = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--microfonos") { microfonos = true; }
                     if (args[i] == "--prueba-whisper") { pruebaWhisper = true; }
@@ -259,6 +261,7 @@ namespace Visor
                 if (ratonPrueba) { string l = PruebaDeMovimientoDetallada(); Console.Write(l + Environment.NewLine); try { File.WriteAllText(Path.Combine(Carpeta, "prueba-mouse.txt"), l + Environment.NewLine); } catch { } Environment.Exit(0); return; }
                 if (entradaPrueba) { Environment.Exit(PruebaEntrada()); return; }
                 if (conocimientoPrueba) { Environment.Exit(PruebaConocimiento()); return; }
+                if (conocimientoVentana) { Application.EnableVisualStyles(); AbrirConocimiento(); Application.Run(); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (microfonos) { Environment.Exit(ProbarMicrofonos()); return; }
@@ -9125,6 +9128,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 menuBandeja.Items.Add("Mostrar", null, new EventHandler(delegate(object o, EventArgs e) { Mostrar(); }));
                 menuBandeja.Items.Add("Pausar o reanudar", null, new EventHandler(delegate(object o, EventArgs e) { Pulsar(null, null); }));
                 menuBandeja.Items.Add("Actualizar", null, new EventHandler(delegate(object o, EventArgs e) { Programa.ForzarActualizacion(); }));
+                menuBandeja.Items.Add("Manuales y conocimiento", null, new EventHandler(delegate(object o, EventArgs e) { Programa.AbrirConocimiento(); }));
                 // Probar el mouse cuando el quiera, sin reiniciar nada: dice por separado que
                 // paso con SetCursorPos, con SendInput absoluto y con SendInput relativo, y si
                 // el escritorio esta bloqueado. El resultado va al registro y a la ventana.
