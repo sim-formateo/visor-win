@@ -26,6 +26,12 @@ namespace Visor
         // La version del portal que trae este Visor, y los hashes de sus dos archivos.
         internal const string VersionPortalEsperada = "2.7.9";
         internal const string ShaPortalJs = "b71fb7054c338ab2e37ac0fb73e83b384454ff68666b0452558a134b92801cee";
+        // Las versiones del portal que este Visor CONOCE como mas viejas. Solo desde una de
+        // estas se actualiza: si en disco hay otra cosa (por ejemplo una 2.7.10 mas nueva que
+        // este Visor), no se toca, para no bajarle el portal a nadie.
+        internal static readonly string[] ShaPortalJsViejos = new string[] {
+            "ee50087dd0b0ee802ca2592e60860f5886b35b14b371d41d6db29e28d664d6cc"  // 2.7.6
+        };
         internal const string ShaServidorMjs = "201bac7c48ee04cb890867317e1d6e872e4c9013235b55902f9b85aef1246ba7";
         internal const string CarpetaPortalPorDefecto = @"C:\BLUE\public\Visor\Portal Visor";
         internal const string TareaDelPortal = "Visor local";
@@ -251,15 +257,33 @@ namespace Visor
             // ya son los buenos, no hay nada que hacer; si no, se actualiza. Asi, aunque el
             // portal no conteste o conteste algo que no se entiende, la actualizacion ocurre.
             bool yaSonLosBuenos = false;
+            string shaPortalEnDisco = "";
             try
             {
                 string pjs = Path.Combine(carpeta, "portal.js");
                 string smj = Path.Combine(carpeta, "servidor.mjs");
+                if (File.Exists(pjs)) shaPortalEnDisco = Sha256De(pjs);
                 yaSonLosBuenos = File.Exists(pjs) && File.Exists(smj)
-                    && string.Equals(Sha256De(pjs), ShaPortalJs, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(shaPortalEnDisco, ShaPortalJs, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(Sha256De(smj), ShaServidorMjs, StringComparison.OrdinalIgnoreCase);
             }
             catch { }
+
+            // Si en disco hay un portal.js que NO es ni el bueno ni una version vieja conocida,
+            // es una version mas nueva que este Visor no conoce: no se toca. Actualizar a ciegas
+            // ahi seria bajarle el portal (y borrarle un arreglo) al usuario.
+            if (!yaSonLosBuenos && shaPortalEnDisco.Length > 0)
+            {
+                bool conocidoViejo = false;
+                for (int i = 0; i < ShaPortalJsViejos.Length; i++)
+                    if (string.Equals(shaPortalEnDisco, ShaPortalJsViejos[i], StringComparison.OrdinalIgnoreCase)) conocidoViejo = true;
+                if (!conocidoViejo)
+                {
+                    string aviso = "portal: hay una version que no conozco (portal.js sha256 " + shaPortalEnDisco + "); no la toco";
+                    try { AnotarConsola(aviso); } catch { }
+                    return aviso;
+                }
+            }
 
             string version = "";
             try { version = VersionDelPortalLocal(); } catch { }

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.1")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.1")]
+[assembly: System.Reflection.AssemblyVersion("2.9.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.2")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -8459,6 +8459,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && pVolvio.IndexOf("restaure los respaldos") >= 0;
             sb.AppendLine((okPortal ? "ok   " : "FALLO") + "  el portal dice LISTO o NO PUDE con el motivo: " + pBien);
             if (!okPortal) fallos++;
+
+            // La guarda del portal: solo se actualiza desde una version que este Visor conoce
+            // como vieja. Si en disco hay otra, no se toca (no se le baja el portal a nadie).
+            bool okGuarda = ShaPortalJsViejos.Length >= 1
+                && ShaPortalJsViejos[0] == "ee50087dd0b0ee802ca2592e60860f5886b35b14b371d41d6db29e28d664d6cc"
+                && ShaPortalJsViejos[0] != ShaPortalJs;
+            sb.AppendLine((okGuarda ? "ok   " : "FALLO") + "  el portal solo se actualiza desde una version vieja conocida, no desde una mas nueva");
+            if (!okGuarda) fallos++;
 
             string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
             try
