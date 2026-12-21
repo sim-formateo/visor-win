@@ -707,6 +707,32 @@ namespace Visor
             catch { }
         }
 
+        internal static int ColaDeAudio()
+        {
+            try { lock (candadoAudio) return colaAudio.Count; } catch { return -1; }
+        }
+
+        // Cerrar y volver a abrir el microfono. Un dispositivo que se cayo (o que otro proceso
+        // tomo) no se recupera solo, y sin esto el bucle se queda sordo para siempre.
+        internal static bool ReabrirMicro(out string error)
+        {
+            error = "";
+            try
+            {
+                if (hMicro != IntPtr.Zero)
+                {
+                    try { waveInStop(hMicro); } catch { }
+                    try { waveInReset(hMicro); } catch { }
+                    try { waveInClose(hMicro); } catch { }
+                    hMicro = IntPtr.Zero;
+                }
+                try { lock (candadoAudio) colaAudio.Clear(); } catch { }
+                motorActual = "";
+                return AbrirMicroContinuo(out error);
+            }
+            catch (Exception e) { error = Corto(e.Message); return false; }
+        }
+
         static byte[] SacarAudio(int esperaMs)
         {
             DateTime fin = DateTime.Now.AddMilliseconds(esperaMs);
@@ -748,6 +774,13 @@ namespace Visor
                 motorActual = "whisper";
                 VozActiva = true;
                 VozMotivo = "";
+                try
+                {
+                    Thread nivel = new Thread(VigilarNivel);
+                    nivel.IsBackground = true;
+                    nivel.Start();
+                }
+                catch { }
                 Thread hilo = new Thread(BucleEscuchaLocal);
                 hilo.IsBackground = true;
                 hilo.Start();
@@ -774,12 +807,41 @@ namespace Visor
             bool hablando = false;
             bool eraAtajo = false;
             DateTime inicio = DateTime.MinValue, ultimaVoz = DateTime.MinValue;
+            // Salud del microfono: si no llega audio, se dice. Antes el bucle se quedaba
+            // callado y desde fuera era imposible saber si el microfono no entrega, si el
+            // motor no reconoce o si el que falla es el corte de la frase.
+            DateTime ultimoAudio = DateTime.Now, ultimoAvisoAudio = DateTime.MinValue;
             while (true)
             {
                 try
                 {
                     byte[] trozo = SacarAudio(250);
-                    if (trozo == null || trozo.Length == 0) { Thread.Sleep(20); continue; }
+                    if (trozo == null || trozo.Length == 0)
+                    {
+                        double sinAudio = (DateTime.Now - ultimoAudio).TotalSeconds;
+                        if (sinAudio >= 10 && (DateTime.Now - ultimoAvisoAudio).TotalSeconds >= 60)
+                        {
+                            ultimoAvisoAudio = DateTime.Now;
+                            string aviso = "whisper: el microfono no entrega audio hace " + (int)sinAudio + " s (micro abierto="
+                                + (hMicro != IntPtr.Zero ? "si" : "no") + ", cola=" + ColaDeAudio() + ")";
+                            AnotarConsola(aviso);
+                            AnotarRemoto(aviso);
+                            // Si lleva mucho sin entregar, se vuelve a abrir: un dispositivo que
+                            // se cayo no se recupera solo.
+                            if (sinAudio >= 30)
+                            {
+                                string err;
+                                bool reabierto = ReabrirMicro(out err);
+                                string l2 = "whisper: reintento de microfono " + (reabierto ? "abierto" : "fallo (" + err + ")");
+                                AnotarConsola(l2);
+                                AnotarRemoto(l2);
+                                ultimoAudio = DateTime.Now;
+                            }
+                        }
+                        Thread.Sleep(20);
+                        continue;
+                    }
+                    ultimoAudio = DateTime.Now;
                     double pico = PicoDe(trozo);
                     NivelVoz = pico;
                     ultimoNivel = DateTime.Now;
@@ -807,10 +869,20 @@ namespace Visor
                         hablando = false;
                         byte[] datos = frase.ToArray();
                         frase.SetLength(0);
-                        if (datos.Length > 3200) TranscribirFraseLocal(datos);
+                        if (datos.Length > 3200)
+                        {
+                            AnotarRemoto("whisper: frase cortada de " + datos.Length + " bytes pico=" + PicoDe(datos).ToString("0.00")
+                                + (eraAtajo ? " (con el boton)" : "") + " -> transcribiendo");
+                            TranscribirFraseLocal(datos);
+                        }
                     }
                 }
-                catch (Exception e) { try { Anotar("voz local: fallo el bucle: " + e.Message); } catch { } Thread.Sleep(200); }
+                catch (Exception e)
+                {
+                    try { Anotar("voz local: fallo el bucle: " + e.Message); } catch { }
+                    try { AnotarRemoto("whisper: fallo el bucle de escucha: " + Corto(e.Message)); } catch { }
+                    Thread.Sleep(200);
+                }
             }
         }
 
