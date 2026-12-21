@@ -276,8 +276,8 @@ namespace Visor
             mic.Text = "Micrófono";
             mic.SetBounds(14, 14, 132, 34);
             mic.Click += new EventHandler(delegate(object o, EventArgs e) { AlternarMicro(); });
-            mic.MouseDown += new MouseEventHandler(delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) Programa.ToquePTT(true); });
-            mic.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) Programa.ToquePTT(false); });
+            mic.MouseDown += new MouseEventHandler(delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) Programa.ToquePTT(true, true); });
+            mic.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Right) Programa.ToquePTT(false, true); });
             Controls.Add(mic);
 
             orden = new TextBox();

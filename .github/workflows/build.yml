@@ -616,7 +616,10 @@ jobs:
           if (Test-Path $f) { Write-Host "--- overlay.txt ---"; Get-Content $f }
           "### Overlay" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
-          if ($p.ExitCode -ne 0) { Write-Host "::warning::la prueba del overlay no salio limpia" }
+          # 2.3.92: esta prueba ahora comprueba en pixeles que en reposo solo se pinta el punto
+          # (antes se colaba una caja palida) y que la palabra del hover cabe entera. Esa es la
+          # clase de defecto que se publico sin que nada lo viera: si falla, no hay release.
+          if ($p.ExitCode -ne 0) { throw "la prueba del overlay no salio limpia (codigo $($p.ExitCode))" }
 
       - name: Probar que un movimiento que no movio nada no se reporta como aplicado
         timeout-minutes: 3

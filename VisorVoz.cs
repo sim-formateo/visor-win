@@ -1012,6 +1012,15 @@ namespace Visor
 
         internal static void ToquePTT(bool abajo)
         {
+            ToquePTT(abajo, false);
+        }
+
+        // boton=true: viene del boton "Hablar" de la ventana. Ese boton NO es el atajo: un clic
+        // corto ahi es "quiero hablar", no un doble toque para prender la escucha. Antes
+        // compartia el camino del atajo, asi que doce clics seguidos solo prendian y apagaban la
+        // escucha y no se dictaba nada: parecia que no accionaba.
+        internal static void ToquePTT(bool abajo, bool boton)
+        {
             try
             {
                 if (abajo)
@@ -1024,8 +1033,8 @@ namespace Visor
                     AvisoPoner("te escucho");
                     // Que quede en el registro: si aprieta el atajo y no aparece esta linea, el
                     // problema es el gancho del teclado y no el motor.
-                    AnotarConsola("VOZ ptt: apretado");
-                    AnotarRemoto("VOZ ptt: apretado (habla y suelta)");
+                    AnotarConsola("VOZ ptt: apretado" + (boton ? " (boton de la ventana)" : ""));
+                    AnotarRemoto("VOZ ptt: apretado" + (boton ? " (boton de la ventana)" : " (habla y suelta)"));
                 }
                 else
                 {
@@ -1035,7 +1044,17 @@ namespace Visor
                     pttPendiente = true;
                     double ms = (DateTime.Now - pttDesde).TotalMilliseconds;
                     AnotarRemoto("VOZ ptt: soltado a los " + ((int)(ms / 1000)) + " s");
-                    bool doble = ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
+                    if (boton && ms < 250)
+                    {
+                        // Clic corto en el boton: la persona quiere hablar, no mantener apretado.
+                        // Se le dejan 3 s de ventana (el motor transcribe con retraso) y se dice.
+                        pttAprieta = DateTime.Now.AddSeconds(-3);
+                        AnotarConsola("VOZ ptt: clic corto en el boton, escucho 3 s");
+                        AnotarRemoto("VOZ ptt: clic corto en el boton -> escucho 3 s");
+                        AvisoPoner("te escucho");
+                        return;
+                    }
+                    bool doble = !boton && ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
                     if (doble)
                     {
                         PonerEscucha(!EscuchaSiempre, "doble toque de Ctrl+Alt+V");
@@ -1156,8 +1175,13 @@ namespace Visor
                     o["id"] = "local";
                     o["prompt"] = orden;
                     Plan(o);
+                    AnotarRemoto("VOZ resultado: plan local termino");
                 }
-                catch (Exception e) { Anotar("voz: la orden fallo: " + e.Message); }
+                catch (Exception e)
+                {
+                    Anotar("voz: la orden fallo: " + e.Message);
+                    AnotarRemoto("VOZ resultado: el plan local fallo: " + e.Message);
+                }
                 finally { AvisoPoner(EstadoDeEscucha()); }
             });
             h.IsBackground = true;
@@ -1301,6 +1325,26 @@ namespace Visor
             bool okSoltar = trasSoltar == "abre paint";
             sb.AppendLine((okSoltar ? "ok   " : "FALLO") + "  la frase que llega despues de soltar el boton sigue siendo del boton: \"" + trasSoltar + "\"");
             if (!okSoltar) fallos++;
+            // El boton "Hablar" de la ventana: un clic corto tiene que dejar la ventana de
+            // dictado abierta. Antes compartia el camino del atajo, asi que doce clics seguidos
+            // solo prendian y apagaban la escucha y no se dictaba nada: parecia que no accionaba.
+            bool escuchaAntesBoton = EscuchaSiempre;
+            bool pendAntesBoton = pttPendiente;
+            DateTime soltoAntesBoton = pttSolto, aprietaAntesBoton = pttAprieta;
+            DateTime ultimoAntesBoton = ultimoToque;
+            pttPendiente = false; pttSolto = DateTime.MinValue; pttAprieta = DateTime.MinValue;
+            ToquePTT(true, true);
+            ToquePTT(false, true);
+            bool abrioVentana = pttPendiente && pttSolto != DateTime.MinValue
+                && (pttSolto - pttAprieta).TotalMilliseconds >= 250
+                && (DateTime.Now - pttSolto).TotalSeconds < 8;
+            bool botonNoEsAtajo = EscuchaSiempre == escuchaAntesBoton && ultimoToque == ultimoAntesBoton;
+            sb.AppendLine((abrioVentana ? "ok   " : "FALLO") + "  un clic corto en el boton Hablar deja abierta la ventana de dictado (3 s)");
+            if (!abrioVentana) fallos++;
+            sb.AppendLine((botonNoEsAtajo ? "ok   " : "FALLO") + "  y no prende ni apaga la escucha: el doble toque es del atajo, no del boton");
+            if (!botonNoEsAtajo) fallos++;
+            pttPendiente = pendAntesBoton; pttSolto = soltoAntesBoton; pttAprieta = aprietaAntesBoton;
+            pttApretado = pttAntes;
             bool okAtajo = conAtajo == "abre word" && sinAtajo == "" && sinNivelFrase == "";
             sb.AppendLine((okAtajo ? "ok   " : "FALLO") + "  con el atajo apretado la frase se manda sin la palabra (" + conAtajo + "), sin atajo no (" + sinAtajo + "), y sin nivel tampoco (" + sinNivelFrase + ")");
             if (!okAtajo) fallos++;

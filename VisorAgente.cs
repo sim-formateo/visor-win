@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.91")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.91")]
+[assembly: System.Reflection.AssemblyVersion("2.3.92")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.92")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3827,11 +3827,39 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Escribir((okPunto ? "ok   " : "FALLO") + "  chico y sin el mouse encima solo existe el circulito del punto (no la palabra)");
             // Al pasar el mouse se estira para mostrar la palabra, y al salir vuelve al punto.
             ov.MostrarTexto = true; ov.AplicarAncla();
-            bool okHover = ov.Size.Width == 112 && ov.Size.Height == 26;
+            // El ancho ya no es fijo: se mide la palabra. Con 112 fijos "esperando visor" salia
+            // cortado ("esperando vi..."). Se comprueba que la palabra entera cabe.
+            ov.Estado = "esperando visor";
+            ov.AplicarAncla();
+            int anchoPalabra;
+            using (Font f = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+                anchoPalabra = TextRenderer.MeasureText(ov.Estado, f).Width;
+            bool okHover = ov.Size.Height == 26 && ov.Size.Width >= 112 && ov.Size.Width - 28 >= anchoPalabra;
+            Escribir("hover: caja=" + ov.Size.Width + "x" + ov.Size.Height + " palabra=" + anchoPalabra + "px");
             ov.MostrarTexto = false; ov.AplicarAncla();
             bool okVuelve = ov.Size.Width == 22 && ov.Size.Height == 22;
-            Escribir((okHover && okVuelve ? "ok   " : "FALLO") + "  al pasar el mouse se estira a 112x26 y al salir vuelve al punto de 22x22");
-            okPunto = okPunto && okHover && okVuelve;
+            Escribir((okHover && okVuelve ? "ok   " : "FALLO") + "  al pasar el mouse se estira lo que mide la palabra (entera, sin cortar) y al salir vuelve al punto de 22x22");
+            // En reposo no puede quedar ninguna caja: la ventana es transparente y solo se pinta
+            // el punto. Se mira en pixeles: las esquinas intactas y el centro pintado.
+            bool okTransparente = ov.TransparencyKey == ov.BackColor && !ov.AcrilicoAplicado;
+            bool okSoloPunto = false;
+            try
+            {
+                using (Bitmap bmp = new Bitmap(22, 22))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(ov.BackColor);
+                    ov.PintarEn(g, new Size(22, 22));
+                    okSoloPunto = bmp.GetPixel(0, 0).ToArgb() == ov.BackColor.ToArgb()
+                        && bmp.GetPixel(21, 0).ToArgb() == ov.BackColor.ToArgb()
+                        && bmp.GetPixel(0, 21).ToArgb() == ov.BackColor.ToArgb()
+                        && bmp.GetPixel(11, 11).ToArgb() != ov.BackColor.ToArgb();
+                }
+            }
+            catch (Exception e) { Escribir("no pude revisar los pixeles del aviso: " + e.Message); }
+            Escribir((okTransparente ? "ok   " : "FALLO") + "  el aviso es transparente de verdad (color clave, sin acrilico que tinte la ventana)");
+            Escribir((okSoloPunto ? "ok   " : "FALLO") + "  en reposo solo se pinta el punto: las esquinas quedan vacias");
+            okPunto = okPunto && okHover && okVuelve && okTransparente && okSoloPunto;
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
             if (!(okChico && okAnclas && okGrande && okGuardado && okPunto)) return 1;
@@ -7294,7 +7322,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Expandido = false;
             Ancla = "derecha";
             Size = TamanoDeEstado();
-            BackColor = Color.FromArgb(18, 24, 36);
+            // Transparente de verdad: el color clave desaparece y solo queda lo que se pinta.
+            // El acrilico tenia que irse: tintaba TODA la ventana (el rectangulo palido que el
+            // veia con el punto adentro) aunque la caja fuera chica.
+            BackColor = Color.FromArgb(255, 0, 1, 2);
+            TransparencyKey = Color.FromArgb(255, 0, 1, 2);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
@@ -7331,7 +7363,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            AcrilicoAplicado = Acrilico(Handle);
+            // Sin acrilico: el aviso se pinta solo donde tiene que verse.
+            AcrilicoAplicado = false;
         }
 
         public static bool Acrilico(IntPtr h)
@@ -7394,21 +7427,25 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 (int)(a.B + (b.B - a.B) * t));
         }
 
+        // Aqui estaba el tamano de la caja ancha (158 a 380 de ancho y 44 de alto), que se
+        // aplicaba SIEMPRE, incluso con el aviso chico: por eso se veia una caja palida vacia.
+        // El tamano lo decide TamanoDeEstado; aqui solo se vuelve a anclar.
         public void Ajustar()
+        {
+            AplicarAncla();
+        }
+
+        // El ancho que necesita la palabra, medido de verdad, para que no salga cortada.
+        int AnchoParaElTexto()
         {
             try
             {
-                int anchoTexto;
-                using (Graphics g = CreateGraphics())
-                using (Font f = new Font("Segoe UI", 11f, FontStyle.Regular))
-                    anchoTexto = (int)g.MeasureString(Estado, f).Width;
-                int w = 78 + anchoTexto + 16;
-                if (w < 158) w = 158;
-                if (w > 380) w = 380;
-                Size = new Size(w, 44);
-                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
+                // TextRenderer mide sin necesidad de que la ventana tenga handle, y mide lo
+                // mismo que despues dibuja DrawString (con un pelo de aire a favor).
+                using (Font f = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+                    return 26 + TextRenderer.MeasureText(Estado, f).Width + 12;
             }
-            catch { }
+            catch { return 112; }
         }
 
         public void Poner(string estado)
@@ -7445,7 +7482,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 13))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(52, 246, 249, 252))) g.FillPath(fondo, p);
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(246, 249, 253))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(92, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
@@ -7468,7 +7505,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 string corto = Estado;
                 // Antes se cortaba a catorce letras y "esperando visor" salia como "esperando
                 // viso". Ahora se mide: si cabe, va entero; si no, se recorta con puntos.
-                float ancho = s.Width - 30f;
+                float ancho = s.Width - 28f;
                 if (g.MeasureString(corto, f).Width > ancho)
                 {
                     while (corto.Length > 1 && g.MeasureString(corto + "\u2026", f).Width > ancho)
@@ -7490,7 +7527,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
             using (GraphicsPath p = Redondo(r, 21))
             {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(40, 246, 249, 252))) g.FillPath(fondo, p);
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(246, 249, 253))) g.FillPath(fondo, p);
                 using (LinearGradientBrush brillo = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height + 1), Color.FromArgb(86, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 {
                     GraphicsState st = g.Save();
@@ -7498,7 +7535,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     g.FillRectangle(brillo, r);
                     g.Restore(st);
                 }
-                using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (Pen borde = new Pen(Color.FromArgb(70, 30, 40, 55), 1f)) g.DrawPath(borde, p);
                 using (GraphicsPath pi = Redondo(new Rectangle(1, 1, s.Width - 2, s.Height - 2), 20))
                 using (Pen dentro = new Pen(Color.FromArgb(28, 255, 255, 255), 1f)) g.DrawPath(dentro, pi);
                 GraphicsState sv = g.Save();
@@ -7650,7 +7687,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // aparece la palabra. Antes la ventana seguia midiendo 112 y el resto era un
             // hueco blanco vacio, que es lo que el vio en su escritorio.
             if (Expandido) return new Size(210, 44);
-            return MostrarTexto ? new Size(112, 26) : new Size(22, 22);
+            if (!MostrarTexto) return new Size(22, 22);
+            int w = AnchoParaElTexto();
+            if (w < 100) w = 100;
+            if (w > 240) w = 240;
+            return new Size(w, 26);
         }
 
         public static readonly string[] Anclas = new string[] {
@@ -7729,17 +7770,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         void PintarSoloPunto(Graphics g, Size s)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
-            using (GraphicsPath p = Redondo(r, s.Width / 2))
-            {
-                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(52, 246, 249, 252))) g.FillPath(fondo, p);
-                using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
-            }
+            // Nada de caja: solo el punto dibujado sobre el escritorio. El color clave de la
+            // ventana se encarga de que el resto no exista.
             int cx = s.Width / 2, cy = s.Height / 2;
-            using (SolidBrush halo = new SolidBrush(Color.FromArgb(46, punto.R, punto.G, punto.B)))
-                g.FillEllipse(halo, new Rectangle(cx - 8, cy - 8, 16, 16));
+            // Sin halo ni borde translucidos: con el color clave, media transparencia se mezcla
+            // con el negro de la clave y deja un aro sucio. El punto, solido y ya.
             using (SolidBrush b = new SolidBrush(punto))
-                g.FillEllipse(b, new Rectangle(cx - 5, cy - 5, 10, 10));
+                g.FillEllipse(b, new Rectangle(cx - 6, cy - 6, 12, 12));
         }
 
         // El ancla mas cercana al punto donde solto: se comparan las ocho y gana la mas cerca.
@@ -8257,8 +8294,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             micro.Font = new Font("Segoe UI Semibold", 9f);
             micro.Cursor = Cursors.Hand;
             using (GraphicsPath rm = Overlay.Redondo(new Rectangle(0, 0, micro.Width, micro.Height), 10)) micro.Region = new Region(rm);
-            micro.MouseDown += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(true); });
-            micro.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(false); });
+            micro.MouseDown += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(true, true); });
+            micro.MouseUp += new MouseEventHandler(delegate(object o, MouseEventArgs e) { Programa.ToquePTT(false, true); });
             Controls.Add(micro);
 
             botonEscucha = new Button();
