@@ -3847,7 +3847,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 AnotarConsola("ventana: retrato guardado en " + archivo);
                 // El tema oscuro de verdad, retratado aparte: la compuesta oscura es la misma
                 // ventana clara sobre un fondo oscuro, y eso no es lo que ve si elige oscuro.
-                if (Vidrio.Activo)
+                // Ahora el material del sistema esta apagado, asi que este retrato sale siempre:
+                // antes dependia del vidrio y sin vidrio no habia foto del tema oscuro.
+                if (true)
                 {
                     bool antesTema = Ventana.TemaClaro;
                     try

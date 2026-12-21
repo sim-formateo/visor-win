@@ -778,7 +778,9 @@ jobs:
           if ($linea -notmatch 'vidrio=[01]') { throw "la linea del vidrio no dice si quedo prendido: $linea" }
           if ($linea -notmatch 'marco=-?\d+') { throw "la linea del vidrio no trae el resultado de extender el marco: $linea" }
           if ($linea -notmatch 'acrilico=-?\d+') { throw "la linea del vidrio no trae el resultado del atributo 38: $linea" }
-          if ($linea -notmatch 'via=(sistema|accent|ninguno)') { throw "la linea del vidrio no dice por que via quedo: $linea" }
+          # "propio" es la via nueva: el material del sistema apagado a proposito y el marco
+          # pintado por el programa. Se acepta como valor valido y se ve en la linea.
+          if ($linea -notmatch 'via=(sistema|accent|ninguno|propio)') { throw "la linea del vidrio no dice por que via quedo: $linea" }
           Copy-Item $fv . -Force
           $p = Start-Process -FilePath $agente -ArgumentList '--prueba-ventana' -PassThru
           if (!$p.WaitForExit(60000)) { try { $p.Kill() } catch {}; throw "el retrato de la ventana se colgo y no dejo foto" }
