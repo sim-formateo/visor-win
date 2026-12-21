@@ -488,8 +488,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "la prueba de tareas fallo" }
 
       - name: Probar el recetario (carga y receta sin aplicacion instalada)
+        # Sin continue-on-error: es una PRUEBA, y una prueba que puede fallar sin poner rojo
+        # la corrida es un verde falso, que es lo peor que puede pasar aqui. Lleva semanas
+        # pasando de verdad (success en la 2.3.68), asi que puede exigirse.
         timeout-minutes: 4
-        continue-on-error: true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -589,7 +591,7 @@ jobs:
 
       - name: Probar el overlay (siempre encima, sin robar el foco)
         timeout-minutes: 3
-        continue-on-error: true
+        # Es una prueba y pasa de verdad (success en la 2.3.68): que ponga rojo si falla.
         shell: pwsh
         run: |
           $f = Join-Path $env:LOCALAPPDATA 'Visor\overlay.txt'
