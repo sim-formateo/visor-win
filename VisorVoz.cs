@@ -867,36 +867,40 @@ namespace Visor
         }
 
         // La frase empieza con la palabra de activacion (o con "oye/hey/oiga" delante).
-        internal static bool EmpiezaConPalabra(string limpio)
+        // Una palabra suelta es la palabra de activacion (con sus variantes del motor).
+        internal static bool EsLaPalabra(string palabra)
         {
-            if (string.IsNullOrEmpty(limpio)) return false;
-            string[] prefijos = new string[] { "oye " + PalabraClave, "hey " + PalabraClave, "oiga " + PalabraClave, PalabraClave };
-            for (int i = 0; i < prefijos.Length; i++)
-            {
-                if (limpio == prefijos[i]) return true;
-                if (limpio.StartsWith(prefijos[i] + " ")) return true;
-            }
-            // El motor no siempre oye la palabra exacta: "vison", "bisor", "visor" con acento.
-            // Si la primera palabra se parece en una letra, cuenta como la palabra.
-            string primera = limpio;
-            int sp = limpio.IndexOf(' ');
-            if (sp > 0) primera = limpio.Substring(0, sp);
-            string[] arranques = new string[] { "oye", "hey", "oiga" };
-            if (sp > 0)
-            {
-                for (int i = 0; i < arranques.Length; i++)
-                    if (primera == arranques[i]) { primera = limpio.Substring(sp + 1); int sp2 = primera.IndexOf(' '); if (sp2 > 0) primera = primera.Substring(0, sp2); break; }
-            }
+            if (string.IsNullOrEmpty(palabra)) return false;
+            string p = palabra.Trim();
+            if (p.Length == 0) return false;
+            if (p == PalabraClave) return true;
             // Variantes que el motor devuelve seguido al oir "visor" en espanol. Se aceptan tal
             // cual: exigir una sola letra de diferencia dejaba fuera "viso" y "vison", que es
             // lo que mas sale.
             if (PalabraClave == "visor")
             {
-                string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol" };
+                string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol", "visr", "bisol", "virsor" };
                 for (int i = 0; i < variantes.Length; i++)
-                    if (primera == variantes[i]) return true;
+                    if (p == variantes[i]) return true;
             }
-            return Parecida(PalabraClave, primera);
+            return Parecida(PalabraClave, p);
+        }
+
+        // Donde esta la palabra dentro de las TRES primeras palabras, o -1. Antes se exigia la
+        // primera: "hola visor abre excel" no entraba, y el dice la palabra donde cae.
+        internal static int IndiceDeLaPalabra(string limpio)
+        {
+            if (string.IsNullOrEmpty(limpio)) return -1;
+            string[] partes = limpio.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int tope = Math.Min(3, partes.Length);
+            for (int i = 0; i < tope; i++)
+                if (EsLaPalabra(partes[i])) return i;
+            return -1;
+        }
+
+        internal static bool EmpiezaConPalabra(string limpio)
+        {
+            return IndiceDeLaPalabra(limpio) >= 0;
         }
 
         // Distancia de una letra como maximo, y solo para palabras de 5 letras o mas: con menos,
@@ -923,16 +927,17 @@ namespace Visor
         }
 
         // La frase sin la palabra de activacion delante.
+        // Todo lo que va DESPUES de la palabra. Antes solo se quitaba si era la primera y
+        // exacta, asi que "viso abre excel" llegaba al modelo con "viso" delante.
         internal static string SinPalabra(string limpio)
         {
-            string r = limpio == null ? "" : limpio;
-            string[] prefijos = new string[] { "oye " + PalabraClave + " ", "hey " + PalabraClave + " ", "oiga " + PalabraClave + " ", PalabraClave + " " };
-            for (int i = 0; i < prefijos.Length; i++)
-            {
-                if (r.StartsWith(prefijos[i])) { r = r.Substring(prefijos[i].Length); break; }
-            }
-            if (r == PalabraClave) r = "";
-            return r.Trim();
+            string r = limpio == null ? "" : limpio.Trim();
+            if (r.Length == 0) return "";
+            int i = IndiceDeLaPalabra(r);
+            if (i < 0) return r;
+            string[] partes = r.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (i + 1 >= partes.Length) return "";
+            return string.Join(" ", partes, i + 1, partes.Length - i - 1).Trim();
         }
 
         // La decision, en una sola funcion pura para poder probarla sin microfono.
@@ -1401,6 +1406,11 @@ namespace Visor
             fallos += Caso(sb, "sin la palabra se descarta, aunque sea platica", "hoy hace mucho calor", 0.90, false, true, false, "", false);
             fallos += Caso(sb, "con la palabra delante entra y se le quita", "visor abre word", 0.90, false, true, true, "abre word", true);
             fallos += Caso(sb, "oye visor se quita igual", "oye visor abre word", 0.90, false, true, true, "abre word", true);
+            // La palabra no siempre cae en el primer lugar, y el motor casi nunca la oye exacta.
+            fallos += Caso(sb, "la palabra en medio de las tres primeras entra: 'hola visor abre word'", "hola visor abre word", 0.90, false, true, true, "abre word", true);
+            fallos += Caso(sb, "y con la variante que devuelve el motor: 'viso abre excel'", "viso abre excel", 0.90, false, true, true, "abre excel", true);
+            fallos += Caso(sb, "y 'vison abre paint'", "vison abre paint", 0.90, false, true, true, "abre paint", true);
+            fallos += Caso(sb, "sin la palabra no entra, aunque sea clara", "abre word", 0.90, false, true, true, "", false);
             fallos += Caso(sb, "poca confianza con ptt no ejecuta", "abre word", 0.20, true, false, false, "", false);
             fallos += Caso(sb, "confianza ridicula en escucha no se manda", "abre word", 0.10, false, true, false, "", false);
             fallos += Caso(sb, "puntuacion y mayusculas se limpian", "Visor, abre Word.", 0.90, true, false, false, "abre word", false);
