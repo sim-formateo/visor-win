@@ -8112,7 +8112,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         Button boton;
         Button botonEscucha;
         CheckBox botonLibre;
-        CheckBox botonLibre;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
         ToolStripMenuItem itemModo = null;
