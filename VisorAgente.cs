@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.87")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.87")]
+[assembly: System.Reflection.AssemblyVersion("2.3.88")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.88")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -279,6 +279,21 @@ namespace Visor
                 // llevarse por delante la linea de arranque, que es la que dice la version.
                 try { AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor()); } catch { }
                 try { AnotarConsola(PruebaDeMovimiento()); } catch { }
+                // El informe del instalador (nivel de la tarea, codigos) va al portal y se
+                // borra: si no, se queda en un archivo que nadie lee.
+                try
+                {
+                    string inf = Path.Combine(Carpeta, "instalacion.txt");
+                    if (File.Exists(inf))
+                    {
+                        string txt = File.ReadAllText(inf);
+                        string[] ls = txt.Replace("\r", "").Split('\n');
+                        for (int i = 0; i < ls.Length && i < 40; i++)
+                            if (ls[i].Trim().Length > 0) AnotarRemoto("instalador: " + ls[i].Trim());
+                        File.Delete(inf);
+                    }
+                }
+                catch { }
                 try { RevisarMarca(); } catch { }
                 Thread vigiaAct = new Thread(Vigilante);
                 vigiaAct.IsBackground = true;
@@ -8594,8 +8609,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     BeginInvoke(new Action<string>(CambiarEstado), new object[] { t });
                     return;
                 }
-                linea.Text = t;
-                if (t.StartsWith("conectado")) linea.ForeColor = Color.FromArgb(95, 227, 161);
+                // Sin permisos altos el raton no va a funcionar y no habia forma de saberlo.
+                // Se dice aqui, en la linea que el mira, y en tono de aviso.
+                bool alto = Programa.ProcesoElevado();
+                linea.Text = t + (alto ? "" : "  ·  SIN ADMIN: el mouse no va a funcionar");
+                if (!alto) linea.ForeColor = Color.FromArgb(226, 128, 84);
+                else if (t.StartsWith("conectado")) linea.ForeColor = Color.FromArgb(95, 227, 161);
                 else if (t.StartsWith("sin conexión") || t.StartsWith("no pude")) linea.ForeColor = Color.FromArgb(255, 180, 180);
                 else linea.ForeColor = Color.FromArgb(255, 214, 150);
             }

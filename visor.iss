@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.3.87"
+#define MyAppVersion "2.3.88"
 
 [Setup]
 AppName={#MyAppName}
@@ -59,6 +59,17 @@ procedure Anotar(Linea: String);
 begin
   Informe := Informe + Linea + #13#10;
   Log(Linea);
+end;
+
+// El informe tambien va a un archivo: Log() solo escribe si el instalador se lanzo con /LOG,
+// y entonces lo que diga de la tarea (nivel, codigos) no lo veria nadie. El agente lo lee al
+// arrancar, lo manda al portal y lo borra.
+procedure GuardarInforme();
+begin
+  try
+    SaveStringToFile(ExpandConstant('{app}\instalacion.txt'), Informe, False);
+  except
+  end;
 end;
 
 function Si(b: Boolean): String;
@@ -196,6 +207,7 @@ begin
     Mensaje := Mensaje + #13#10 + 'Detalle completo en:' + #13#10 + ExpandConstant('{app}\resultado.txt');
     MsgBox(Mensaje, mbError, MB_OK);
   end;
+  GuardarInforme();
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
