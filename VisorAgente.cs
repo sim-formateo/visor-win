@@ -6066,10 +6066,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         [DllImport("user32.dll", SetLastError = true)] static extern bool GetClipCursor(out RECT rc);
         [DllImport("user32.dll", SetLastError = true)] static extern bool ClipCursor(IntPtr rc);
-        [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr h);
-        [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out POINT p);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
-        [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int sesion);
 
         // El cursor esta donde se pidio (con dos pixeles de margen).
         internal static bool CursorEn(int x, int y)
@@ -6095,26 +6092,42 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { return ""; }
         }
 
+        // Todas las sesiones con su estado y su usuario. Si salen dos con el mismo usuario, una
+        // es la que ve la persona por escritorio remoto y la otra es donde corre el agente: la
+        // entrada se manda a la que nadie ve y todas las vias contestan codigo 0.
+        internal static string ResumenDeSesiones()
+        {
+            try
+            {
+                IntPtr info;
+                int cuenta;
+                if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out info, out cuenta)) return "?";
+                int tam = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < cuenta; i++)
+                {
+                    WTS_SESSION_INFO si = (WTS_SESSION_INFO)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * tam), typeof(WTS_SESSION_INFO));
+                    if (si.SessionId == 0) continue;
+                    if (sb.Length > 0) sb.Append(" ");
+                    sb.Append(si.SessionId).Append("=").Append(NombreEstado(si.State)).Append("(").Append(UsuarioDeSesion(si.SessionId)).Append(")");
+                }
+                WTSFreeMemory(info);
+                return sb.Length == 0 ? "ninguna" : sb.ToString();
+            }
+            catch { return "?"; }
+        }
+
         // Una linea con todo lo que puede impedir que la entrada llegue, para que la causa se
         // lea en el registro del portal sin adivinar desde fuera.
         internal static string CausaDeNoMovimiento()
         {
             string recorte = RecorteDelCursor();
-            int sesion = -1, consola = -1, sesionFrente = -1, remota = 0;
+            int sesion = -1, consola = -1, remota = 0;
             try { sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
             try { consola = WTSGetActiveConsoleSessionId(); } catch { }
             try { remota = GetSystemMetrics(0x1000); } catch { }   // SM_REMOTESESSION
-            try
-            {
-                uint pid;
-                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                if (pid != 0) ProcessIdToSessionId((int)pid, out sesionFrente);
-            }
-            catch { }
             bool alcanzable;
             string entrada = NombreDelEscritorioDeEntrada(out alcanzable);
-            string fisico = "?";
-            try { POINT fis; if (GetPhysicalCursorPos(out fis)) fisico = fis.X + "," + fis.Y; } catch { }
             // Corta y en orden de importancia: el portal corta la linea a 150 letras y lo que
             // primero se pierde es lo de mas atras, asi que lo que decide va adelante.
             return "sesion=" + sesion + "/" + EstadoDeConexion() + " consola=" + consola
