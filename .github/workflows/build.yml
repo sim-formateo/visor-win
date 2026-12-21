@@ -676,6 +676,8 @@ jobs:
           Write-Host "codigo caso B: $cod2"
           if ($cod2 -eq 0) { throw "sin Visor instalado el script dijo que todo bien" }
           if (Test-Path (Join-Path $vacia 'visor.config.json')) { throw "escribio configuracion en una carpeta sin Visor" }
+          # El caso B falla a proposito: se limpia el codigo para que el paso no lo herede.
+          $global:LASTEXITCODE = 0
           "### Script del portal`n- instalado: escribio la direccion y conservo el otro campo`n- sin Visor: lo dijo y no escribio nada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Probar el registro de la tarea de inicio
