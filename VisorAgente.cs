@@ -8514,21 +8514,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             string pYa = TextoDelPortal(true, false, "", false, "2.7.10", false);
             string pOcup = TextoDelPortal(false, true, "", false, "2.7.8", false);
             string pMal = TextoDelPortal(false, false, "no pude bajar portal.js", false, "2.7.8", false);
-            string pBien = TextoDelPortal(false, false, "", true, "2.7.10", false);
+            string pBien = TextoDelPortal(false, false, "", true, "2.7.11", false);
             string pVolvio = TextoDelPortal(false, false, "el portal no dijo la 2.7.10", false, "2.7.8", true);
             bool okPortal = pYa.IndexOf("ya estaba") >= 0
                 && pOcup.IndexOf("vista en vivo") >= 0
                 && pMal.IndexOf("NO PUDE") >= 0 && pMal.IndexOf("no pude bajar portal.js") >= 0
-                && pBien == "portal actualizado: 2.7.10"
+                && pBien == "portal actualizado: 2.7.11"
                 && pVolvio.IndexOf("restaure los respaldos") >= 0;
             sb.AppendLine((okPortal ? "ok   " : "FALLO") + "  el portal dice LISTO o NO PUDE con el motivo: " + pBien);
             if (!okPortal) fallos++;
 
             // La guarda del portal: solo se actualiza desde una version que este Visor conoce
             // como vieja. Si en disco hay otra, no se toca (no se le baja el portal a nadie).
-            bool okGuarda = ShaPortalJsViejos.Length == 2
+            bool okGuarda = ShaPortalJsViejos.Length == 3
                 && ShaPortalJsViejos[0] == "ee50087dd0b0ee802ca2592e60860f5886b35b14b371d41d6db29e28d664d6cc"
                 && ShaPortalJsViejos[1] == "b71fb7054c338ab2e37ac0fb73e83b384454ff68666b0452558a134b92801cee"
+                && ShaPortalJsViejos[2] == "5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92"
                 && ShaPortalJs != ShaPortalJsViejos[1]
                 && ShaPortalJs != ShaPortalJsViejos[0];
             sb.AppendLine((okGuarda ? "ok   " : "FALLO") + "  el portal solo se actualiza desde una version vieja conocida, no desde una mas nueva");

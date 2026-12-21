@@ -834,8 +834,13 @@ jobs:
           try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop; $antesContesta = $true } catch { $antesContesta = $false }
           Write-Host "el portal viejo contesta: $antesContesta (401 tambien cuenta como que contesta)"
 
-          # La URL del release ANTERIOR: sus assets son los buenos y ya existen.
-          $base = 'https://github.com/sim-formateo/visor-win/releases/download/v2.9.3'
+          # Los archivos del portal se sirven desde ESTE repo con un servidor local, no del
+          # release: asi la prueba no depende de que exista un release con los archivos buenos
+          # (el de esta misma version todavia no existe cuando corre la prueba).
+          $puertoEstatico = 8899
+          $estatico = Start-Process -FilePath python -ArgumentList @('-m','http.server',$puertoEstatico,'--bind','127.0.0.1','--directory','portal') -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          $base = "http://127.0.0.1:$puertoEstatico"
 
           # Primero, la guarda: con un portal.js que el Visor no conoce, NO tiene que tocarlo.
           $g = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
@@ -844,7 +849,7 @@ jobs:
           Write-Host $textoGuarda
           if ($g.ExitCode -eq 0) { throw "con un portal.js que no conoce, la actualizacion no tenia que aceptarlo" }
           if ($textoGuarda -notmatch 'no la toco') { throw "la guarda no dijo 'no la toco': $textoGuarda" }
-          if ((Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower() -eq '5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92') { throw "toco el portal.js que dijo que no iba a tocar" }
+          if ((Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower() -eq 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "toco el portal.js que dijo que no iba a tocar" }
           Write-Host "guarda OK: no toco un portal.js que no conoce"
 
           $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base, '--forzar-guarda') -PassThru -Wait -NoNewWindow
@@ -855,14 +860,16 @@ jobs:
 
           schtasks /Delete /TN "Visor local" /F | Out-Null
           Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          try { Stop-Process -Id $estatico.Id -Force -ErrorAction SilentlyContinue } catch { }
 
           if ($p.ExitCode -ne 0) { throw "la actualizacion del portal no dejo los archivos buenos (codigo $($p.ExitCode)); mira la salida de arriba" }
           $sha = (Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower()
-          if ($sha -ne '5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92') { throw "portal.js quedo con $sha, no con el bueno" }
+          if ($sha -ne 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "portal.js quedo con $sha, no con el bueno" }
           $bak = Join-Path $raiz 'portal.js.bak'
           if (!(Test-Path $bak)) { throw "no quedo respaldo portal.js.bak" }
           $texto = Get-Content $f -Raw
-          if ($texto -notmatch 'portal actualizado: 2.7.10') { throw "la linea no dice 'portal actualizado: 2.7.10'" }
+          if ($texto -notmatch 'portal actualizado: 2.7.11') { throw "la linea no dice 'portal actualizado: 2.7.11'" }
+          if ($texto -notmatch 'el portal contestando') { throw "no confirmo que el portal quedo sirviendo" }
           if ($texto -notmatch 'OK') { throw "la prueba no dijo OK" }
 
       - name: Probar el instalador del VNC de un solo archivo (el .bat, sin instalar)
