@@ -69,8 +69,40 @@ namespace Visor
             return ExeWhisper().Length > 0 && ModeloWhisper().Length > 0;
         }
 
+        // Para la prueba: baja de verdad, con una direccion que no existe, y deja el motivo.
+        internal static bool BajarParaPrueba(string url, string destino, string etiqueta)
+        {
+            return Bajar(url, destino, etiqueta);
+        }
+
+        // Por que fallo la descarga, en claro: sin esto no se sabe si ni siquiera lo intento.
+        internal static string MotivoDeDescarga(Exception e)
+        {
+            try
+            {
+                System.Net.WebException w = e as System.Net.WebException;
+                if (w != null)
+                {
+                    System.Net.HttpWebResponse r = w.Response as System.Net.HttpWebResponse;
+                    if (r != null) return "HTTP " + (int)r.StatusCode + " " + r.StatusDescription;
+                    if (w.Status == System.Net.WebExceptionStatus.NameResolutionFailure) return "no resolvio el nombre (sin internet o DNS)";
+                    if (w.Status == System.Net.WebExceptionStatus.TrustFailure) return "fallo el certificado (TLS)";
+                    if (w.Status == System.Net.WebExceptionStatus.ConnectFailure) return "no pudo conectar (proxy, firewall o sin red)";
+                    if (w.Status == System.Net.WebExceptionStatus.Timeout) return "se acabo el tiempo de espera";
+                    return "red: " + w.Status + " (" + Corto(w.Message) + ")";
+                }
+                if (e is UnauthorizedAccessException) return "sin permisos en la carpeta de modelos";
+                if (e is IOException) return "disco: " + Corto(e.Message);
+                return Corto(e.Message);
+            }
+            catch { return "error desconocido"; }
+        }
+
         // Baja un archivo con reintentos y lo deja en la carpeta de modelos. No pisa lo que ya
         // esta completo: la descarga se hace una sola vez.
+        internal static bool SinDescargas = false;      // en modo prueba no se baja nada
+        internal static string UltimoMotivoDescarga = "";
+
         static bool Bajar(string url, string destino, string etiqueta)
         {
             try
@@ -123,7 +155,8 @@ namespace Visor
                     }
                     catch (Exception e)
                     {
-                        AnotarConsola("whisper: fallo la descarga de " + etiqueta + ": " + Corto(e.Message));
+                        UltimoMotivoDescarga = MotivoDeDescarga(e);
+                        AnotarConsola("whisper: fallo la descarga de " + etiqueta + ": " + UltimoMotivoDescarga);
                         try { if (File.Exists(temporal)) File.Delete(temporal); } catch { }
                         Thread.Sleep(2000 * intento);
                     }
@@ -131,6 +164,45 @@ namespace Visor
             }
             catch (Exception e) { AnotarConsola("whisper: no pude bajar " + etiqueta + ": " + Corto(e.Message)); }
             return false;
+        }
+
+        // Se llama al arrancar, en segundo plano: si falta el modelo, lo baja solo. Es el caso
+        // normal, no la excepcion. Deja en el registro el intento y el motivo si falla.
+        internal static void DescargarModeloSiFalta()
+        {
+            try
+            {
+                if (WhisperListo()) return;
+                if (SinDescargas)
+                {
+                    AnotarConsola("whisper: modo prueba; no bajo el modelo");
+                    AnotarRemoto("whisper: modo prueba; no bajo el modelo");
+                    return;
+                }
+                string c = CarpetaModelos();
+                AnotarConsola("whisper: falta el modelo; lo bajo solo en " + c);
+                AnotarRemoto("whisper: falta el modelo; lo bajo solo en " + c);
+                for (int vuelta = 1; vuelta <= 3; vuelta++)
+                {
+                    bool ok = AsegurarWhisper();
+                    if (ok)
+                    {
+                        AnotarConsola("whisper: descarga completa; paso a usarlo");
+                        AnotarRemoto("whisper: descarga completa; paso a usarlo");
+                        try { ActivarWhisper(); } catch (Exception e) { Anotar("whisper: no pude activarlo: " + e.Message); }
+                        return;
+                    }
+                    AnotarConsola("whisper: intento " + vuelta + " de 3 fallo; espero " + (30 * vuelta) + " s");
+                    AnotarRemoto("whisper: intento " + vuelta + " de 3 fallo; espero " + (30 * vuelta) + " s");
+                    Thread.Sleep(30000 * vuelta);
+                }
+                AnotarConsola("whisper: no se pudo bajar el modelo; sigo con sapi");
+                AnotarRemoto("whisper: no se pudo bajar el modelo; sigo con sapi");
+            }
+            catch (Exception e)
+            {
+                try { AnotarRemoto("whisper: no pude intentar la descarga: " + MotivoDeDescarga(e)); } catch { }
+            }
         }
 
         // Deja el binario y el modelo en su sitio. Devuelve true si quedaron los dos.
@@ -540,6 +612,41 @@ namespace Visor
                 if (a > m) m = a;
             }
             return m;
+        }
+
+        // Enciende whisper sin reiniciar el programa: lo usa la descarga cuando termina.
+        internal static bool ActivarWhisper()
+        {
+            try
+            {
+                if (!WhisperListo()) return false;
+                if (motorActual == "whisper" && hMicro != IntPtr.Zero) return true;
+                string errorMicro;
+                if (!AbrirMicroContinuo(out errorMicro))
+                {
+                    AnotarConsola("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi");
+                    AnotarRemoto("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi");
+                    return false;
+                }
+                motorActual = "whisper";
+                VozActiva = true;
+                VozMotivo = "";
+                Thread hilo = new Thread(BucleEscuchaLocal);
+                hilo.IsBackground = true;
+                hilo.Start();
+                string linea = "MOTOR: whisper local modelo=" + ModeloWhisper() + " binario=" + ExeWhisper()
+                    + " palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " ver=" + Version;
+                AnotarConsola(linea);
+                AnotarRemoto(linea);
+                EscribirVoz(linea);
+                try { AvisoPoner(EstadoDeEscucha()); } catch { }
+                return true;
+            }
+            catch (Exception e)
+            {
+                try { AnotarRemoto("whisper: no pude encenderlo: " + Corto(e.Message)); } catch { }
+                return false;
+            }
         }
 
         // El bucle que reemplaza a SAPI cuando whisper esta listo: corta frases por nivel (o por

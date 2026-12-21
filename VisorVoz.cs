@@ -71,36 +71,10 @@ namespace Visor
             // de respaldo cuando falta el modelo o no se puede abrir el microfono.
             if (WhisperListo())
             {
-                string errorMicro;
-                if (AbrirMicroContinuo(out errorMicro))
-                {
-                    motorActual = "whisper";
-                    VozActiva = true;
-                    VozMotivo = "";
-                    Thread hiloLocal = new Thread(BucleEscuchaLocal);
-                    hiloLocal.IsBackground = true;
-                    hiloLocal.Start();
-                    string lineaLocal = "MOTOR: whisper local modelo=" + ModeloWhisper()
-                        + " binario=" + ExeWhisper() + " palabra=" + PalabraClave
-                        + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " ver=" + Version;
-                    AnotarConsola(lineaLocal);
-                    AnotarRemoto(lineaLocal);
-                    EscribirVoz(lineaLocal);
-                    try
-                    {
-                        gancho = new GanchoTeclado();
-                        gancho.Instalar();
-                        AnotarConsola("VOZ push-to-talk: Ctrl+Alt+V (mantener y soltar)");
-                    }
-                    catch (Exception e) { Anotar("voz: no pude enganchar el teclado: " + e.Message); }
-                    Thread vigiaLocal = new Thread(VigiaNivel);
-                    vigiaLocal.IsBackground = true;
-                    vigiaLocal.Start();
-                    return;
-                }
-                AnotarConsola("MOTOR: whisper no pudo abrir el microfono (" + errorMicro + "); paso a sapi");
-                AnotarRemoto("MOTOR: whisper no pudo abrir el microfono (" + errorMicro + "); paso a sapi");
+                if (ActivarWhisper()) return;
             }
+            // Si falta el modelo, se baja solo en segundo plano; mientras, sapi da el servicio.
+            try { ThreadPool.QueueUserWorkItem(delegate(object o) { DescargarModeloSiFalta(); }); } catch { }
             try
             {
                 if (motorVoz != null) return;
@@ -1304,6 +1278,14 @@ namespace Visor
             if (!okEmpujando) fallos++;
             sb.AppendLine((okMarca ? "ok   " : "FALLO") + "  las lineas de voz llevan hora con milisegundos: " + MarcaDeAhora());
             if (!okMarca) fallos++;
+
+            // La descarga del modelo de voz: se intenta y se dice por que fallo, sin red.
+            string destinoPrueba = Path.Combine(Carpeta, "no-se-baja.bin");
+            UltimoMotivoDescarga = "";
+            bool bajaMal = BajarParaPrueba("http://127.0.0.1:1/nada.bin", destinoPrueba, "prueba");
+            bool okMotivo = !bajaMal && UltimoMotivoDescarga.Length > 0;
+            sb.AppendLine((okMotivo ? "ok   " : "FALLO") + "  una descarga que falla deja el motivo: " + UltimoMotivoDescarga);
+            if (!okMotivo) fallos++;
 
             // La version en la ventana: siempre igual, y con aviso cuando hay una mas nueva.
             bool okVersion = Ventana.TextoDeVersion("2.3.71", "") == "v2.3.71"

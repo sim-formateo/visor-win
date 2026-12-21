@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.72")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.72")]
+[assembly: System.Reflection.AssemblyVersion("2.3.73")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.73")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -149,6 +149,10 @@ namespace Visor
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--microfonos") { microfonos = true; }
                     if (args[i] == "--prueba-whisper") { pruebaWhisper = true; }
+                    // En cualquier modo de prueba no se baja nada: la CI no tiene que gastar
+                    // 68 MB por arrancar el agente.
+                    if (args[i].StartsWith("--prueba") || args[i] == "--selftest" || args[i] == "--plan"
+                        || args[i] == "--banco" || args[i] == "--microfonos") SinDescargas = true;
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
@@ -7263,6 +7267,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
         Label titulo, linea, detalle, sesion, versionEtiqueta;
+        Button botonBajarVoz;
         Button botonToken;
         Button botonModelo;
         Label tokenEstado;
@@ -7436,8 +7441,32 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             nivelReloj.Tick += new EventHandler(delegate(object o, EventArgs ev)
             {
                 try { Invalidate(new Rectangle(44, 278, Width - 88, 6)); } catch { }
+                try { if (botonBajarVoz != null && WhisperListo() && botonBajarVoz.Visible) botonBajarVoz.Visible = false; } catch { }
             });
             nivelReloj.Start();
+
+            // Boton para bajar el modelo de voz a mano, por si la descarga automatica falla.
+            // Solo se ve mientras falte el modelo.
+            botonBajarVoz = new Button();
+            botonBajarVoz.Text = "Bajar el modelo de voz";
+            botonBajarVoz.Location = new Point(44, 314);
+            botonBajarVoz.Size = new Size(170, 18);
+            botonBajarVoz.Font = new Font("Segoe UI", 8f);
+            botonBajarVoz.FlatStyle = FlatStyle.Flat;
+            botonBajarVoz.FlatAppearance.BorderSize = 1;
+            botonBajarVoz.FlatAppearance.BorderColor = TemaClaro ? Color.FromArgb(198, 208, 224) : Color.FromArgb(98, 110, 132);
+            botonBajarVoz.BackColor = Material(TemaClaro);
+            botonBajarVoz.ForeColor = ColorDeTexto(Material(TemaClaro), 4.5);
+            botonBajarVoz.Cursor = Cursors.Hand;
+            botonBajarVoz.Visible = !WhisperListo();
+            botonBajarVoz.Click += new EventHandler(delegate(object o, EventArgs ev)
+            {
+                botonBajarVoz.Text = "bajando el modelo…";
+                botonBajarVoz.Enabled = false;
+                try { Programa.AnotarRemoto("whisper: descarga pedida desde el boton de la ventana"); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object x) { DescargarModeloSiFalta(); }); } catch { }
+            });
+            Controls.Add(botonBajarVoz);
 
             CambiarVersion();
 
