@@ -7861,19 +7861,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
             // Las tareas desde el portal: que acciones se aceptan y de donde sale el nombre.
-            bool okAcciones = EsAccionDeTarea("ejecutar_tarea") && EsAccionDeTarea("TAREA") && EsAccionDeTarea("run_task")
-                && !EsAccionDeTarea("ejecutar") && !EsAccionDeTarea("") && !EsAccionDeTarea(null);
+            bool okAcciones = Tareas.EsAccionDeTarea("ejecutar_tarea") && Tareas.EsAccionDeTarea("TAREA") && Tareas.EsAccionDeTarea("run_task")
+                && !Tareas.EsAccionDeTarea("ejecutar") && !Tareas.EsAccionDeTarea("") && !Tareas.EsAccionDeTarea(null);
             sb.AppendLine((okAcciones ? "ok   " : "FALLO") + "  el portal puede pedir una tarea con tarea/ejecutar_tarea/correr_tarea/run_task, y no con 'ejecutar' a secas");
             if (!okAcciones) fallos++;
-            bool okConocida = AccionConocida("vivo") && AccionConocida("capturar") && AccionConocida("ejecutar_tarea") && !AccionConocida("teletransportar");
+            bool okConocida = Tareas.AccionConocida("vivo") && Tareas.AccionConocida("capturar") && Tareas.AccionConocida("ejecutar_tarea") && !Tareas.AccionConocida("teletransportar");
             sb.AppendLine((okConocida ? "ok   " : "FALLO") + "  una accion desconocida se reconoce como desconocida (para decirlo en la bitacora)");
             if (!okConocida) fallos++;
             Dictionary<string, object> oT = new Dictionary<string, object>();
             oT["nombre"] = "respaldo";
-            bool okNombre = NombreDeTareaDeLaOrden(oT) == "respaldo";
+            bool okNombre = Tareas.NombreDeTareaDeLaOrden(oT) == "respaldo";
             Dictionary<string, object> oT2 = new Dictionary<string, object>();
             oT2["prompt"] = "abre word";
-            okNombre = okNombre && NombreDeTareaDeLaOrden(oT2) == "abre word" && NombreDeTareaDeLaOrden(null) == "";
+            okNombre = okNombre && Tareas.NombreDeTareaDeLaOrden(oT2) == "abre word" && Tareas.NombreDeTareaDeLaOrden(null) == "";
             sb.AppendLine((okNombre ? "ok   " : "FALLO") + "  el nombre de la tarea sale de tarea, nombre o prompt");
             if (!okNombre) fallos++;
 

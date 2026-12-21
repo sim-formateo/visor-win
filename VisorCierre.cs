@@ -118,13 +118,13 @@ namespace Visor
             // Ejecutar una tarea programada desde el portal. Antes esto caia en Plan y, como la
             // orden no trae pasos ni objetivo, contestaba "La orden no trae pasos ni objetivo":
             // el boton Ejecutar del portal no hacia nada y el no sabia por que.
-            else if (Programa.EsAccionDeTarea(Str(orden, "action"))) Programa.CorrerTareaDelPortal(orden);
+            else if (Programa.Tareas.EsAccionDeTarea(Str(orden, "action"))) Programa.Tareas.CorrerTareaDelPortal(orden);
             else
             {
                 // Si la accion no es ninguna de las conocidas, se dice en la bitacora en vez de
                 // caer en el planificador y contestar algo que no tiene que ver.
                 string acc = Str(orden, "action");
-                if (acc.Length > 0 && !Programa.AccionConocida(acc))
+                if (acc.Length > 0 && !Programa.Tareas.AccionConocida(acc))
                 {
                     try { Programa.AnotarConsola("ORDEN accion desconocida: " + acc + " (id " + Str(orden, "id") + ")"); } catch { }
                     try { Programa.AnotarRemoto("ORDEN accion desconocida: " + acc); } catch { }
