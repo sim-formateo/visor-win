@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.99")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.99")]
+[assembly: System.Reflection.AssemblyVersion("2.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -126,6 +126,7 @@ namespace Visor
             bool entradaPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
+            bool conocimientoPrueba = false;
             bool pruebaTareas = false;
             bool pruebaReemplazo = false;
             bool pruebaCamara = false;
@@ -184,6 +185,7 @@ namespace Visor
                     if (args[i] == "--prueba-vidrio") vidrioPrueba = true;
                     if (args[i] == "--prueba-mouse") ratonPrueba = true;
                     if (args[i] == "--prueba-entrada") entradaPrueba = true;
+                    if (args[i] == "--prueba-conocimiento") conocimientoPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--microfonos") { microfonos = true; }
                     if (args[i] == "--prueba-whisper") { pruebaWhisper = true; }
@@ -256,6 +258,7 @@ namespace Visor
                 if (vidrioPrueba) { Environment.Exit(PruebaVidrio()); return; }
                 if (ratonPrueba) { string l = PruebaDeMovimientoDetallada(); Console.Write(l + Environment.NewLine); try { File.WriteAllText(Path.Combine(Carpeta, "prueba-mouse.txt"), l + Environment.NewLine); } catch { } Environment.Exit(0); return; }
                 if (entradaPrueba) { Environment.Exit(PruebaEntrada()); return; }
+                if (conocimientoPrueba) { Environment.Exit(PruebaConocimiento()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (microfonos) { Environment.Exit(ProbarMicrofonos()); return; }

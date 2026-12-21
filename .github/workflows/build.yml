@@ -92,7 +92,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorTareas.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs VisorConocimiento.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -635,6 +635,18 @@ jobs:
           "### Entrada comprobada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "un movimiento sin desplazamiento se sigue reportando como aplicado, o la causa no se puede leer" }
+
+      - name: Probar el conocimiento (troceado, citas, busqueda)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-conocimiento.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-conocimiento' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-conocimiento.txt" }
+          "### Conocimiento" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del conocimiento fallo (codigo $($p.ExitCode))" }
 
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
