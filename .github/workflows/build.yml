@@ -768,6 +768,28 @@ jobs:
           schtasks /Delete /TN "Visor consola" /F
           schtasks /Delete /TN "Visor consola 2min" /F
 
+      - name: Las direcciones del motor de voz contestan
+        # El 20 dic la descarga del binario daba 404 porque /releases/latest de whisper.cpp no
+        # trae archivos (los binarios van en releases pre-release). Esta prueba pide la direccion
+        # de verdad y falla si no contesta 200, para que no vuelva a salir un release con una
+        # direccion muerta.
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $urls = @(
+            @{ n = 'binario'; u = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' },
+            @{ n = 'modelo';  u = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin' }
+          )
+          foreach ($x in $urls) {
+            try {
+              $r = Invoke-WebRequest -Uri $x.u -Method Head -MaximumRedirection 10 -TimeoutSec 30 -UseBasicParsing
+              Write-Host ("{0}: HTTP {1} {2}" -f $x.n, [int]$r.StatusCode, $x.u)
+              if ([int]$r.StatusCode -ne 200) { throw ("la direccion del {0} contesto {1}: {2}" -f $x.n, [int]$r.StatusCode, $x.u) }
+            } catch {
+              throw ("la direccion del {0} no contesta: {1} ({2})" -f $x.n, $x.u, $_.Exception.Message)
+            }
+          }
+
       - name: Probar la lista de microfonos (nombre y nivel de cada uno)
         # En escritorio remoto puede no haber NINGUN dispositivo de entrada: el microfono del
         # telefono solo aparece si el cliente lo redirige. Esta prueba comprueba que la orden

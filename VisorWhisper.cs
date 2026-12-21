@@ -23,7 +23,11 @@ namespace Visor
 {
     static partial class Programa
     {
-        internal const string WhisperBinUrl = "https://github.com/ggml-org/whisper.cpp/releases/latest/download/whisper-bin-x64.zip";
+        // OJO: /releases/latest NO sirve. El release "latest" de whisper.cpp (v1.9.6) no trae
+        // archivos: los binarios van en los releases de compilacion, marcados como pre-release.
+        // Por eso la direccion se resuelve en vivo y esta de aqui es solo el respaldo fijo.
+        internal const string WhisperBinFijo = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
+        internal const string WhisperBinUrl = WhisperBinFijo;
         internal const string WhisperModeloUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin";
         internal const string WhisperModeloNombre = "ggml-base-q5_1.bin";
 
@@ -96,6 +100,67 @@ namespace Visor
                 return Corto(e.Message);
             }
             catch { return "error desconocido"; }
+        }
+
+        // La direccion del binario que de verdad existe: la del release mas nuevo que traiga
+        // whisper-bin-x64.zip. Si no se puede preguntar, la fija.
+        internal static string UrlDelBinario()
+        {
+            try
+            {
+                string lista = GetTexto("https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=20", 60000);
+                object[] todos = new JavaScriptSerializer().DeserializeObject(lista) as object[];
+                if (todos != null)
+                {
+                    foreach (object o in todos)
+                    {
+                        Dictionary<string, object> rel = o as Dictionary<string, object>;
+                        if (rel == null) continue;
+                        object as;
+                        if (!rel.TryGetValue("assets", out as)) continue;
+                        object[] assets = as as object[];
+                        if (assets == null) continue;
+                        foreach (object a2 in assets)
+                        {
+                            Dictionary<string, object> asset = a2 as Dictionary<string, object>;
+                            if (asset == null) continue;
+                            if (Str(asset, "name") != "whisper-bin-x64.zip") continue;
+                            string url = Str(asset, "browser_download_url");
+                            if (url.Length > 0) return url;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return WhisperBinFijo;
+        }
+
+        // Pregunta si una direccion contesta, sin bajar nada. Deja el codigo para el registro.
+        internal static bool ExisteUrl(string url, out int codigo, out string motivo)
+        {
+            codigo = 0;
+            motivo = "";
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "HEAD";
+                req.UserAgent = "Visor/" + Version;
+                req.Timeout = 20000;
+                req.AllowAutoRedirect = true;
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                {
+                    codigo = (int)r.StatusCode;
+                    return codigo >= 200 && codigo < 300;
+                }
+            }
+            catch (WebException w)
+            {
+                HttpWebResponse r = w.Response as HttpWebResponse;
+                if (r != null) { codigo = (int)r.StatusCode; motivo = "HTTP " + codigo + " " + r.StatusDescription; }
+                else motivo = MotivoDeDescarga(w);
+                return false;
+            }
+            catch (Exception e) { motivo = MotivoDeDescarga(e); return false; }
         }
 
         // Baja un archivo con reintentos y lo deja en la carpeta de modelos. No pisa lo que ya
@@ -233,7 +298,30 @@ namespace Visor
                 if (ExeWhisper().Length == 0)
                 {
                     string zip = Path.Combine(c, "whisper-bin-x64.zip");
-                    if (!Bajar(WhisperBinUrl, zip, "el binario (8.7 MB)")) return false;
+                    string urlBin = UrlDelBinario();
+                    int codigo;
+                    string motivoHead;
+                    if (!ExisteUrl(urlBin, out codigo, out motivoHead))
+                    {
+                        string linea = "whisper: la direccion del binario no contesta (" + (motivoHead.Length > 0 ? motivoHead : "sin codigo") + "): " + urlBin;
+                        AnotarConsola(linea);
+                        AnotarRemoto(linea);
+                        // Si la resuelta falla, se prueba la fija antes de rendirse.
+                        if (urlBin != WhisperBinFijo)
+                        {
+                            urlBin = WhisperBinFijo;
+                            if (!ExisteUrl(urlBin, out codigo, out motivoHead))
+                            {
+                                linea = "whisper: tampoco la fija (" + motivoHead + "): " + urlBin;
+                                AnotarConsola(linea);
+                                AnotarRemoto(linea);
+                                return false;
+                            }
+                        }
+                        else return false;
+                    }
+                    AnotarConsola("whisper: binario desde " + urlBin);
+                    if (!Bajar(urlBin, zip, "el binario (8.7 MB)")) return false;
                     string ps = "-NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + c + "' -Force\"";
                     try
                     {
@@ -254,6 +342,15 @@ namespace Visor
                 }
                 if (ModeloWhisper().Length == 0)
                 {
+                    int codM;
+                    string motM;
+                    if (!ExisteUrl(WhisperModeloUrl, out codM, out motM))
+                    {
+                        string linea = "whisper: la direccion del modelo no contesta (" + (motM.Length > 0 ? motM : "sin codigo") + "): " + WhisperModeloUrl;
+                        AnotarConsola(linea);
+                        AnotarRemoto(linea);
+                        return false;
+                    }
                     if (!Bajar(WhisperModeloUrl, Path.Combine(c, WhisperModeloNombre), "el modelo (59.7 MB)")) return false;
                 }
                 return WhisperListo();
