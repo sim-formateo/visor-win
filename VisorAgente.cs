@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.1")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.1")]
+[assembly: System.Reflection.AssemblyVersion("2.6.2")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.2")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -6824,8 +6824,103 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // Cuando no llega, se anota tambien lo que contesto Windows: cuantas entradas
             // acepto y el ultimo error. Sin eso, "sendinput=no" no distingue "no se llamo",
             // "devolvio 0" y "acepto pero el cursor no se movio".
-            if (!fue) pasos += " codigo=" + codigo + " win32=" + ultimoErrorEntrada;
+            if (!fue)
+            {
+                pasos += " codigo=" + codigo + " win32=" + ultimoErrorEntrada;
+                // Y en el acto se prueban las otras tres vias, sin que nadie tenga que correr
+                // nada: se dice cual funciona, se manda al portal y se deja en la pantalla.
+                // Solo la primera vez de cada arranque, para no martillar el escritorio.
+                if (!pruebaDeViasHecha)
+                {
+                    pruebaDeViasHecha = true;
+                    string d = ProbarLasViasDeEntrada(x, y);
+                    pasos += " | " + d;
+                    try { AnotarConsola("vivo entrada NO LLEGA: " + d); } catch { }
+                    try { AnotarRemoto("vivo entrada NO LLEGA: " + d); } catch { }
+                    try { Estado("sin raton: " + d); } catch { }
+                }
+            }
             return fue ? "sendinput" : "";
+        }
+
+        // Una sola vez por arranque: se mueve el cursor de cuatro formas distintas y se dice
+        // cual funciono y con que codigo. Es la unica manera de separar UIPI, estructura mal
+        // armada y escritorio equivocado sin que el usuario corra nada.
+        static bool pruebaDeViasHecha = false;
+        internal static string DiagnosticoDeVias = "";
+
+        internal static string ProbarLasViasDeEntrada(int x, int y)
+        {
+            StringBuilder sb = new StringBuilder();
+            string escritorio = "";
+            bool alcanzable = true;
+            try { escritorio = NombreDelEscritorioDeEntrada(out alcanzable); } catch { }
+            sb.Append("escritorio=").Append(escritorio.Length > 0 ? escritorio : "?")
+              .Append(" bloqueado=").Append((!alcanzable || !string.Equals(escritorio, "Default", StringComparison.OrdinalIgnoreCase)) ? "si" : "no");
+            POINT antes;
+            bool hayAntes = GetCursorPos(out antes);
+
+            // a) SetCursorPos
+            string a;
+            try
+            {
+                Marshal.GetLastWin32Error();
+                bool ok = SetCursorPos(x, y);
+                int e = Marshal.GetLastWin32Error();
+                Thread.Sleep(120);
+                POINT q; bool hq = GetCursorPos(out q);
+                a = ok && hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2 ? "si" : ("no(" + e + ")");
+            }
+            catch (Exception e1) { a = "excepcion(" + Corto(e1.Message) + ")"; }
+            sb.Append(" setcursorpos=").Append(a);
+
+            // b) SendInput absoluto (la de siempre)
+            string b;
+            try
+            {
+                Marshal.GetLastWin32Error();
+                int c = MoverEntrada(x, y);
+                int e = Marshal.GetLastWin32Error();
+                Thread.Sleep(120);
+                POINT q; bool hq = GetCursorPos(out q);
+                b = (hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2) ? "si" : ("no(codigo=" + c + " win32=" + e + ")");
+            }
+            catch (Exception e2) { b = "excepcion(" + Corto(e2.Message) + ")"; }
+            sb.Append(" sendinput_abs=").Append(b);
+
+            // c) SendInput relativo: dice si lo que falla es la coordenada absoluta
+            string c3;
+            try
+            {
+                POINT q0; bool h0 = GetCursorPos(out q0);
+                Marshal.GetLastWin32Error();
+                int c = Raton(0x0001, 0, 0, 40, 0);
+                int e = Marshal.GetLastWin32Error();
+                Thread.Sleep(150);
+                POINT q; bool hq = GetCursorPos(out q);
+                bool movio = h0 && hq && (Math.Abs(q.X - q0.X) > 2 || Math.Abs(q.Y - q0.Y) > 2);
+                c3 = movio ? "si" : ("no(codigo=" + c + " win32=" + e + ")");
+            }
+            catch (Exception e3) { c3 = "excepcion(" + Corto(e3.Message) + ")"; }
+            sb.Append(" sendinput_rel=").Append(c3);
+
+            // d) mouse_event, que va por otra puerta que SendInput
+            string d4;
+            try
+            {
+                Marshal.GetLastWin32Error();
+                mouse_event(0x0001 | 0x8000 | 0x4000, x, y, 0, IntPtr.Zero);
+                int e = Marshal.GetLastWin32Error();
+                Thread.Sleep(150);
+                POINT q; bool hq = GetCursorPos(out q);
+                d4 = (hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2) ? "si" : ("no(win32=" + e + ")");
+            }
+            catch (Exception e4) { d4 = "excepcion(" + Corto(e4.Message) + ")"; }
+            sb.Append(" mouse_event=").Append(d4);
+
+            if (hayAntes) { try { SetCursorPos(antes.X, antes.Y); } catch { } }
+            DiagnosticoDeVias = sb.ToString();
+            return DiagnosticoDeVias;
         }
 
         // La decision, aparte de la entrada de verdad, para poder probarla sin raton.
@@ -7511,6 +7606,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // Las cuatro vias de entrada, en una pasada y sin que nadie corra nada: en el
+            // runner no habra escritorio interactivo, pero la prueba tiene que devolver las
+            // cuatro con su resultado y el escritorio, no quedarse en blanco.
+            string vias = ProbarLasViasDeEntrada(10, 10);
+            bool okVias = vias.Contains("escritorio=") && vias.Contains("setcursorpos=")
+                && vias.Contains("sendinput_abs=") && vias.Contains("sendinput_rel=") && vias.Contains("mouse_event=");
+            sb.AppendLine((okVias ? "ok   " : "FALLO") + "  las cuatro vias de entrada dan su resultado: " + vias);
+            if (!okVias) fallos++;
+
             // El toque de la vista: fraccion o pixeles. Antes un 960,540 se recortaba a 1 y el
             // puntero saltaba a la esquina, que es lo que se veia como "no mueve el mouse".
             Rectangle vp3 = new Rectangle(0, 0, 1920, 1080);
