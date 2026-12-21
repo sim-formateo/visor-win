@@ -54,6 +54,10 @@ namespace Visor
         }
 
         // Que version dice el portal que esta sirviendo. "" si no contesta o no se entiende.
+        // Lo ultimo que contesto el portal, para poder decirlo en la bitacora cuando la
+        // version no se puede leer (antes se callaba y parecia que no se habia intentado nada).
+        internal static string UltimaRespuestaDelPortal = "";
+
         internal static string VersionDelPortalLocal()
         {
             try
@@ -63,10 +67,15 @@ namespace Visor
                 req.Timeout = 4000;
                 req.ReadWriteTimeout = 4000;
                 req.UserAgent = "Visor/" + Version;
+                // 127.0.0.1 no pasa por ningun proxy: si se deja el del sistema, la peticion
+                // puede irse a un proxy y volver sin la respuesta del portal.
+                try { req.Proxy = null; } catch { }
+                try { req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; } catch { }
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
                 using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
                 {
                     string t = sr.ReadToEnd();
+                    UltimaRespuestaDelPortal = t.Length > 200 ? t.Substring(0, 200) : t;
                     int i = t.IndexOf("\"portal\"");
                     if (i < 0) return "";
                     int a = t.IndexOf('"', t.IndexOf(':', i)) + 1;
@@ -187,6 +196,48 @@ namespace Visor
             return "";
         }
 
+        // Listado de SOLO LECTURA de la carpeta del portal: que hay, cuanto pesa, de cuando es
+        // y su sha256. Es lo que dice, sin adivinar, si la actualizacion escribio algo, si
+        // respaldo o si el arranque se quedo a medias.
+        internal static List<string> DiagnosticoDelPortal()
+        {
+            List<string> lineas = new List<string>();
+            string carpeta = CarpetaDelPortal();
+            lineas.Add("portal carpeta: " + carpeta + (Directory.Exists(carpeta) ? "" : " (NO EXISTE)"));
+            if (!Directory.Exists(carpeta)) return lineas;
+            string[] nombres = new string[] { "portal.js", "servidor.mjs", "config.json" };
+            for (int i = 0; i < nombres.Length; i++)
+            {
+                string f = Path.Combine(carpeta, nombres[i]);
+                lineas.Add("portal " + nombres[i] + ": " + DescribirArchivo(f));
+            }
+            try
+            {
+                string[] baks = Directory.GetFiles(carpeta, "*.bak*");
+                if (baks.Length == 0) lineas.Add("portal respaldos: ninguno");
+                for (int i = 0; i < baks.Length && i < 10; i++)
+                    lineas.Add("portal respaldo " + Path.GetFileName(baks[i]) + ": " + DescribirArchivo(baks[i]));
+            }
+            catch { }
+            string v = "";
+            try { v = VersionDelPortalLocal(); } catch { }
+            lineas.Add("portal /api/motor: " + (v.Length > 0 ? v : ("no dio version (" + (UltimaRespuestaDelPortal.Length > 0 ? UltimaRespuestaDelPortal : "no contesto") + ")")));
+            return lineas;
+        }
+
+        static string DescribirArchivo(string ruta)
+        {
+            try
+            {
+                if (!File.Exists(ruta)) return "no esta";
+                FileInfo fi = new FileInfo(ruta);
+                string sha = "";
+                try { sha = Sha256De(ruta); } catch { sha = "?"; }
+                return fi.Length + " bytes, " + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") + ", sha256 " + sha;
+            }
+            catch (Exception e) { return "no pude leerlo (" + Corto(e.Message) + ")"; }
+        }
+
         // Actualiza el portal local. Devuelve la linea de la bitacora. Nunca lanza.
         internal static string ActualizarPortalLocal(bool soloSiAtrasado)
         {
@@ -196,12 +247,31 @@ namespace Visor
             catch (Exception e) { problema = "no pude mirar la carpeta del portal (" + Corto(e.Message) + ")"; }
             if (problema.Length > 0) return TextoDelPortal(false, false, problema, false, "", false);
 
+            // La decision NO depende de lo que diga /api/motor: se miran los dos archivos. Si
+            // ya son los buenos, no hay nada que hacer; si no, se actualiza. Asi, aunque el
+            // portal no conteste o conteste algo que no se entiende, la actualizacion ocurre.
+            bool yaSonLosBuenos = false;
+            try
+            {
+                string pjs = Path.Combine(carpeta, "portal.js");
+                string smj = Path.Combine(carpeta, "servidor.mjs");
+                yaSonLosBuenos = File.Exists(pjs) && File.Exists(smj)
+                    && string.Equals(Sha256De(pjs), ShaPortalJs, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Sha256De(smj), ShaServidorMjs, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { }
+
             string version = "";
             try { version = VersionDelPortalLocal(); } catch { }
-            if (version == VersionPortalEsperada)
-                return TextoDelPortal(true, false, "", false, version, false);
-            // Al arrancar, si el portal no contesta no se dice nada: no esta corriendo y ya.
-            if (soloSiAtrasado && version.Length == 0) return "";
+            if (version.Length == 0)
+            {
+                // Se deja dicho lo que contesto (o que no contesto), para no volver a quedarse
+                // sin rastro: la vez que no paso nada no habia ni una linea en la bitacora.
+                string visto = UltimaRespuestaDelPortal.Length > 0 ? UltimaRespuestaDelPortal : "no contesto";
+                try { AnotarConsola("portal: /api/motor no dio la version (" + visto + ")"); } catch { }
+            }
+            if (yaSonLosBuenos)
+                return TextoDelPortal(true, false, "", false, (version.Length > 0 ? version : VersionPortalEsperada), false);
 
             // Ni con la vista en vivo abierta ni con una orden corriendo: reiniciar el portal
             // en medio de una orden deja al usuario mirando una pantalla muerta.
@@ -229,11 +299,23 @@ namespace Visor
             ArrancarElPortal();
 
             string nueva = "";
+            bool archivosBien = false;
             for (int i = 0; i < 30; i++)
             {
                 System.Threading.Thread.Sleep(1000);
                 try { nueva = VersionDelPortalLocal(); } catch { }
                 if (nueva == VersionPortalEsperada) break;
+                // Si la version no se puede leer pero los dos archivos ya son los buenos y el
+                // portal contesta, la actualizacion esta hecha: no se puede pedir mas.
+                try
+                {
+                    string pjs2 = Path.Combine(carpeta, "portal.js");
+                    string smj2 = Path.Combine(carpeta, "servidor.mjs");
+                    archivosBien = string.Equals(Sha256De(pjs2), ShaPortalJs, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(Sha256De(smj2), ShaServidorMjs, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { archivosBien = false; }
+                if (archivosBien && nueva.Length > 0) { nueva = VersionPortalEsperada; break; }
             }
             if (nueva == VersionPortalEsperada) return TextoDelPortal(false, false, "", true, nueva, false);
 

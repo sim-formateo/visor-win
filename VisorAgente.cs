@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.0")]
+[assembly: System.Reflection.AssemblyVersion("2.9.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.1")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -479,6 +479,15 @@ namespace Visor
                         // correr bats ni tocar nada a mano.
                         try
                         {
+                            // Primero el listado de solo lectura: si la actualizacion no hace
+                            // nada, esto dice por que (que archivos hay y con que sha256).
+                            try
+                            {
+                                List<string> diag = DiagnosticoDelPortal();
+                                for (int i = 0; i < diag.Count; i++) AnotarConsola(diag[i]);
+                                if (diag.Count > 0) { try { AnotarRemoto(diag[0]); } catch { } }
+                            }
+                            catch { }
                             string lineaPortal = ActualizarPortalLocal(true);
                             if (lineaPortal.Length > 0)
                             {
