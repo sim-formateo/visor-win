@@ -333,7 +333,7 @@ namespace Visor
                 Escribir(sb.ToString());
                 bool ok = AsegurarWhisper();
                 sb.AppendLine("descarga: " + (ok ? "lista" : "NO se pudo completar"));
-                if (!ok) { Escribir(sb.ToString()); return 2; }
+                if (!ok) { Escribir(sb.ToString()); return sb.ToString(); }
             }
             sb.AppendLine("binario: " + ExeWhisper());
             sb.AppendLine("modelo: " + ModeloWhisper() + " (" + new FileInfo(ModeloWhisper()).Length + " bytes)");
@@ -398,7 +398,8 @@ namespace Visor
                 string todo = PruebaWhisperTexto();
                 try { AvisoPoner(EstadoDeEscucha()); } catch { }
                 string resumen = ResumenDePruebaVoz(todo);
-                try { Paso(id, 1, 1, resumen, ms.Length > 0 ? "ok" : "error", true, null); } catch { }
+                bool salio = todo != null && todo.Contains("transcripcion:");
+                try { Paso(id, 1, 1, resumen, salio ? "ok" : "error", true, null); } catch { }
             }
             catch (Exception e)
             {
