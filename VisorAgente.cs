@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.7")]
+[assembly: System.Reflection.AssemblyVersion("2.6.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7860,6 +7860,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // Las tareas desde el portal: que acciones se aceptan y de donde sale el nombre.
+            bool okAcciones = EsAccionDeTarea("ejecutar_tarea") && EsAccionDeTarea("TAREA") && EsAccionDeTarea("run_task")
+                && !EsAccionDeTarea("ejecutar") && !EsAccionDeTarea("") && !EsAccionDeTarea(null);
+            sb.AppendLine((okAcciones ? "ok   " : "FALLO") + "  el portal puede pedir una tarea con tarea/ejecutar_tarea/correr_tarea/run_task, y no con 'ejecutar' a secas");
+            if (!okAcciones) fallos++;
+            bool okConocida = AccionConocida("vivo") && AccionConocida("capturar") && AccionConocida("ejecutar_tarea") && !AccionConocida("teletransportar");
+            sb.AppendLine((okConocida ? "ok   " : "FALLO") + "  una accion desconocida se reconoce como desconocida (para decirlo en la bitacora)");
+            if (!okConocida) fallos++;
+            Dictionary<string, object> oT = new Dictionary<string, object>();
+            oT["nombre"] = "respaldo";
+            bool okNombre = NombreDeTareaDeLaOrden(oT) == "respaldo";
+            Dictionary<string, object> oT2 = new Dictionary<string, object>();
+            oT2["prompt"] = "abre word";
+            okNombre = okNombre && NombreDeTareaDeLaOrden(oT2) == "abre word" && NombreDeTareaDeLaOrden(null) == "";
+            sb.AppendLine((okNombre ? "ok   " : "FALLO") + "  el nombre de la tarea sale de tarea, nombre o prompt");
+            if (!okNombre) fallos++;
+
             // La orden de voz del telefono: el cuerpo que se manda y los motivos para no atenderla.
             string cuerpoVoz = CuerpoDeVozTexto("abc123", "abre word", "");
             bool okCuerpoVoz = cuerpoVoz.Contains("\"id\":\"abc123\"") && cuerpoVoz.Contains("\"texto\":\"abre word\"")

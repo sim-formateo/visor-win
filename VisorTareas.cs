@@ -203,6 +203,71 @@ namespace Visor
                 catch (Exception e) { AnotarTarea("no pude correr " + t.nombre + ": " + e.Message); }
             }
 
+            // Acciones con las que el portal puede pedir correr una tarea. Se aceptan varios
+            // nombres porque el portal y el agente no se despliegan siempre a la vez.
+            internal static bool EsAccionDeTarea(string accion)
+            {
+                if (accion == null) return false;
+                string a = accion.Trim().ToLowerInvariant();
+                // "ejecutar" a secas NO entra: puede ser otra cosa y desviarla a las tareas
+                // seria peor que no hacer nada. Si el portal usa ese nombre, la bitacora lo
+                // dira ("ORDEN accion desconocida: ejecutar") y se anade con el dato delante.
+                return a == "tarea" || a == "ejecutar_tarea" || a == "correr_tarea" || a == "run_task";
+            }
+
+            internal static bool AccionConocida(string accion)
+            {
+                if (accion == null) return false;
+                string a = accion.Trim().ToLowerInvariant();
+                if (a.Length == 0) return true;
+                if (a == "capturar" || a == "actualizar" || a == "prueba" || a == "vivo" || a == "escucha"
+                    || a == "prueba_movimiento" || a == "palabra") return true;
+                if (EsAccionDeTarea(a)) return true;
+                try { if (AccionDeVoz(a)) return true; } catch { }
+                return false;
+            }
+
+            // El nombre de la tarea puede venir en "tarea", en "nombre" o en el prompt.
+            internal static string NombreDeTareaDeLaOrden(Dictionary<string, object> orden)
+            {
+                if (orden == null) return "";
+                string[] llaves = new string[] { "tarea", "nombre", "task", "prompt", "texto" };
+                for (int i = 0; i < llaves.Length; i++)
+                {
+                    object v;
+                    if (orden.TryGetValue(llaves[i], out v) && v != null)
+                    {
+                        string s = Convert.ToString(v).Trim();
+                        if (s.Length > 0) return s;
+                    }
+                }
+                return "";
+            }
+
+            internal static void CorrerTareaDelPortal(Dictionary<string, object> orden)
+            {
+                string idOrden = Str(orden, "id");
+                string nombre = NombreDeTareaDeLaOrden(orden);
+                if (nombre.Length == 0)
+                {
+                    AnotarConsola("TAREA el portal pidio ejecutar una tarea sin nombre");
+                    if (idOrden != "local") Paso(idOrden, 1, 1, "El portal pidio ejecutar una tarea pero la orden no trae el nombre. No ejecute nada.", "error", true, null);
+                    return;
+                }
+                Tarea t = PorNombre(nombre);
+                if (t == null)
+                {
+                    string hay = string.Join(", ", Cargar().ConvertAll(delegate(Tarea x) { return x.nombre; }).ToArray());
+                    AnotarConsola("TAREA no encontre \"" + nombre + "\"; hay: " + (hay.Length == 0 ? "ninguna" : hay));
+                    if (idOrden != "local") Paso(idOrden, 1, 1, "No tengo una tarea que se llame \"" + nombre + "\". Las que hay: " + (hay.Length == 0 ? "ninguna" : hay), "error", true, null);
+                    return;
+                }
+                AnotarConsola("TAREA el portal pide ejecutar \"" + t.nombre + "\" (" + t.texto + ")");
+                if (idOrden != "local") Paso(idOrden, 1, 2, "Ejecuto la tarea \"" + t.nombre + "\": " + t.texto, "ok", false, null);
+                Correr(t, "portal");
+                if (idOrden != "local") Paso(idOrden, 2, 2, "Tarea \"" + t.nombre + "\" lanzada", "ok", true, null);
+            }
+
             internal static string Lista()
             {
                 List<Tarea> todas = Cargar();

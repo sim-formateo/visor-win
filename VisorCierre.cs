@@ -115,7 +115,22 @@ namespace Visor
             // Medir el motor local (whisper) desde el portal: graba 5 s y deja el tiempo y el
             // texto en el registro, sin que el tenga que abrir una terminal.
             else if (Programa.AccionDeVoz(Str(orden, "action"))) Programa.PruebaVozPorPortal(orden);
-            else Plan(orden);
+            // Ejecutar una tarea programada desde el portal. Antes esto caia en Plan y, como la
+            // orden no trae pasos ni objetivo, contestaba "La orden no trae pasos ni objetivo":
+            // el boton Ejecutar del portal no hacia nada y el no sabia por que.
+            else if (Programa.EsAccionDeTarea(Str(orden, "action"))) Programa.CorrerTareaDelPortal(orden);
+            else
+            {
+                // Si la accion no es ninguna de las conocidas, se dice en la bitacora en vez de
+                // caer en el planificador y contestar algo que no tiene que ver.
+                string acc = Str(orden, "action");
+                if (acc.Length > 0 && !Programa.AccionConocida(acc))
+                {
+                    try { Programa.AnotarConsola("ORDEN accion desconocida: " + acc + " (id " + Str(orden, "id") + ")"); } catch { }
+                    try { Programa.AnotarRemoto("ORDEN accion desconocida: " + acc); } catch { }
+                }
+                Plan(orden);
+            }
         }
 
         internal static void PruebaMovimiento(Dictionary<string, object> orden)
