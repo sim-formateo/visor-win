@@ -2189,6 +2189,42 @@ async function sesionPodar(env, ahora) {
   await env.BUZON.prepare("DELETE FROM sesion WHERE vence < ?1").bind(Number(ahora) || Date.now()).run();
 }
 __name(sesionPodar, "sesionPodar");
+// Token de maquina -> a que maquina pertenece. Sirve para las rutas /a/archivo*: ahi no
+// viene el id de la maquina en la URL, solo su token, asi que se resuelve por el sha guardado.
+async function maquinaPorToken(req, env) {
+  const t = String(req.headers.get("x-visor-token") || "");
+  if (!t)
+    return "";
+  let sha = "";
+  try { sha = await sha256hex(t); } catch (e) { return ""; }
+  try {
+    await asegurar(env.BUZON);
+    const f = await env.BUZON.prepare("SELECT maquina FROM maquina_token WHERE sha=?1").bind(sha).first();
+    return f ? String(f.maquina) : "";
+  } catch (e) {
+    return "";
+  }
+}
+__name(maquinaPorToken, "maquinaPorToken");
+// Nombre de archivo que se acepta: sin rutas, sin caracteres de control y sin "..".
+function nombreArchivoOk(n) {
+  const s = String(n == null ? "" : n).trim();
+  if (!s || s.length > 160 || s === "." || s === "..")
+    return "";
+  if (/[\/\\\u0000-\u001f]/.test(s))
+    return "";
+  if (!/^[\p{L}\p{N} ._()\[\]-]+$/u.test(s))
+    return "";
+  return s;
+}
+__name(nombreArchivoOk, "nombreArchivoOk");
+var TOPE_ARCHIVO = 25 * 1024 * 1024;
+function tipoArchivo(n) {
+  const e = String(n).toLowerCase().split(".").pop();
+  const m = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", csv: "text/csv; charset=utf-8", json: "application/json", zip: "application/zip", xml: "application/xml", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls: "application/vnd.ms-excel", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", eml: "message/rfc822" };
+  return m[e] || "application/octet-stream";
+}
+__name(tipoArchivo, "tipoArchivo");
 async function rutasAgente(p, req, env) {
   const kv = env.VISOR;
   const BLOQUEADAS = ["pc-c4deac549a"];
@@ -2920,6 +2956,60 @@ async function rutasAgente(p, req, env) {
       paso.status = "running";
     await ordenGuardarPaso(env, id, paso, paso.status);
     return json({ ok: true });
+  }
+  // ---- archivos que sube la maquina (carpeta Docu del usuario) ----
+  // POST /a/archivo/<nombre> con el token de la maquina: guarda el cuerpo tal cual.
+  if (p.startsWith("/a/archivo/") && req.method === "POST") {
+    const mqA = await maquinaPorToken(req, env);
+    if (!mqA)
+      return json({ ok: false, error: "no autorizado" }, 401);
+    if (!env.ARCHIVOS || typeof env.ARCHIVOS.guardar !== "function")
+      return json({ ok: false, error: "sin_archivos", detalle: "esta copia del portal no guarda archivos en disco (modo Cloudflare)" }, 501);
+    let nombre = "";
+    try { nombre = nombreArchivoOk(decodeURIComponent(p.slice("/a/archivo/".length))); } catch (e) { nombre = ""; }
+    if (!nombre)
+      return json({ ok: false, error: "nombre no valido" }, 400);
+    let buf = null;
+    try { buf = await req.arrayBuffer(); } catch (e) { buf = null; }
+    if (!buf || !buf.byteLength)
+      return json({ ok: false, error: "archivo vacio" }, 400);
+    if (buf.byteLength > TOPE_ARCHIVO)
+      return json({ ok: false, error: "muy grande", tope: TOPE_ARCHIVO }, 413);
+    let guardados = 0;
+    try {
+      guardados = await env.ARCHIVOS.guardar(nombre, buf);
+    } catch (e) {
+      return json({ ok: false, error: "no pude guardar: " + String(e && e.message || e).slice(0, 160) }, 500);
+    }
+    try { await logAgregar(env, mqA, "archivo recibido: " + nombre + " (" + guardados + " bytes)", Date.now()); } catch (e) {}
+    return json({ ok: true, bytes: guardados, nombre });
+  }
+  // GET /a/archivos con el token: que hay guardado.
+  if (p === "/a/archivos" && req.method === "GET") {
+    const mqB = await maquinaPorToken(req, env);
+    if (!mqB)
+      return json({ error: "no autorizado" }, 401);
+    if (!env.ARCHIVOS || typeof env.ARCHIVOS.lista !== "function")
+      return json([], 200);
+    let lista = [];
+    try { lista = await env.ARCHIVOS.lista(); } catch (e) { lista = []; }
+    return json(Array.isArray(lista) ? lista : []);
+  }
+  // GET /archivos/<nombre> con la sesion del panel: el usuario (o yo) los lee.
+  if (p.startsWith("/archivos/") && req.method === "GET") {
+    if (!await auth(req, env))
+      return json({ error: "no autorizado" }, 401);
+    if (!env.ARCHIVOS || typeof env.ARCHIVOS.leer !== "function")
+      return json({ error: "sin_archivos", detalle: "esta copia del portal no guarda archivos en disco (modo Cloudflare)" }, 501);
+    let nombre = "";
+    try { nombre = nombreArchivoOk(decodeURIComponent(p.slice("/archivos/".length))); } catch (e) { nombre = ""; }
+    if (!nombre)
+      return json({ error: "nombre no valido" }, 400);
+    let bytes = null;
+    try { bytes = await env.ARCHIVOS.leer(nombre); } catch (e) { bytes = null; }
+    if (!bytes)
+      return new Response("sin archivo", { status: 404 });
+    return new Response(bytes, { headers: { "content-type": tipoArchivo(nombre), "content-disposition": 'inline; filename="' + nombre.replace(/[^A-Za-z0-9._-]/g, "_") + '"', "cache-control": "no-store" } });
   }
   if (p.startsWith("/cap/")) {
     const bin = await kv.get("cap:" + p.slice(5), "arrayBuffer");
@@ -6454,7 +6544,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.10";
+const PORTAL_VER = "2.7.11";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,

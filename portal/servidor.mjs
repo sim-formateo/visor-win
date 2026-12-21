@@ -89,15 +89,51 @@ class DatosLocal {
   }
 }
 
+/* ---------------- archivos que sube la maquina (carpeta Docu del usuario) ----------------
+   Van tal cual a datos/archivos/<nombre>, sin pasar por la base: son archivos del usuario y
+   tienen que poder abrirse con cualquier programa, no quedar enterrados en el .db. */
+class ArchivosLocal {
+  constructor(dir) { this.dir = dir; fs.mkdirSync(dir, { recursive: true }); }
+  _ruta(nombre) { return path.join(this.dir, path.basename(String(nombre))); }
+  async guardar(nombre, bytes) {
+    const b = Buffer.from(bytes);
+    fs.writeFileSync(this._ruta(nombre), b);
+    return b.length;
+  }
+  async leer(nombre) {
+    try {
+      const b = fs.readFileSync(this._ruta(nombre));
+      return new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    } catch (e) { return null; }
+  }
+  async lista() {
+    let salida = [];
+    let nombres = [];
+    try { nombres = fs.readdirSync(this.dir); } catch (e) { return []; }
+    for (const f of nombres) {
+      if (String(f).startsWith('.')) continue;
+      try {
+        const st = fs.statSync(path.join(this.dir, f));
+        if (!st.isFile()) continue;
+        salida.push({ nombre: f, bytes: st.size, fecha: st.mtimeMs });
+      } catch (e) {}
+    }
+    salida.sort((a, b) => Number(b.fecha || 0) - Number(a.fecha || 0));
+    return salida;
+  }
+}
+
 try { fs.mkdirSync(path.join(AQUI, 'datos'), { recursive: true }); } catch (e) {}
 const db = new BaseLocal(path.join(AQUI, 'datos', 'visor.db'));
 const kv = new DatosLocal(path.join(AQUI, 'kv'));
+const archivos = new ArchivosLocal(path.join(AQUI, 'datos', 'archivos'));
 
 // Lo que el portal espera del entorno de Cloudflare.
 const env = {
   BUZON: db,
   VISOR: kv,
   MANUALES: kv,
+  ARCHIVOS: archivos,
   PASS_SHA: sha(cfg.clave),
   OPENROUTER_MODEL: process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-lightning:free',
   OPENROUTER_MODEL2: process.env.OPENROUTER_MODEL2 || 'openrouter/free',
