@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.5")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.5")]
+[assembly: System.Reflection.AssemblyVersion("2.8.6")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.6")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5164,6 +5164,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         {
                             detalleCuadroVnc = det;
                             try { AnotarConsola("cuadro: " + det); } catch { }
+                            try { AnotarRemoto("cuadro: " + det); } catch { }
                         }
                         using (bv) return AJPEG(bv, out b64);
                     }
@@ -5171,6 +5172,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     {
                         detalleCuadroVnc = det;
                         Anotar("cuadro por VNC no salio: " + det + " (sigo por la captura de siempre)");
+                        try { AnotarRemoto("cuadro: NO PUDE (" + det + "); sigo por la captura de siempre"); } catch { }
                     }
                 }
             }
@@ -5514,6 +5516,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int volvio = MoverEntrada(antes.X, antes.Y);
                 linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
+            // La misma prueba, pero por el servidor VNC local: es la via que de verdad puede
+            // mover la flecha en esta maquina, asi que va en su propia linea (la de arriba ya
+            // no cabe en 200 caracteres).
+            try
+            {
+                string porVnc = Vnc.ProbarMovimiento(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto);
+                AnotarConsola("prueba de movimiento " + porVnc);
+                try { AnotarRemoto("prueba de movimiento " + porVnc); } catch { }
+            }
+            catch (Exception eVnc) { try { AnotarRemoto("prueba de movimiento vnc: no pude probarlo (" + Corto(eVnc.Message) + ")"); } catch { } }
+
             // La prueba a fondo NO corre al arrancar: atar un hilo al escritorio de entrada y
             // soltarlo mal tumbo el agente en su maquina (2.6.6). Se pide desde el portal o
             // desde la bandeja, y aqui solo se dice que existe.
