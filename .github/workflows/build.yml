@@ -798,6 +798,60 @@ jobs:
           $global:LASTEXITCODE = 0
           "### Instalador del VNC`n- plan: propiedades correctas, contrasena tapada, nada instalado`n- sin contrasena: se para (11)`n- contrasena invalida: se para (11) y no la ensena`n- instalador que no es el bueno: se para (12)`n- no abre el firewall y deja solo loopback" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Probar el instalador del VNC de un solo archivo (el .bat, sin instalar)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # El .bat tiene que bastarse solo: se prueba el MISMO archivo que corre el usuario.
+          $bat = Join-Path (Get-Location) 'herramientas\instalar-vnc.bat'
+          if (!(Test-Path $bat)) { throw "no esta herramientas/instalar-vnc.bat" }
+          $texto = Get-Content $bat -Raw
+          foreach ($t in @('ADDLOCAL=Server','SERVER_REGISTER_AS_SERVICE=1','SERVER_ADD_FIREWALL_EXCEPTION=0','VALUE_OF_USEVNCAUTHENTICATION=1','VALUE_OF_ALLOWLOOPBACK=1','/qn','/norestart')) {
+            if ($texto -notmatch [regex]::Escape($t)) { throw "el .bat no lleva $t" }
+          }
+          foreach ($prohibido in @('netsh advfirewall firewall add','New-NetFirewallRule','Set-NetFirewallRule')) {
+            if ($texto -match [regex]::Escape($prohibido)) { throw "el .bat abre el firewall con $prohibido" }
+          }
+          # El .bat no puede depender de otro archivo al lado.
+          if ($texto -match 'instalar-vnc\.ps1') { throw "el .bat todavia llama al .ps1: tiene que bastarse solo" }
+          # Y siempre tiene que dejar el resultado escrito.
+          foreach ($t in @('vnc-resultado.txt','Escritorio','no se dieron permisos de administrador')) {
+            if ($texto -notmatch [regex]::Escape($t)) { throw "el .bat no deja rastro de '$t'" }
+          }
+
+          # Caso 1: sin contrasena del Visor, se para y lo deja escrito.
+          $carpetaVisor = Join-Path $env:LOCALAPPDATA 'Visor'
+          $pass = Join-Path $carpetaVisor 'vnc-password.txt'
+          if (Test-Path $pass) { Remove-Item $pass -Force }
+          $env:VISOR_SIN_PAUSA = '1'
+          $salida1 = & cmd.exe /c "`"$bat`" --plan" 2>&1 | Out-String
+          $c1 = $LASTEXITCODE
+          Write-Host $salida1
+          if ($c1 -ne 11) { throw "sin contrasena tenia que salir con 11 y salio con $c1" }
+          if ($salida1 -notmatch 'NO PUDE') { throw "sin contrasena no dijo NO PUDE" }
+          $res = Join-Path (Split-Path -Parent $bat) 'vnc-resultado.txt'
+          if (!(Test-Path $res)) { throw "no dejo vnc-resultado.txt junto al .bat" }
+          $escrito1 = Get-Content $res -Raw
+          Write-Host $escrito1
+          if ($escrito1 -notmatch 'NO PUDE') { throw "el archivo de resultado no dice NO PUDE" }
+
+          # Caso 2: con contrasena, el plan sale bien, tapa la contrasena y no instala nada.
+          New-Item -ItemType Directory -Path $carpetaVisor -Force | Out-Null
+          Set-Content -Path $pass -Value 'Ab3dE5g7' -Encoding ASCII
+          $salida2 = & cmd.exe /c "`"$bat`" --plan" 2>&1 | Out-String
+          $c2 = $LASTEXITCODE
+          Write-Host $salida2
+          if ($c2 -ne 0) { throw "el plan con contrasena tenia que salir con 0 y salio con $c2" }
+          if ($salida2 -notmatch 'VALUE_OF_PASSWORD=\*{8}') { throw "el plan no tapa la contrasena" }
+          if ($salida2 -match 'Ab3dE5g7') { throw "el plan ensena la contrasena en claro" }
+          if ($salida2 -notmatch 'LISTO') { throw "el plan no termina con su linea LISTO" }
+          if (Get-Service -Name tvnserver -ErrorAction SilentlyContinue) { throw "la prueba instalo el servicio" }
+          Remove-Item $pass -Force -ErrorAction SilentlyContinue
+          Remove-Item $res -Force -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0
+          "### Instalador del VNC (un solo archivo)`n- se basta solo: no llama a ningun .ps1`n- sin contrasena: se para (11) y lo deja escrito en vnc-resultado.txt`n- con contrasena: plan correcto, contrasena tapada, nada instalado`n- no abre el firewall y deja solo loopback" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
         shell: pwsh

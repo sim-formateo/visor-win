@@ -1,40 +1,44 @@
 INSTALAR EL VNC DEL VISOR  (esto se hace UNA vez)
 
-1. Copia estos archivos juntos en cualquier carpeta de tu equipo:
-      instalar-vnc.bat
-      instalar-vnc.ps1
-   (tienen que estar en la MISMA carpeta)
+DOS PASOS
 
-2. Doble clic en instalar-vnc.bat
-   Windows va a pedir permisos de administrador UNA vez. Dale que si.
-   Si no los pides, el script te lo dice y no toca nada.
+1. Doble clic en instalar-vnc.bat
+   (un solo archivo: no necesita nada mas al lado)
 
-3. Lee la ultima linea de la ventana. Tiene que decir:
-      LISTO: TightVNC como servicio, escuchando en 127.0.0.1:5900, sin abrir reglas de firewall.
+2. Si Windows pregunta por permisos de administrador, dale que SI.
+   Se va a abrir otra ventana. Trabaja esa y mira su ultima linea:
+      LISTO: TightVNC quedo como servicio y el puerto 5900 escucha.
+   o
+      NO PUDE: <el motivo>
 
-   Si dice "NO PUDE", la linea de arriba dice por que. Los casos tipicos:
-      - "no encontre la contrasena del Visor": abre el Visor una vez (el solo genera y
-        guarda la contrasena en %LOCALAPPDATA%\Visor\vnc-password.txt) y vuelve a correr esto.
-      - "no pude bajar el instalador": el equipo no tiene salida a internet. Baja
-        tightvnc-2.8.91-gpl-setup-64bit.msi de https://www.tightvnc.com/download.php,
-        dejalo junto al .bat y vuelve a correrlo.
-      - "el puerto 5900 no escucha": mira el registro que te dice la ventana
-        (instalar-vnc-msiexec.log) y mandamelo.
+Ademas de verlo en pantalla, el resultado queda ESCRITO en dos archivos, aunque la ventana
+se cierre o se cancele el permiso:
+      vnc-resultado.txt   (junto al .bat)
+      vnc-resultado.txt   (en el Escritorio)
+Si no ves ninguna ventana o se cerro sola, mira el del Escritorio: ahi esta lo que paso.
 
 QUE HACE
-- Instala TightVNC 2.8.91 como SERVICIO de Windows (arranca solo, antes de que entre
-  nadie a la sesion).
-- Le pone la MISMA contrasena que ya tiene guardada el Visor. No la escribe en la ventana
-  ni la manda a ningun sitio.
-- NO abre ninguna regla de firewall y deja el servidor atado a 127.0.0.1: desde otra
-  maquina de la red no se puede entrar.
-- Al final comprueba lo que de verdad quedo: servicio corriendo, puerto escuchando y
+- Instala TightVNC 2.8.91 como SERVICIO de Windows (arranca solo, antes de que entre nadie).
+- Le pone la MISMA contrasena que ya tiene guardada el Visor. No la escribe en pantalla ni la
+  manda a ningun sitio.
+- NO abre ninguna regla de firewall y deja el servidor solo para 127.0.0.1: desde otra maquina
+  de la red no se entra.
+- Al final comprueba lo que de verdad quedo: servicio corriendo, puerto 5900 escuchando y
   ninguna regla de firewall nueva. Si algo no cuadra, se para y lo dice.
 
 DESPUES
-- El Visor lo mira solo al arrancar y lo apunta en su bitacora con una linea que empieza
-  por "vnc: escucha_5900=".
+- No hay que reiniciar el Visor: el solo mira cada dos minutos y en cuanto el VNC contesta
+  escribe en su bitacora "vnc entrada: por_rfb=si".
 - Si algun dia quieres quitarlo: panel de control > Programas > TightVNC > Desinstalar.
 
-SI YA LO TENIAS INSTALADO
-Correrlo otra vez no rompe nada: reinstala encima y vuelve a dejar la contrasena del Visor.
+SI ALGO FALLA
+- "no se dieron permisos de administrador": vuelve a correrlo y acepta el aviso de Windows.
+- "no encontre la contrasena del Visor": abre el Visor una vez (el solo la genera y la guarda
+  en %LOCALAPPDATA%\Visor\vnc-password.txt) y vuelve a correr esto.
+- "no pude bajar el instalador": el equipo no sale a internet. Baja
+  tightvnc-2.8.91-gpl-setup-64bit.msi de https://www.tightvnc.com/download.php y dejalo en la
+  carpeta TEMP de este equipo; despues corre el .bat otra vez.
+- "msiexec fallo": el registro completo esta en %TEMP%\instalar-vnc-msiexec.log. Mandamelo.
+
+PARA VER QUE HARIA SIN INSTALAR NADA
+      instalar-vnc.bat --plan
