@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.5")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.5")]
+[assembly: System.Reflection.AssemblyVersion("2.6.6")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.6")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2124,6 +2124,16 @@ namespace Visor
         internal static extern bool IsWindow(IntPtr h);
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool BlockInput(bool bloquear);
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool SetThreadDesktop(IntPtr escritorio);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool OpenProcessToken(IntPtr proceso, uint acceso, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int clase, IntPtr info, int tamano, out int devuelto);
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetCurrentProcess();
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr h, int indice);
         [DllImport("user32.dll")]
@@ -5320,6 +5330,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int volvio = MoverEntrada(antes.X, antes.Y);
                 linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
+            // La prueba a fondo (BlockInput, integridad del frente, ventana propia y escritorio
+            // de entrada) va aparte para no cortar la linea de siempre en el portal.
+            if (!cayo) linea += " | " + InformarDiagnosticoProfundo();
             return linea;
         }
 
@@ -5472,6 +5485,143 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
             sb.Append(linea);
+            sb.Append(Environment.NewLine).Append("entrada profundo: ").Append(InformarDiagnosticoProfundo());
+            return sb.ToString();
+        }
+
+        // Nivel de integridad del dueno de un proceso: bajo, medio, alto o sistema. Es lo que
+        // separa "UIPI por una ventana elevada" de cualquier otra causa.
+        internal static string NivelDeIntegridad(int pid)
+        {
+            IntPtr proc = IntPtr.Zero;
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                proc = System.Diagnostics.Process.GetProcessById(pid).Handle;
+            }
+            catch { }
+            if (proc == IntPtr.Zero) return "?";
+            try
+            {
+                if (!OpenProcessToken(proc, 0x0008, out token)) return "?(" + Marshal.GetLastWin32Error() + ")";
+                int tam = 0;
+                GetTokenInformation(token, 25, IntPtr.Zero, 0, out tam);   // TokenIntegrityLevel
+                if (tam <= 0) return "?";
+                IntPtr buf = Marshal.AllocHGlobal(tam);
+                try
+                {
+                    int devuelto;
+                    if (!GetTokenInformation(token, 25, buf, tam, out devuelto)) return "?(" + Marshal.GetLastWin32Error() + ")";
+                    IntPtr sid = Marshal.ReadIntPtr(buf);          // TOKEN_MANDATORY_LABEL.Sid
+                    // Ultima subautoridad del SID: 0x1000 medio, 0x2000 alto, 0x3000 sistema.
+                    int cuenta = Marshal.ReadByte(sid, 1);
+                    int nivel = Marshal.ReadInt32(sid, 8 + 4 * (cuenta - 1));
+                    if (nivel >= 0x4000) return "sistema";
+                    if (nivel >= 0x3000) return "alto";
+                    if (nivel >= 0x2000) return "medio";
+                    return "bajo";
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            catch { return "?"; }
+            finally { if (token != IntPtr.Zero) { try { CloseHandle(token); } catch { } } }
+        }
+
+        // Manda el diagnostico profundo a los tres sitios: registro, portal y pantalla.
+        internal static string InformarDiagnosticoProfundo()
+        {
+            string d;
+            try { d = DiagnosticoProfundoDeEntrada(); }
+            catch (Exception e) { d = "no pude hacer el diagnostico profundo: " + Corto(e.Message); }
+            try { AnotarConsola("entrada profundo: " + d); } catch { }
+            try { AnotarRemoto("entrada profundo: " + d); } catch { }
+            try { Estado("raton: " + d); } catch { }
+            return d;
+        }
+
+        // Lo que separa BlockInput, UIPI y un gancho, en una pasada y en una sola linea.
+        internal static string DiagnosticoProfundoDeEntrada()
+        {
+            StringBuilder sb = new StringBuilder();
+            // 1) La ventana al frente y de quien es, con su nivel de integridad.
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                uint pid = 0;
+                string proc = "?";
+                if (fg != IntPtr.Zero) { try { GetWindowThreadProcessId(fg, out pid); proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { } }
+                string titulo = "";
+                try { titulo = AutomationElement.FromHandle(fg).Current.Name; } catch { }
+                if (titulo.Length > 40) titulo = titulo.Substring(0, 40);
+                sb.Append("frente=").Append(proc).Append("(\"").Append(titulo).Append("\") integridad=")
+                  .Append(pid != 0 ? NivelDeIntegridad((int)pid) : "?");
+            }
+            catch { sb.Append("frente=?"); }
+            // 2) BlockInput: si estaba activo y se suelta, se mueve?
+            POINT antes; bool hayAntes = GetCursorPos(out antes);
+            try
+            {
+                Marshal.GetLastWin32Error();
+                bool ok = BlockInput(false);
+                int e = Marshal.GetLastWin32Error();
+                sb.Append(" blockinput_off=").Append(ok ? "si" : ("no(" + e + ")"));
+                if (ok && hayAntes)
+                {
+                    int x = antes.X + 40, y = antes.Y + 0;
+                    bool movido = SetCursorPos(x, y);
+                    Thread.Sleep(150);
+                    POINT q; bool hq = GetCursorPos(out q);
+                    bool llego = hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2;
+                    sb.Append(" tras_blockinput=").Append(llego ? "si" : "no");
+                    try { SetCursorPos(antes.X, antes.Y); } catch { }
+                }
+            }
+            catch (Exception e1) { sb.Append(" blockinput_off=excepcion(").Append(Corto(e1.Message)).Append(")"); }
+            // 3) Inyectar contra la ventana propia: no depende de UIPI.
+            try
+            {
+                IntPtr propia = (W != null && !W.IsDisposed) ? W.Handle : IntPtr.Zero;
+                if (propia != IntPtr.Zero)
+                {
+                    Rectangle r; bool hayR = false;
+                    try { r = W.Bounds; hayR = true; } catch { r = new Rectangle(0, 0, 0, 0); }
+                    if (hayR)
+                    {
+                        int cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2;
+                        SetCursorPos(cx, cy);
+                        Thread.Sleep(150);
+                        POINT q; bool hq = GetCursorPos(out q);
+                        sb.Append(" en_ventana_propia=").Append((hq && Math.Abs(q.X - cx) <= 2 && Math.Abs(q.Y - cy) <= 2) ? "si" : "no");
+                    }
+                }
+                else sb.Append(" en_ventana_propia=sin_ventana");
+            }
+            catch { sb.Append(" en_ventana_propia=excepcion"); }
+            // 4) Con el escritorio de entrada abierto y atado a este hilo.
+            try
+            {
+                IntPtr entrada = OpenInputDesktop(0, false, 0x0001);
+                if (entrada == IntPtr.Zero) sb.Append(" setthreaddesktop=sin_escritorio(" + Marshal.GetLastWin32Error() + ")");
+                else
+                {
+                    Marshal.GetLastWin32Error();
+                    bool ok = SetThreadDesktop(entrada);
+                    int e = Marshal.GetLastWin32Error();
+                    if (!ok) sb.Append(" setthreaddesktop=no(" + e + ")");
+                    else
+                    {
+                        int x = 120, y = 120;
+                        bool puso = SetCursorPos(x, y);
+                        Thread.Sleep(150);
+                        POINT q; bool hq = GetCursorPos(out q);
+                        sb.Append(" setthreaddesktop=si movio=").Append((hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2) ? "si" : "no")
+                          .Append(" setcursorpos=").Append(puso ? "si" : "no");
+                    }
+                    CloseDesktop(entrada);
+                }
+            }
+            catch (Exception e4) { sb.Append(" setthreaddesktop=excepcion(" + Corto(e4.Message) + ")"); }
+            if (hayAntes) { try { SetCursorPos(antes.X, antes.Y); } catch { } }
             return sb.ToString();
         }
 
