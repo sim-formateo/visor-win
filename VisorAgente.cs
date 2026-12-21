@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.5.0")]
+[assembly: System.Reflection.AssemblyVersion("2.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1104,6 +1104,38 @@ namespace Visor
             return s;
         }
 
+        // Un clic en el punto del escritorio: esconde la ventana del Visor (se queda el icono
+        // en la bandeja) o la devuelve si estaba escondida. Se separa del manejador para poder
+        // probarlo sin depender de un clic de verdad.
+        internal static void AlternarVentanaDesdeElPunto()
+        {
+            try
+            {
+                if (W == null || W.IsDisposed)
+                {
+                    W = new Ventana();
+                    W.Show();
+                    try { W.ShowInTaskbar = true; } catch { }
+                    Anotar("el punto abrio la ventana del Visor");
+                    return;
+                }
+                if (W.Visible)
+                {
+                    W.Hide();
+                    try { W.ShowInTaskbar = false; } catch { }
+                    Anotar("el punto escondio la ventana del Visor (queda el icono en la bandeja)");
+                }
+                else
+                {
+                    W.Show();
+                    try { W.ShowInTaskbar = true; } catch { }
+                    try { W.Activate(); } catch { }
+                    Anotar("el punto devolvio la ventana del Visor");
+                }
+            }
+            catch (Exception e) { Anotar("no pude esconder o mostrar la ventana desde el punto: " + e.Message); }
+        }
+
         static void Capturar(Dictionary<string, object> orden)
         {
             string id = Str(orden, "id");
@@ -1458,6 +1490,30 @@ namespace Visor
             }
             catch { }
             return SystemInformation.VirtualScreen;
+        }
+
+        // Donde cae un toque de la vista en vivo. El portal puede mandar la posicion de dos
+        // formas y las dos son razonables: fraccion 0..1 del cuadro, o pixeles del cuadro
+        // (0..ancho). Antes TODO se trataba como fraccion y FraccionAPixel recorta a 1, asi que
+        // un 960,540 se convertia en la esquina inferior derecha: el puntero se movia de golpe
+        // al borde y parecia que no respondia al toque. Se distingue por el valor: por encima
+        // de 1.5 no puede ser una fraccion.
+        internal static bool PosicionDeEvento(double x, double y, int anchoCuadro, int altoCuadro, Rectangle pantalla, out int px, out int py)
+        {
+            px = 0; py = 0;
+            if (x < 0 || y < 0) return false;
+            double fx = x, fy = y;
+            if (x > 1.5 || y > 1.5)
+            {
+                // Pixeles del cuadro: para pasarlos a la pantalla hace falta el tamano del
+                // cuadro. Si no se sabe, no se inventa una escala.
+                if (anchoCuadro <= 0 || altoCuadro <= 0) return false;
+                fx = x / (double)anchoCuadro;
+                fy = y / (double)altoCuadro;
+            }
+            px = FraccionAPixel(fx, pantalla.Left, pantalla.Width);
+            py = FraccionAPixel(fy, pantalla.Top, pantalla.Height);
+            return true;
         }
 
         // Fraccion 0..1 de la pantalla a pixel, con el rectangulo que se le de.
@@ -4221,9 +4277,30 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Escribir((okTransparente ? "ok   " : "FALLO") + "  el aviso es transparente de verdad (color clave, sin acrilico que tinte la ventana)");
             Escribir((okSoloPunto ? "ok   " : "FALLO") + "  en reposo solo se pinta el punto: las esquinas quedan vacias");
             okPunto = okPunto && okHover && okVuelve && okTransparente && okSoloPunto;
+            // El clic del punto: la ventana se va y vuelve. Se prueba el camino de verdad con
+            // una ventana creada aqui, no solo la decision. Antes la ventana llevaba
+            // WS_EX_TRANSPARENT y el clic se iba al escritorio.
+            bool okClic = false;
+            try
+            {
+                Programa.W = new Ventana();
+                Programa.W.Show();
+                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                bool visibleAntes = Programa.W.Visible;
+                Programa.AlternarVentanaDesdeElPunto();
+                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                bool escondida = !Programa.W.Visible;
+                Programa.AlternarVentanaDesdeElPunto();
+                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                bool volvio = Programa.W.Visible;
+                okClic = visibleAntes && escondida && volvio;
+            }
+            catch (Exception eClic) { Escribir("no pude probar el clic del punto: " + eClic.Message); }
+            finally { try { if (Programa.W != null) { Programa.W.Close(); Programa.W = null; } } catch { } }
+            Escribir((okClic ? "ok   " : "FALLO") + "  un clic en el punto esconde la ventana y otro la devuelve");
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
-            if (!(okChico && okAnclas && okGrande && okGuardado && okPunto)) return 1;
+            if (!(okChico && okAnclas && okGrande && okGuardado && okPunto && okClic)) return 1;
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
@@ -7009,12 +7086,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (hay)
             {
                 Rectangle v = PantallaFisica();
-                px = FraccionAPixel(nx, v.Left, v.Width);
-                py = FraccionAPixel(ny, v.Top, v.Height);
-                if (px < v.Left) px = v.Left;
-                if (py < v.Top) py = v.Top;
-                if (px > v.Right - 1) px = v.Right - 1;
-                if (py > v.Bottom - 1) py = v.Bottom - 1;
+                if (!PosicionDeEvento(nx, ny, anchoActual, altoActual, v, out px, out py)) { px = 0; py = 0; hay = false; }
             }
             // Movimiento relativo, tipo touchpad: el dedo avanza y el cursor avanza esa
             // cantidad desde donde esta. El salto a la posicion del toque no le sirve: se le
@@ -7437,6 +7509,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // El toque de la vista: fraccion o pixeles. Antes un 960,540 se recortaba a 1 y el
+            // puntero saltaba a la esquina, que es lo que se veia como "no mueve el mouse".
+            Rectangle vp3 = new Rectangle(0, 0, 1920, 1080);
+            int mx, my;
+            bool okFrac = PosicionDeEvento(0.5, 0.5, 1920, 1080, vp3, out mx, out my) && Math.Abs(mx - 960) <= 1 && Math.Abs(my - 540) <= 1;
+            sb.AppendLine((okFrac ? "ok   " : "FALLO") + "  una fraccion 0.5,0.5 cae en el centro: " + mx + "," + my);
+            if (!okFrac) fallos++;
+            bool okPix = PosicionDeEvento(960, 540, 1920, 1080, vp3, out mx, out my) && Math.Abs(mx - 960) <= 1 && Math.Abs(my - 540) <= 1;
+            sb.AppendLine((okPix ? "ok   " : "FALLO") + "  unos pixeles 960,540 del cuadro caen en el mismo sitio: " + mx + "," + my);
+            if (!okPix) fallos++;
+            bool okPix2 = PosicionDeEvento(0, 0, 1920, 1080, vp3, out mx, out my) && mx == 0 && my == 0;
+            sb.AppendLine((okPix2 ? "ok   " : "FALLO") + "  el 0,0 cae en la esquina de verdad: " + mx + "," + my);
+            if (!okPix2) fallos++;
+            bool okPixEsc = PosicionDeEvento(800, 450, 800, 450, vp3, out mx, out my) && Math.Abs(mx - 960) <= 1 && Math.Abs(my - 540) <= 1;
+            sb.AppendLine((okPixEsc ? "ok   " : "FALLO") + "  pixeles de un cuadro de 800x450 se escalan a la pantalla: " + mx + "," + my);
+            if (!okPixEsc) fallos++;
+            bool okSinEscala = !PosicionDeEvento(960, 540, 0, 0, vp3, out mx, out my);
+            sb.AppendLine((okSinEscala ? "ok   " : "FALLO") + "  sin tamano de cuadro no se inventa la escala de unos pixeles");
+            if (!okSinEscala) fallos++;
+            bool okNeg = !PosicionDeEvento(-1, -1, 1920, 1080, vp3, out mx, out my);
+            sb.AppendLine((okNeg ? "ok   " : "FALLO") + "  un -1,-1 sigue queriendo decir que no hay posicion");
+            if (!okNeg) fallos++;
             bool okD4 = !DestinoDeArrastre(false, 0.5, 0.5, 0, 0, 0, 0, vp2, out ax, out ay, out como);
             sb.AppendLine((okD4 ? "ok   " : "FALLO") + "  arrastre sin punto de origen si se dice como fallo");
             if (!okD4) fallos++;
@@ -8216,6 +8310,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { }
         }
 
+        // Un clic en el punto: si la ventana del Visor esta a la vista, se va a la bandeja;
+        // si ya estaba escondida, vuelve. Es lo que pidio ("al darle clic al puntito minimiza").
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            try { Programa.AlternarVentanaDesdeElPunto(); } catch { }
+        }
+
         protected override void OnMouseEnter(EventArgs e)
         {
             base.OnMouseEnter(e);
@@ -8275,7 +8378,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 CreateParams cp = base.CreateParams;
                 cp.ExStyle |= 0x08000000;
                 cp.ExStyle |= 0x00000080;
-                cp.ExStyle |= 0x00000020;
+                // Aqui estaba WS_EX_TRANSPARENT (0x20): la ventana dejaba pasar TODOS los
+                // clics, asi que el punto no recibia ninguno y no hacia nada ("al darle clic
+                // al puntito no minimiza"). Sin ese estilo el punto recibe el clic; lo que
+                // sigue sin estorbar es el resto de la ventana, porque la region solo existe
+                // donde esta dibujado (el circulito, o la barra con el mouse encima).
                 return cp;
             }
         }
