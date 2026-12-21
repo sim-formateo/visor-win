@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.86")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.86")]
+[assembly: System.Reflection.AssemblyVersion("2.3.87")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.87")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -462,8 +462,20 @@ namespace Visor
                 // una sesion donde nadie ve la pantalla: la captura sigue funcionando porque
                 // solo lee, y el clic se pierde en silencio.
                 string usuario = Environment.UserDomainName + "\\" + Environment.UserName;
-                int c2 = Correr("schtasks.exe", "/Create /TN \"Visor agente\" /TR " + tr + " /SC ONLOGON /RU \"" + usuario + "\" /IT /RL LIMITED /F");
-                Escribir("INSTALAR crear tarea codigo " + c2 + " para " + usuario + " solo interactiva");
+                // /RL HIGHEST: la tarea queda con privilegios altos y arranca elevada sin
+                // preguntar nada. Se pide primero asi; si esta copia del agente no corre como
+                // administrador, schtasks lo rechaza y se cae a /RL LIMITED, dejando constancia
+                // de las dos cosas. En el manifiesto NO va requireAdministrator: eso pediria
+                // UAC en cada arranque, que es peor para el usuario.
+                int c2 = Correr("schtasks.exe", "/Create /TN \"Visor agente\" /TR " + tr + " /SC ONLOGON /RU \"" + usuario + "\" /IT /RL HIGHEST /F");
+                string nivel = "HIGHEST";
+                if (c2 != 0)
+                {
+                    Escribir("INSTALAR RL HIGHEST no se pudo (codigo " + c2 + "); se intenta con LIMITED");
+                    c2 = Correr("schtasks.exe", "/Create /TN \"Visor agente\" /TR " + tr + " /SC ONLOGON /RU \"" + usuario + "\" /IT /RL LIMITED /F");
+                    nivel = "LIMITED";
+                }
+                Escribir("INSTALAR crear tarea codigo " + c2 + " para " + usuario + " solo interactiva, nivel " + nivel);
                 int c3 = Correr("schtasks.exe", "/Query /TN \"Visor agente\"");
                 Escribir("INSTALAR consultar tarea codigo " + c3);
                 int c4 = -1;
@@ -472,6 +484,8 @@ namespace Visor
                 Escribir("INSTALAR la tarea quedo " + (interactiva ? "interactiva: corre solo con el usuario en su sesion"
                     : "NO interactiva, y entonces el raton y el teclado se van a otra sesion") + " (consulta codigo " + c4 + ")");
                 if (!interactiva) Escribir("INSTALAR XML de la tarea: " + Corto(xml));
+                bool alta = xml.IndexOf("<RunLevel>HighestAvailable</RunLevel>") >= 0;
+                Escribir("INSTALAR la tarea quedo con privilegios altos (RL HIGHEST): " + (alta ? "si" : "no"));
                 string tr2 = "\"" + "\\\"" + exe + "\\\" --consola" + "\"";
                 int d1 = Correr("schtasks.exe", "/Delete /TN \"Visor consola\" /F");
                 int d2 = Correr("schtasks.exe", "/Create /TN \"Visor consola\" /TR " + tr2 + " /SC ONEVENT /EC Microsoft-Windows-TerminalServices-LocalSessionManager/Operational /MO *[System[(EventID=24)]] /RU SYSTEM /RL HIGHEST /F");
@@ -4633,7 +4647,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
                 + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
-                + (cayo ? "" : (" causas: " + pasos + extra + " causa: " + CausaDeNoMovimiento()));
+                + (cayo ? "" : (" causas: " + pasos + extra
+                    + " sendinput_codigo=" + codigo + " win32=" + ultimoErrorEntrada
+                    + " conexion=" + EstadoDeConexion()
+                    + (EstadoDeConexion() == "desconectada" ? " (sesion desconectada: Windows no deja inyectar entrada; hay que devolverla a consola con tscon)" : "")
+                    + " causa: " + CausaDeNoMovimiento()));
             if (hayAntes)
             {
                 int volvio = MoverEntrada(antes.X, antes.Y);
@@ -6160,9 +6178,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // vio en la CI del 20 dic), o sea que el remedio rompe justo lo que se quiere probar.
         // Si no llega, se dice; SetCursorPos queda solo para la prueba de arranque, donde no
         // hay ningun clic detras.
+        static int ultimoErrorEntrada = 0;
+
         internal static string MoverComprobado(int x, int y, out int codigo, out string pasos)
         {
             codigo = MoverEntrada(x, y);                       // SendInput absoluto
+            // El codigo de SendInput dice cuantas entradas acepto; el ultimo error de Windows
+            // dice si ademas hubo un motivo (UIPI por una ventana elevada, bloqueo del
+            // antivirus). Se guarda aqui, antes de cualquier otra llamada que lo borre.
+            ultimoErrorEntrada = Marshal.GetLastWin32Error();
             bool fue = LlegoElCursor(x, y, 600);
             pasos = "sendinput=" + (fue ? "si" : "no");
             return fue ? "sendinput" : "";

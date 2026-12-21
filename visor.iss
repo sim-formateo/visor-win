@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.3.86"
+#define MyAppVersion "2.3.87"
 
 [Setup]
 AppName={#MyAppName}
@@ -104,7 +104,9 @@ begin
   // sesion iniciada, y en su sesion. Antes se creaba sin /RU ni /IT y quedaba a merced de
   // lo que schtasks pone por defecto.
   Usuario := UsuarioDeLaSesion();
-  Args := '/Create /TN "Visor agente" /TR "\"' + Exe + '\"" /SC ONLOGON /RU "' + Usuario + '" /IT /RL LIMITED /F';
+  // /RL HIGHEST: la tarea queda con privilegios altos y arranca elevada sin preguntar.
+  // No se pone requireAdministrator en el manifiesto porque eso pediria UAC en cada arranque.
+  Args := '/Create /TN "Visor agente" /TR "\"' + Exe + '\"" /SC ONLOGON /RU "' + Usuario + '" /IT /RL HIGHEST /F';
   Lanzo := Lanzar(Sch, Args, C2);
   Anotar('crear tarea agente para ' + Usuario + ', solo interactiva: lanzado=' + Si(Lanzo) + ' codigo=' + IntToStr(C2));
 
@@ -127,6 +129,11 @@ begin
   Lanzar(Ps, '-NoProfile -ExecutionPolicy Bypass -Command "$x = schtasks /Query /TN ''Visor agente'' /XML; if ($x -match ''InteractiveToken'') { New-Item -Path ''' + Xml + ''' -ItemType File -Force | Out-Null }"', C3);
   Interactiva := FileExists(Xml);
   Anotar('la tarea del agente corre solo con el usuario en su sesion: ' + Si(Interactiva));
+  // Como quedo el nivel: se lee del XML, que no depende del idioma.
+  Xml := ExpandConstant('{app}\tarea-alta.txt');
+  DeleteFile(Xml);
+  Lanzar(Ps, '-NoProfile -ExecutionPolicy Bypass -Command "$x = schtasks /Query /TN ''Visor agente'' /XML; if ($x -match ''HighestAvailable'') { New-Item -Path ''' + Xml + ''' -ItemType File -Force | Out-Null }"', C3);
+  Anotar('la tarea del agente quedo con privilegios altos (RL HIGHEST): ' + Si(FileExists(Xml)));
   if not Interactiva then
     Anotar('OJO: la tarea del agente no quedo interactiva; el raton y el teclado se irian a otra sesion');
   OkAgente := OkAgente and Interactiva;

@@ -644,6 +644,12 @@ jobs:
           if (Test-Path $r) { Get-Content $r }
           schtasks /Query /TN "Visor agente" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor agente no quedo registrada" }
+          # El nivel de la tarea: tiene que decirse en el registro. Si el runner no permite
+          # crear la tarea elevada se avisa, pero callarse no vale.
+          $texto = if (Test-Path $f) { Get-Content $f -Raw } else { "" }
+          if ($texto -notmatch 'privilegios altos \(RL HIGHEST\): (si|no)') { throw "el instalador no dijo con que nivel quedo la tarea (RL HIGHEST)" }
+          if ($texto -match 'privilegios altos \(RL HIGHEST\): no') { Write-Host "::warning::la tarea no quedo con privilegios altos en este runner; se prueba en su maquina" }
+          schtasks /Query /TN "Visor agente" /XML | Select-String -Pattern 'RunLevel' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           schtasks /Query /TN "Visor agente" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           schtasks /Query /TN "Visor consola" /FO LIST | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw "la tarea Visor consola no quedo registrada" }

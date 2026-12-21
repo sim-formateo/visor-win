@@ -20,7 +20,10 @@ $ps = (Get-Command powershell).Source
 $cmdAgente = "`"$ps`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dir\agente.ps1`""
 $cmdWidget = "`"$ps`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dir\widget.ps1`""
 
-schtasks /Create /TN "Visor agente" /TR $cmdAgente /SC ONLOGON /F | Out-Null
+# /RL HIGHEST: arranca elevada sin preguntar. Si esta copia no corre como administrador,
+# schtasks lo rechaza y se cae a la tarea de siempre para no dejar sin arranque al usuario.
+schtasks /Create /TN "Visor agente" /TR $cmdAgente /SC ONLOGON /RL HIGHEST /F | Out-Null
+if ($LASTEXITCODE -ne 0) { schtasks /Create /TN "Visor agente" /TR $cmdAgente /SC ONLOGON /F | Out-Null }
 schtasks /Create /TN "Visor widget" /TR $cmdWidget /SC ONLOGON /F | Out-Null
 Write-Host "  tareas de arranque registradas"
 
