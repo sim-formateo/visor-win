@@ -1745,7 +1745,9 @@ namespace Visor
             CerrarVentana();
             fallos += Caso(sb, "con la palabra nueva, la frase con ella entra", "computadora abre word", 0.90, false, true, true, "abre word", true);
             CerrarVentana();
-            fallos += Caso(sb, "y la palabra vieja ya no abre nada", "visor abre word", 0.90, false, true, false, "", false);
+            // "visor" sigue valiendo aunque la palabra configurada sea otra: es la que el usa y
+            // no puede quedarse sin trigger porque el portal cambie la palabra.
+            fallos += Caso(sb, "y 'visor' sigue disparando aunque la palabra configurada sea otra", "visor abre word", 0.90, false, true, true, "abre word", true);
             PalabraClave = antesPalabra;
             // El modo escucha arranca prendido: el aviso tiene que decir "esperando", no "en linea".
             CerrarVentana();
