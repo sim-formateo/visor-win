@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.1")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.1")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4003,7 +4003,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             // La transcripcion ya no corre en el hilo del micro y las frases de fondo se tiran:
             // esas dos cosas son lo que tenia ahogada la maquina.
+            // El filtro del audio ambiente: con el boton pasa todo; sin el boton, solo una frase
+            // que suene a voz (silabas), dure entre 0.5 y 4 s y pase el pico. Asi la tele no llega
+            // a whisper. Se prueba con numeros, sin micro.
             string motivoGasto = "";
+            Caso("con el boton siempre se transcribe, aunque sea corta o sin silabas",
+                ValeTranscribirLaFrase(true, 0.01, 200, 0, out motivoGasto));
+            Caso("sin el boton, una frase de 2 s con silabas y pico 0.6 si se transcribe",
+                ValeTranscribirLaFrase(false, 0.60, 2000, 5, out motivoGasto));
+            Caso("sin el boton, la musica sostenida (sin silabas) no se transcribe",
+                !ValeTranscribirLaFrase(false, 0.90, 2000, 1, out motivoGasto));
+            Caso("sin el boton, un pedazo de 12 s no se transcribe (es tele o musica)",
+                !ValeTranscribirLaFrase(false, 0.90, 12000, 8, out motivoGasto));
+            Caso("sin el boton, un chasquido de 200 ms no se transcribe",
+                !ValeTranscribirLaFrase(false, 0.90, 200, 6, out motivoGasto));
             Caso("con el boton siempre se transcribe; sin el boton solo si hay voz (pico 0.15) y una cada 4 s",
                 ValeTranscribir(0.02, true, 0, out motivoGasto)
                 && !ValeTranscribir(0.02, false, 60, out motivoGasto)

@@ -825,6 +825,7 @@ namespace Visor
             // callado y desde fuera era imposible saber si el microfono no entrega, si el
             // motor no reconoce o si el que falla es el corte de la frase.
             DateTime ultimoAudio = DateTime.Now, ultimoAvisoAudio = DateTime.MinValue;
+            DateTime ultimoResumen = DateTime.Now;
             while (true)
             {
                 try
@@ -837,6 +838,13 @@ namespace Visor
                         VaciarColaDeAudio();
                         ultimoAudio = DateTime.Now;
                         AnotarRemoto("whisper: bote de audio vaciado al apretar el boton (empieza de cero)");
+                    }
+                    // Un solo renglon cada 30 s con el resumen: cada linea cuesta cuota en el
+                    // portal, y una por frase son decenas de miles al dia.
+                    if ((DateTime.Now - ultimoResumen).TotalSeconds >= 30)
+                    {
+                        ultimoResumen = DateTime.Now;
+                        AnotarRemoto(ResumenDeVoz());
                     }
                     byte[] trozo = SacarAudio(250);
                     if (trozo == null || trozo.Length == 0)
@@ -896,16 +904,21 @@ namespace Visor
                         {
                             DateTime finFrase = DateTime.Now;
                             double duro = (finFrase - inicio).TotalMilliseconds;
-                            AnotarRemoto("whisper: frase cortada de " + datos.Length + " bytes pico=" + PicoDe(datos).ToString("0.00")
-                                + (eraAtajo ? " (con el boton)" : "") + " audio=" + ((int)(duro / 1000)) + "s"
-                                + (duro >= MsMaximoDeFrase ? " (por el tope: el micro no calla)" : " (por silencio)")
-                                + " -> transcribiendo");
-                            // La transcripcion NO se hace en el hilo del micro: whisper tarda de
-                            // 1 a 13 s y mientras tanto el bucle se quedaba sordo, la cola de
-                            // audio crecia y el clic y la voz se sentian muertos. Va en su propio
-                            // hilo, con prioridad baja, y si ya hay una en curso esta frase se
-                            // tira (mejor perder una frase de la tele que atrasar la maquina).
-                            LanzarTranscripcion(datos, inicio, finFrase);
+                            double picoFrase = PicoDe(datos);
+                            CuentaFrase(picoFrase, duro);
+                            // El audio ambiente NO va a whisper: solo pasa si el boton esta
+                            // apretado, o si la frase "suena a voz" (silabas) y ademas no es la
+                            // tele de fondo. Antes se transcribia todo y la maquina se ahogaba.
+                            bool conBoton = eraAtajo || pttApretado;
+                            string porQue = "";
+                            if (ValeTranscribirLaFrase(conBoton, picoFrase, duro, SilabasDe(datos), out porQue))
+                            {
+                                // La transcripcion NO se hace en el hilo del micro: whisper tarda
+                                // de 1 a 13 s y mientras tanto el bucle se quedaba sordo. Va en su
+                                // propio hilo, con prioridad baja, y una sola a la vez.
+                                LanzarTranscripcion(datos, inicio, finFrase);
+                            }
+                            else frasesTiradas++;
                         }
                     }
                 }
@@ -924,6 +937,77 @@ namespace Visor
             // El bucle lo detecta solo al ver la tecla suelta; aqui no hay nada que forzar.
         }
 
+        // Contadores de la ventana de 30 s, para el resumen.
+        static long frasesCortadas = 0, frasesTiradas = 0, frasesTranscritas = 0;
+        static double picoMin = 9, picoMax = 0, picoSuma = 0;
+
+        internal static void CuentaFrase(double pico, double durMs)
+        {
+            frasesCortadas++;
+            if (pico < picoMin) picoMin = pico;
+            if (pico > picoMax) picoMax = pico;
+            picoSuma += pico;
+        }
+
+        internal static void CuentaTranscrita()
+        {
+            frasesTranscritas++;
+        }
+
+        internal static string ResumenDeVoz()
+        {
+            double prom = frasesCortadas > 0 ? picoSuma / frasesCortadas : 0;
+            string linea = "VOZ resumen 30 s: frases=" + frasesCortadas + " transcritas=" + frasesTranscritas
+                + " tiradas=" + frasesTiradas + " pico min/prom/max="
+                + (frasesCortadas > 0 ? picoMin.ToString("0.00") + "/" + prom.ToString("0.00") + "/" + picoMax.ToString("0.00") : "-")
+                + " escucha=" + (EscuchaLibre ? "libre" : (EscuchaSiempre ? "palabra" : "apagada"))
+                + " transcripcionEnCurso=" + (transcripcionEnCurso != 0 ? "si" : "no");
+            frasesCortadas = 0; frasesTiradas = 0; frasesTranscritas = 0;
+            picoMin = 9; picoMax = 0; picoSuma = 0;
+            return linea;
+        }
+
+        // Cuantas subidas y bajadas de nivel tiene el audio: la voz tiene silabas (varios
+        // golpes por segundo), la musica sostenida y el ruido de fondo no. Es barato y sirve
+        // para no mandarle la tele a whisper.
+        internal static int SilabasDe(byte[] pcm16)
+        {
+            try
+            {
+                int n = pcm16.Length / 2;
+                if (n < 1600) return 0;
+                int ventana = 800;                    // 50 ms a 16 kHz
+                int trozos = n / ventana;
+                if (trozos < 4) return 0;
+                double[] rms = new double[trozos];
+                double maximo = 0;
+                for (int t = 0; t < trozos; t++)
+                {
+                    double suma = 0;
+                    for (int i = 0; i < ventana; i++)
+                    {
+                        int pos = (t * ventana + i) * 2;
+                        short m = (short)(pcm16[pos] | (pcm16[pos + 1] << 8));
+                        suma += (double)m * m;
+                    }
+                    rms[t] = Math.Sqrt(suma / ventana);
+                    if (rms[t] > maximo) maximo = rms[t];
+                }
+                if (maximo <= 1) return 0;
+                double umbral = maximo * 0.35;
+                int subidas = 0;
+                bool arriba = false;
+                for (int t = 0; t < trozos; t++)
+                {
+                    bool ahora = rms[t] >= umbral;
+                    if (ahora && !arriba) subidas++;
+                    arriba = ahora;
+                }
+                return subidas;
+            }
+            catch { return 0; }
+        }
+
         // Si vale gastar whisper en esta frase. Con el boton apretado siempre vale; lo que no
         // viene del boton tiene que traer voz de verdad (pico >= 0.15) y no puede ser una frase
         // cada menos de 4 s. Antes se transcribia la tele: 87 veces en 13 minutos.
@@ -936,11 +1020,27 @@ namespace Visor
                 motivo = "pico " + pico.ToString("0.00") + " sin el boton: suena a ruido de fondo";
                 return false;
             }
-            if (segundosDesdeLaUltima < 4)
+            if (segundosDesdeLaUltima < 8)
             {
                 motivo = "ya se transcribio una frase hace " + ((int)segundosDesdeLaUltima) + " s y esta no viene del boton";
                 return false;
             }
+            return true;
+        }
+
+        // La regla completa para una frase ya cortada: con el boton siempre; sin el boton, tiene
+        // que sonar a voz (silabas), durar entre medio segundo y cuatro, pasar el pico y no ser
+        // una frase cada menos de 8 s. Es lo que evita transcribir la casa entera.
+        internal static bool ValeTranscribirLaFrase(bool conBoton, double pico, double durMs, int silabas, out string motivo)
+        {
+            motivo = "";
+            if (conBoton) return true;
+            if (durMs < 500) { motivo = "muy corta (" + (int)durMs + " ms)"; return false; }
+            if (durMs > 4000) { motivo = "muy larga (" + (int)(durMs / 1000) + " s): suena a musica o tele"; return false; }
+            if (silabas < 3) { motivo = "sin silabas (" + silabas + "): ruido o musica sostenida"; return false; }
+            double desde = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
+            if (!ValeTranscribir(pico, false, desde, out motivo)) return false;
+            ultimaTranscripcionAmbiente = DateTime.Now;
             return true;
         }
 
@@ -987,15 +1087,9 @@ namespace Visor
                 // voz de verdad para gastar whisper, y como mucho una frase cada pocos segundos.
                 // Sin esto la maquina pasaba el dia transcribiendo la tele: 87 transcripciones en
                 // 13 minutos, y el clic y la voz se sentian muertos.
-                bool conBoton = pttApretado;
-                double desdeLaUltima = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
-                string motivoGasto;
-                if (!ValeTranscribir(pico, conBoton, desdeLaUltima, out motivoGasto))
-                {
-                    AnotarRemoto("whisper: no se transcribe " + motivoGasto);
-                    return;
-                }
-                if (!conBoton) ultimaTranscripcionAmbiente = DateTime.Now;
+                // La decision de gastar whisper ya se tomo al cortar la frase
+                // (ValeTranscribirLaFrase). Aqui solo queda transcribir y contar.
+                CuentaTranscrita();
                 string wav = Path.Combine(Carpeta, "frase.wav");
                 EscribirWav(wav, pcm, 16000, 1, 16);
                 int ms;
