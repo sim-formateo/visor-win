@@ -80,17 +80,32 @@ namespace Visor
                 }
                 SpeechRecognitionEngine m = new SpeechRecognitionEngine(elegido);
                 m.SetInputToDefaultAudioDevice();
-                Grammar despierto = GramaticaDespierto(elegido.Culture);
-                if (despierto != null) m.LoadGrammar(despierto);
+                // Solo dictado libre. La gramatica estricta ("Visor" + dictado) se probo en su
+                // maquina y el motor no devolvio NI UNA frase en 14 minutos: ni reconocidas ni
+                // rechazadas. Con dictado libre el motor entrega el texto y la palabra se busca
+                // aqui, que ademas se puede parecer a "vison" y sigue contando.
                 m.LoadGrammar(new DictationGrammar());
+                AnotarConsola("VOZ gramatica: dictado libre (la estricta de la palabra se quito: no devolvia nada)");
                 m.SpeechRecognized += new EventHandler<SpeechRecognizedEventArgs>(VozReconocio);
                 m.AudioLevelUpdated += new EventHandler<AudioLevelUpdatedEventArgs>(VozNivelAudio);
+                // Lo que el motor OYE y no dispara tambien se registra: sin esto, "no hace nada"
+                // es indistinguible de "oye otra cosa". Antes solo se anotaba cuando ya habia
+                // decision, y por eso no sabiamos si oia "visor", "vison" o nada.
+                m.SpeechHypothesized += new EventHandler<SpeechHypothesizedEventArgs>(VozHipo);
+                m.SpeechRecognitionRejected += new EventHandler<SpeechRecognitionRejectedEventArgs>(VozRechazo);
+                // El motor rechaza por su cuenta lo que le suena por debajo del umbral (20 por
+                // defecto) y entonces no llega ni el evento. Se baja a 0: que entregue todo y
+                // que la puerta la decida el programa, que ademas lo deja escrito.
+                try { m.UpdateRecognizerSetting("CFGConfidenceRejectionThreshold", 0); }
+                catch (Exception eU) { Anotar("voz: no pude bajar el umbral de rechazo del motor: " + eU.Message); }
                 m.RecognizeAsync(RecognizeMode.Multiple);
                 motorVoz = m;
                 VozActiva = true;
                 VozMotivo = "";
                 AnotarConsola("VOZ lista: " + elegido.Culture.Name + " / " + elegido.Name);
-                AnotarRemoto("VOZ lista: motor=" + elegido.Culture.Name + " / " + elegido.Name + " palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " ver=" + Version);
+                string instalados = "";
+                try { instalados = NombresCulturas(SpeechRecognitionEngine.InstalledRecognizers()); } catch { }
+                AnotarRemoto("VOZ lista: motor=" + elegido.Culture.Name + " / " + elegido.Name + " culturas=[" + instalados + "] palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " umbral=0 ver=" + Version);
                 EscribirVoz("motor listo: " + elegido.Culture.Name + " / " + elegido.Name);
                 Thread sonda = new Thread(SondaDeMicrofono);
                 sonda.IsBackground = true;
@@ -130,11 +145,17 @@ namespace Visor
                 motivo = "Windows no tiene ningun motor de reconocimiento de voz instalado";
                 return null;
             }
+            // El de Mexico primero: el es-ES de Espana le cuesta con el acento mexicano, y si
+            // hay uno de su pais no tiene sentido usar el de alla.
+            string[] orden = new string[] { "es-mx", "es-419", "es-us", "es" };
             RecognizerInfo es = null;
-            foreach (RecognizerInfo ri in lista)
+            for (int k = 0; k < orden.Length && es == null; k++)
             {
-                string c = ri.Culture == null ? "" : ri.Culture.Name.ToLower();
-                if (c.StartsWith("es")) { es = ri; break; }
+                foreach (RecognizerInfo ri in lista)
+                {
+                    string c = ri.Culture == null ? "" : ri.Culture.Name.ToLower();
+                    if (c.StartsWith(orden[k])) { es = ri; break; }
+                }
             }
             if (es != null) return es;
             motivo = "hay motor de voz, pero no en espanol (instalados: " + NombresCulturas(lista) + "). Con un motor en otro idioma no se entiende el espanol";
@@ -217,17 +238,25 @@ namespace Visor
         {
             try
             {
+                // Tres intentos de 3 s. Con uno solo, si en esos tres segundos no hablaba, salia
+                // 0.00 y parecia que el microfono no entregaba nada: eso paso a las 18:23 y
+                // mando el diagnostico por el camino equivocado.
                 double max = 0;
-                DateTime fin = DateTime.Now.AddSeconds(3);
-                while (DateTime.Now < fin)
+                for (int intento = 0; intento < 3; intento++)
                 {
-                    if (NivelVoz > max) max = NivelVoz;
-                    Thread.Sleep(100);
+                    DateTime fin = DateTime.Now.AddSeconds(3);
+                    while (DateTime.Now < fin)
+                    {
+                        if (NivelVoz > max) max = NivelVoz;
+                        Thread.Sleep(100);
+                    }
+                    if (max >= 0.01) break;
+                    Thread.Sleep(1000);
                 }
-                string linea = "VOZ microfono: nivel maximo en 3 s = " + max.ToString("0.00")
+                string linea = "VOZ microfono: nivel maximo en 3 s (tres intentos) = " + max.ToString("0.00")
                     + (max < 0.01
-                        ? " (NO llega audio: permiso de microfono de Windows, dispositivo mudo o el equivocado)"
-                        : " (llega audio: si la palabra no entra, el problema es la gramatica o el umbral)");
+                        ? " (silencio total: o no habia nadie hablando, o no llega audio al motor)"
+                        : " (llega audio: si la palabra no entra, el problema es el reconocimiento)");
                 AnotarConsola(linea);
                 AnotarRemoto(linea);
                 EscribirVoz(linea);
@@ -446,6 +475,47 @@ namespace Visor
             catch (Exception e) { try { AnotarRemoto("MICROFONOS: no pude medirlos: " + Corto(e.Message)); } catch { } }
         }
 
+        // Lo que el motor alcanzo a oir, aunque no haya disparado. Tope de 12 por minuto para no
+        // gastar la cuota del portal con la platica de fondo.
+        static DateTime minutoHipo = DateTime.MinValue;
+        static int hiposEnMinuto = 0;
+
+        static bool PuedoAnotarHipo()
+        {
+            if ((DateTime.Now - minutoHipo).TotalMinutes >= 1) { minutoHipo = DateTime.Now; hiposEnMinuto = 0; }
+            if (hiposEnMinuto >= 12) return false;
+            hiposEnMinuto++;
+            return true;
+        }
+
+        static void VozHipo(object o, SpeechHypothesizedEventArgs e)
+        {
+            try
+            {
+                if (e == null || e.Result == null) return;
+                if (!PuedoAnotarHipo()) return;
+                string g = e.Result.Grammar == null ? "?" : e.Result.Grammar.Name;
+                string linea = "VOZ hipo \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
+                EscribirVoz(linea);
+                AnotarRemoto(linea);
+            }
+            catch { }
+        }
+
+        static void VozRechazo(object o, SpeechRecognitionRejectedEventArgs e)
+        {
+            try
+            {
+                if (e == null || e.Result == null) return;
+                if (!PuedoAnotarHipo()) return;
+                string g = e.Result.Grammar == null ? "?" : e.Result.Grammar.Name;
+                string linea = "VOZ no \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
+                EscribirVoz(linea);
+                AnotarRemoto(linea);
+            }
+            catch { }
+        }
+
         static void VozReconocio(object o, SpeechRecognizedEventArgs e)
         {
             try
@@ -606,7 +676,41 @@ namespace Visor
                 if (limpio == prefijos[i]) return true;
                 if (limpio.StartsWith(prefijos[i] + " ")) return true;
             }
-            return false;
+            // El motor no siempre oye la palabra exacta: "vison", "bisor", "visor" con acento.
+            // Si la primera palabra se parece en una letra, cuenta como la palabra.
+            string primera = limpio;
+            int sp = limpio.IndexOf(' ');
+            if (sp > 0) primera = limpio.Substring(0, sp);
+            string[] arranques = new string[] { "oye", "hey", "oiga" };
+            if (sp > 0)
+            {
+                for (int i = 0; i < arranques.Length; i++)
+                    if (primera == arranques[i]) { primera = limpio.Substring(sp + 1); int sp2 = primera.IndexOf(' '); if (sp2 > 0) primera = primera.Substring(0, sp2); break; }
+            }
+            return Parecida(PalabraClave, primera);
+        }
+
+        // Distancia de una letra como maximo, y solo para palabras de 5 letras o mas: con menos,
+        // "uno" y "dos" quedarian a una letra y dispararia cualquier cosa.
+        internal static bool Parecida(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            if (a == b) return true;
+            if (a.Length < 5) return false;
+            int la = a.Length, lb = b.Length;
+            if (Math.Abs(la - lb) > 1) return false;
+            int i = 0, j = 0, fallos = 0;
+            while (i < la && j < lb)
+            {
+                if (a[i] == b[j]) { i++; j++; continue; }
+                fallos++;
+                if (fallos > 1) return false;
+                if (la > lb) i++;
+                else if (lb > la) j++;
+                else { i++; j++; }
+            }
+            if (i < la || j < lb) fallos++;
+            return fallos <= 1;
         }
 
         // La frase sin la palabra de activacion delante.
@@ -1035,6 +1139,14 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // La palabra tambien entra si el motor oye algo a una letra ("vison", "bisor").
+            bool okParecida = Parecida("visor", "vison") && Parecida("visor", "bisor")
+                && !Parecida("visor", "gato") && !Parecida("uno", "dos")
+                && EmpiezaConPalabra("vison abre word") && EmpiezaConPalabra("visor abre word")
+                && !EmpiezaConPalabra("abre word visor");
+            sb.AppendLine((okParecida ? "ok   " : "FALLO") + "  la palabra cuenta aunque el motor oiga una letra distinta");
+            if (!okParecida) fallos++;
+
             // Los dispositivos de entrada: en el runner puede no haber ninguno, y eso tiene
             // que decirlo con motivo, no reventar.
             string errorDisp;

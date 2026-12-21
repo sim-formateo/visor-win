@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.65")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.65")]
+[assembly: System.Reflection.AssemblyVersion("2.3.66")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.66")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7400,7 +7400,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             medir.Tick += new EventHandler(delegate(object o, EventArgs ev)
             {
                 try { medir.Stop(); medir.Dispose(); } catch { }
-                try { ThreadPool.QueueUserWorkItem(delegate(object x) { MedirDeVerdad(); }); } catch { }
+                try
+                {
+                    ThreadPool.QueueUserWorkItem(delegate(object x)
+                    {
+                        // Hasta seis intentos: si la ventana aun no se pinta, se espera y se
+                        // vuelve a medir en vez de publicar un numero de una captura vacia.
+                        for (int i = 0; i < 6; i++)
+                        {
+                            if (MedirDeVerdad()) return;
+                            Thread.Sleep(2000);
+                        }
+                    });
+                }
+                catch { }
             });
             medir.Start();
 
@@ -7734,12 +7747,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // ventana, busca el color dominante del fondo y el pixel mas oscuro (o mas claro) de la
         // zona del texto, y saca el contraste. Si el escritorio no deja capturar (runner de CI,
         // sesion bloqueada) lo dice en vez de inventar un numero.
-        internal void MedirDeVerdad()
+        internal bool MedirDeVerdad()
         {
             try
             {
+                // Si la ventana no esta visible o no ha terminado de pintarse, la captura trae
+                // el escritorio y el numero sale malo sin que la ventana tenga nada. Antes se
+                // midio a los 4 s fijos y salio titulo=2.29 con la ventana todavia sin pintar.
+                if (!Visible || IsDisposed) { Programa.AnotarRemoto("VENTANA real: no la mido, la ventana no esta visible"); return false; }
                 Rectangle r = Bounds;
-                if (r.Width < 100 || r.Height < 100) { Programa.AnotarRemoto("VENTANA real: la ventana mide " + r.Width + "x" + r.Height + ", no la puedo medir"); return; }
+                if (r.Width < 100 || r.Height < 100) { Programa.AnotarRemoto("VENTANA real: la ventana mide " + r.Width + "x" + r.Height + ", no la puedo medir"); return false; }
                 using (Bitmap b = new Bitmap(r.Width, r.Height))
                 {
                     using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
@@ -7758,12 +7775,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     Programa.AnotarRemoto(linea);
                     Programa.Anotar(linea);
                     try { b.Save(Path.Combine(Programa.Carpeta, "ventana-real.jpg"), System.Drawing.Imaging.ImageFormat.Jpeg); } catch { }
+                    // Solo sirve si el texto se ve; si no, se reintenta mas tarde.
+                    return ct >= 4.5 && cb >= 3.0;
                 }
             }
             catch (Exception e)
             {
                 Programa.AnotarRemoto("VENTANA real: no pude medir la pantalla (" + e.Message + "); en el runner de CI no hay escritorio");
             }
+            return false;
         }
 
         // Contraste entre el fondo dominante de la zona y el pixel que mas se separa de el.
