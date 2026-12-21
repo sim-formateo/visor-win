@@ -825,8 +825,20 @@ jobs:
           $pass = Join-Path $carpetaVisor 'vnc-password.txt'
           if (Test-Path $pass) { Remove-Item $pass -Force }
           $env:VISOR_SIN_PAUSA = '1'
-          $salida1 = & cmd.exe /c "`"$bat`" --plan" 2>&1 | Out-String
-          $c1 = $LASTEXITCODE
+          # Se lanza con Start-Process y no con cmd /c: asi no hay comillas que se coman el
+          # argumento --plan y el codigo de salida es el del .bat, no el de cmd.
+          function CorrerBat($archivo, $args) {
+            $so = Join-Path $env:RUNNER_TEMP ("salida-" + [guid]::NewGuid().ToString("N") + ".txt")
+            $se = Join-Path $env:RUNNER_TEMP ("error-" + [guid]::NewGuid().ToString("N") + ".txt")
+            $p = Start-Process -FilePath $archivo -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
+            $txt = ""
+            if (Test-Path $so) { $txt += (Get-Content $so -Raw) }
+            if (Test-Path $se) { $txt += (Get-Content $se -Raw) }
+            return @{ codigo = $p.ExitCode; texto = $txt }
+          }
+          $r1 = CorrerBat $bat '--plan'
+          $salida1 = $r1.texto
+          $c1 = $r1.codigo
           Write-Host $salida1
           if ($c1 -ne 11) { throw "sin contrasena tenia que salir con 11 y salio con $c1" }
           if ($salida1 -notmatch 'NO PUDE') { throw "sin contrasena no dijo NO PUDE" }
@@ -839,8 +851,9 @@ jobs:
           # Caso 2: con contrasena, el plan sale bien, tapa la contrasena y no instala nada.
           New-Item -ItemType Directory -Path $carpetaVisor -Force | Out-Null
           Set-Content -Path $pass -Value 'Ab3dE5g7' -Encoding ASCII
-          $salida2 = & cmd.exe /c "`"$bat`" --plan" 2>&1 | Out-String
-          $c2 = $LASTEXITCODE
+          $r2 = CorrerBat $bat '--plan'
+          $salida2 = $r2.texto
+          $c2 = $r2.codigo
           Write-Host $salida2
           if ($c2 -ne 0) { throw "el plan con contrasena tenia que salir con 0 y salio con $c2" }
           if ($salida2 -notmatch 'VALUE_OF_PASSWORD=\*{8}') { throw "el plan no tapa la contrasena" }

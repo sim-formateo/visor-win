@@ -26,8 +26,16 @@ set "PASSFILE=%LOCALAPPDATA%\Visor\vnc-password.txt"
 call :anota "=== instalar-vnc: empezando %DATE% %TIME% ==="
 
 rem ---------- 1. permisos ----------
-net session >nul 2>&1
-if errorlevel 1 (
+rem Quien soy: fltmc solo contesta a un administrador. "net session" no vale porque el
+rem servicio Server puede estar apagado y entonces falla tambien para el administrador.
+set "SOYADMIN=no"
+fltmc >nul 2>&1
+if not errorlevel 1 set "SOYADMIN=si"
+if /i "%SOYADMIN%"=="no" (
+  net session >nul 2>&1
+  if not errorlevel 1 set "SOYADMIN=si"
+)
+if /i "%SOYADMIN%"=="no" (
   if /i "%PLAN%"=="si" goto :conpermisos
   echo Pidiendo permisos de administrador (una vez)...
   call :anota "sin permisos: pidiendo administrador (UAC)"
