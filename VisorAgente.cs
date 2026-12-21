@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.2")]
+[assembly: System.Reflection.AssemblyVersion("2.4.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4672,6 +4672,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return sb.ToString();
         }
 
+        // Pasos ya enviados, para no reenviar el mismo dos veces (cuota y ordenes fantasma).
+        static System.Collections.Generic.HashSet<string> pasosEnviados = new System.Collections.Generic.HashSet<string>();
+
         static void Paso(string orden, int n, int total, string texto, string estado, bool fin, string cap)
         {
             Paso(orden, n, total, texto, estado, fin, cap, -1);
@@ -4689,6 +4692,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (fondo == 1) sb.Append(",\"fondo\":true");
                 else if (fondo == 0) sb.Append(",\"fondo\":false");
                 sb.Append("}");
+                // Cada paso de una orden se manda UNA vez. Si algo vuelve a ejecutar la misma
+                // orden (un reintento, un plan que se rearma), no se reenvian los pasos: cada
+                // linea cuesta cuota y ademas puede hacer que el portal crea que la orden sigue
+                // viva. Lo repetido se anota solo en el registro local.
+                string llave = orden + ":" + n;
+                if (orden == "local" || string.IsNullOrEmpty(orden)) { Post(Servidor + "/a/step", sb.ToString(), 30000); return; }
+                lock (pasosEnviados)
+                {
+                    if (pasosEnviados.Contains(llave))
+                    {
+                        Anotar("paso repetido, no se reenvia: " + llave + " (" + texto + ")");
+                        return;
+                    }
+                    if (pasosEnviados.Count > 400) pasosEnviados.Clear();
+                    pasosEnviados.Add(llave);
+                }
                 Post(Servidor + "/a/step", sb.ToString(), 30000);
             }
             catch (Exception e) { Anotar("envio fallo: " + e.Message); }
