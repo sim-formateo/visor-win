@@ -2138,8 +2138,7 @@ namespace Visor
         static extern bool CloseHandle(IntPtr h);
         [DllImport("user32.dll", SetLastError = true)]
         static extern IntPtr GetThreadDesktop(uint idHilo);
-        [DllImport("kernel32.dll")]
-        static extern uint GetCurrentThreadId();
+
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr h, int indice);
         [DllImport("user32.dll")]
