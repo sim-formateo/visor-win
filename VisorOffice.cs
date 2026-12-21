@@ -297,6 +297,11 @@ try {
             return EscribirPorOffice(programa, texto, color, "nuevo");
         }
 
+        internal static string EscribirPorOffice(string programa, string texto, string color, string modo)
+        {
+            return EscribirPorOffice(programa, texto, color, modo, "");
+        }
+
         // Lo que decide si lo pedido es una formula: empieza con "=".
         internal static bool EsFormula(string texto)
         {
