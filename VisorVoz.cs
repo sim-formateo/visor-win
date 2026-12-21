@@ -41,6 +41,10 @@ namespace Visor
         // El modo escucha arranca PRENDIDO: el dice "en la pc no escucha, solo dice en linea".
         // De fabrica queda esperando la palabra con el microfono oyendo; se puede apagar.
         internal static bool EscuchaSiempre = true;
+        // Escucha libre: cualquier frase clara se trata como orden, sin palabra y sin boton.
+        // El se lo pidio hablando sin apretar nada: "no presionando hablar".
+        internal static bool EscuchaLibre = false;
+        static string ultimaFraseLibre = "";
 
         // Palabra de activacion y ventana de escucha activa. La palabra se puede cambiar en
         // palabra.txt (en la carpeta del Visor). La ventana se abre al oir la palabra y se
@@ -855,6 +859,7 @@ namespace Visor
             if (!VozActiva) return "sin microfono";
             if (pttApretado) return "escuchando (boton)";
             if (!EscuchaSiempre) return "en linea";
+            if (EscuchaLibre) return "escuchando";
             // Con la ventana abierta el aviso lo dice: asi se ve que esta oyendo ordenes
             // sin la palabra, y no parece que se quedo sordo.
             if (VentanaAbierta()) return "escuchando, quedan " + SegundosQueQuedan() + " s";
@@ -968,6 +973,19 @@ namespace Visor
                 }
                 ambiente = true;
                 return sin;
+            }
+            // Escucha libre: la frase vale sin palabra y sin boton, con tres guardas para que no
+            // dispare con cualquier ruido: dos palabras o mas, confianza arriba de 0.35 y que no
+            // sea la misma frase que la anterior (la tele repite, el no).
+            if (EscuchaLibre)
+            {
+                int palabrasLibre = ContarPalabras(limpio);
+                if (palabrasLibre < 2) { motivo = "libre pero una sola palabra"; return ""; }
+                if (confianza <= 0.35) { motivo = "libre pero poca confianza (" + confianza.ToString("0.00") + ")"; return ""; }
+                if (limpio == ultimaFraseLibre) { motivo = "libre pero es la misma frase que la anterior"; return ""; }
+                ultimaFraseLibre = limpio;
+                ambiente = true;
+                return limpio;
             }
             // La ventana de 45 s ya NO manda nada al portal. En su equipo se colaron ocho de
             // nueve ordenes que eran la television: con la ventana abierta cualquier frase de dos
@@ -1268,6 +1286,29 @@ namespace Visor
             }
         }
 
+        // Prender o apagar la escucha libre. Se recuerda en un archivo, para que despues de
+        // actualizar o reiniciar siga como el lo dejo.
+        internal static void PonerEscuchaLibre(bool on, string origen)
+        {
+            EscuchaLibre = on;
+            try { File.WriteAllText(Path.Combine(Carpeta, "escucha-libre.txt"), on ? "si" : "no"); } catch { }
+            string linea = "escucha libre: " + (on ? "prendida" : "apagada") + " (" + origen + ")";
+            AnotarConsola("VOZ " + linea);
+            AnotarRemoto("VOZ " + linea);
+            EscribirVoz(linea);
+            AvisoPoner(EstadoDeEscucha());
+        }
+
+        internal static void LeerEscuchaLibre()
+        {
+            try
+            {
+                string f = Path.Combine(Carpeta, "escucha-libre.txt");
+                if (File.Exists(f)) EscuchaLibre = File.ReadAllText(f).Trim() == "si";
+            }
+            catch { }
+        }
+
         // Interruptor del modo escucha desde el portal, para que lo pueda prender desde el
         // telefono y no tenga que buscar el boton en la ventana del escritorio. Con "on" lo
         // pone; sin "on" solo contesta como esta, para preguntar sin adivinar.
@@ -1281,7 +1322,17 @@ namespace Visor
                 catch { hayOn = false; }
             }
             if (hayOn) PonerEscucha(on, "lo pidio el portal");
+            // El portal tambien puede prender o apagar la escucha libre con "libre": true/false.
+            object vLibre;
+            if (orden != null && orden.TryGetValue("libre", out vLibre) && vLibre != null)
+            {
+                bool libre = false;
+                bool hayLibre = true;
+                try { libre = Convert.ToBoolean(vLibre); } catch { hayLibre = false; }
+                if (hayLibre) PonerEscuchaLibre(libre, "lo pidio el portal");
+            }
             string linea = "escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada")
+                + " libre=" + (EscuchaLibre ? "si" : "no")
                 + " motor=" + (VozActiva ? "abierto" : "cerrado")
                 + " pico=" + PicoUltimos(1500).ToString("0.00")
                 + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
@@ -1534,6 +1585,32 @@ namespace Visor
             if (!okVad) fallos++;
             // Tope duro: un micro que no calla nunca (pico 1.00) junto 265 s de audio en un solo
             // pedazo y whisper tardaba 30 s. A partir del tope se corta aunque no haya silencio.
+            // Escucha libre: cualquier frase clara vale como orden, con sus tres guardas.
+            bool libreAntes = EscuchaLibre;
+            bool escuchaAntesLibre = EscuchaSiempre;
+            bool vozAntesLibre = VozActiva;
+            CerrarVentana();
+            PonerEscuchaLibre(true, "prueba");
+            EscuchaSiempre = true;
+            VozActiva = true;
+            string motivoLibre = "";
+            bool ambLibre = false;
+            string libreOk = DecidirVoz("abre word", 0.90, false, true, false, out motivoLibre, out ambLibre);
+            string libreUna = DecidirVoz("word", 0.90, false, true, false, out motivoLibre, out ambLibre);
+            string libreBaja = DecidirVoz("abre paint", 0.20, false, true, false, out motivoLibre, out ambLibre);
+            string libreOtra = DecidirVoz("abre excel", 0.90, false, true, false, out motivoLibre, out ambLibre);
+            string libreRepite = DecidirVoz("abre excel", 0.90, false, true, false, out motivoLibre, out ambLibre);
+            string avisoLibre = EstadoDeEscucha();
+            PonerEscuchaLibre(false, "prueba");
+            string avisoCerrado = EstadoDeEscucha();
+            bool okLibre = libreOk == "abre word" && ambLibre
+                && libreUna == "" && libreBaja == "" && libreOtra == "abre excel" && libreRepite == ""
+                && avisoLibre == "escuchando" && avisoCerrado.StartsWith("esperando");
+            sb.AppendLine((okLibre ? "ok   " : "FALLO") + "  escucha libre: entra la frase clara sin palabra ni boton (" + libreOk + "), no entra la de una palabra (" + libreUna
+                + "), ni la de poca confianza (" + libreBaja + "), ni la repetida (" + libreRepite + "), y el aviso dice " + avisoLibre + " / " + avisoCerrado);
+            if (!okLibre) fallos++;
+            EscuchaLibre = libreAntes; EscuchaSiempre = escuchaAntesLibre; VozActiva = vozAntesLibre;
+
             // El aviso no se puede quedar en "va por el portal" para siempre: si la orden no
             // vuelve en 20 s se dice, y se dice una sola vez.
             DateTime baseEspera = DateTime.Now;

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.93")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.93")]
+[assembly: System.Reflection.AssemblyVersion("2.3.94")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.94")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -295,6 +295,8 @@ namespace Visor
                 // llevarse por delante la linea de arranque, que es la que dice la version.
                 try { AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor()); } catch { }
                 try { AnotarConsola(PruebaDeMovimiento()); } catch { }
+                // Como dejo la escucha libre la ultima vez: se recuerda entre arranques.
+                try { LeerEscuchaLibre(); } catch { }
                 // El informe del instalador (nivel de la tarea, codigos) va al portal y se
                 // borra: si no, se queda en un archivo que nadie lee.
                 try
@@ -8109,6 +8111,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         Label tokenEstado;
         Button boton;
         Button botonEscucha;
+        CheckBox botonLibre;
+        CheckBox botonLibre;
         NotifyIcon bandeja = null;
         ContextMenuStrip menuBandeja = null;
         ToolStripMenuItem itemModo = null;
@@ -8481,6 +8485,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 RefrescarEscucha();
             });
             Controls.Add(botonEscucha);
+
+            // Escucha libre: cualquier frase clara vale como orden, sin palabra y sin boton.
+            // El lo pidio asi ("no presionando hablar"), y con la previsualizacion del portal
+            // en delicadas, abrir y escribir se hace solo y lo que borra o cierra pregunta.
+            CheckBox libre = new CheckBox();
+            libre.Text = "Escucha libre (hablar sin la palabra ni el boton)";
+            libre.Font = new Font("Segoe UI", 8.5f);
+            libre.ForeColor = TemaClaro ? Color.FromArgb(60, 72, 90) : Color.FromArgb(190, 205, 225);
+            libre.BackColor = Color.Transparent;
+            libre.SetBounds(44, 286, 390, 24);
+            libre.Checked = Programa.EscuchaLibre;
+            libre.CheckedChanged += new EventHandler(delegate(object o, EventArgs e)
+            {
+                Programa.PonerEscuchaLibre(libre.Checked, "interruptor de la ventana");
+                RefrescarEscucha();
+            });
+            Controls.Add(libre);
+            botonLibre = libre;
             // Se pinta desde el estado real, no desde lo ultimo que alguien pulso: antes el
             // boton podia decir "Escuchando" con el modo apagado y parecia que no oia.
             RefrescarEscucha();
@@ -8832,6 +8854,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 botonEscucha.Text = Programa.EscuchaSiempre ? "Escuchando" : "Escuchar";
                 botonEscucha.BackColor = Programa.EscuchaSiempre ? Color.FromArgb(30, 92, 74) : Material(TemaClaro);
                 botonEscucha.ForeColor = Programa.EscuchaSiempre ? Color.FromArgb(226, 246, 238) : (TemaClaro ? Color.FromArgb(30, 40, 56) : Color.FromArgb(226, 232, 244));
+                // El interruptor se pinta desde el estado real, no desde lo ultimo que se pulso.
+                if (botonLibre != null) botonLibre.Checked = Programa.EscuchaLibre;
             }
             catch { }
         }
