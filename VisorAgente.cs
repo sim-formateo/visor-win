@@ -7441,7 +7441,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             nivelReloj.Tick += new EventHandler(delegate(object o, EventArgs ev)
             {
                 try { Invalidate(new Rectangle(44, 278, Width - 88, 6)); } catch { }
-                try { if (botonBajarVoz != null && WhisperListo() && botonBajarVoz.Visible) botonBajarVoz.Visible = false; } catch { }
+                try { if (botonBajarVoz != null && Programa.WhisperListo() && botonBajarVoz.Visible) botonBajarVoz.Visible = false; } catch { }
             });
             nivelReloj.Start();
 
@@ -7458,13 +7458,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             botonBajarVoz.BackColor = Material(TemaClaro);
             botonBajarVoz.ForeColor = ColorDeTexto(Material(TemaClaro), 4.5);
             botonBajarVoz.Cursor = Cursors.Hand;
-            botonBajarVoz.Visible = !WhisperListo();
+            botonBajarVoz.Visible = !Programa.WhisperListo();
             botonBajarVoz.Click += new EventHandler(delegate(object o, EventArgs ev)
             {
                 botonBajarVoz.Text = "bajando el modelo…";
                 botonBajarVoz.Enabled = false;
                 try { Programa.AnotarRemoto("whisper: descarga pedida desde el boton de la ventana"); } catch { }
-                try { ThreadPool.QueueUserWorkItem(delegate(object x) { DescargarModeloSiFalta(); }); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object x) { Programa.DescargarModeloSiFalta(); }); } catch { }
             });
             Controls.Add(botonBajarVoz);
 
