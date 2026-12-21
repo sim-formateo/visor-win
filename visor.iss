@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.4.4"
+#define MyAppVersion "2.4.5"
 
 [Setup]
 AppName={#MyAppName}
@@ -33,6 +33,9 @@ Type: files; Name: "{userstartup}\Visor widget.lnk"
 [Files]
 Source: "VisorAgente.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "recetas.json"; DestDir: "{app}"; Flags: ignoreversion
+; El manual de ejemplo viaja con el instalador: es el que usa el boton "Probar" de la
+; pantalla de conocimiento, para que se vea la cita sin preparar nada.
+Source: "docs\recetas-excel.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Visor"; Filename: "{app}\VisorAgente.exe"
