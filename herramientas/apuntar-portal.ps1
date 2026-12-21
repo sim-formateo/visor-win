@@ -7,6 +7,8 @@
 #   -Servidor <url>   Cambia la direccion (por defecto https://lp.seas.com.mx/visor)
 #   -Carpeta <ruta>   Usa esta carpeta como instalacion en vez de buscarla
 #   -NoReiniciar      Escribe la configuracion y no reinicia el Visor (para pruebas)
+#   -ProbarRegistro <archivo> -Desde "<fecha>"   Prueba la lectura del registro sin tocar
+#                     nada (lo usa la prueba automatica).
 #
 # Lo que hace, en orden:
 #   1. Encuentra la instalacion (la carpeta del ejecutable y %LOCALAPPDATA%\Visor).
@@ -14,12 +16,26 @@
 #   2. Escribe o actualiza visor.config.json con {"servidor": "<url>"}, conservando los
 #      demas campos que ya tenga.
 #   3. Reinicia el Visor por la tarea "Visor agente" si existe; si no, cierra y relanza.
-#   4. Lee el registro y dice si quedo la URL del portal o la de Cloudflare.
+#      Despues comprueba que la instancia viva sea NUEVA: si la de antes no se cerro, la
+#      cierra y la vuelve a abrir (el agente tiene candado de instancia unica, asi que una
+#      segunda instancia se cierra sola y la vieja seguiria con la configuracion vieja).
+#   4. Lee el registro y busca un ARRANQUE con hora posterior al reinicio; el "servidor:"
+#      que vale es el que va justo encima de ese arranque. Si no hay arranque nuevo, dice
+#      "no pude confirmar" en vez de acusar a Cloudflare.
+#
+# Codigos de salida:
+#   0 LISTO (quedo en el portal)        4 OJO: un arranque NUEVO sigue en Cloudflare
+#   1 no encontre el Visor              5 dice otra direccion / sin linea legible
+#   2 la carpeta indicada no existe     6 no pude confirmar (no hubo arranque nuevo)
+#   3 no pude escribir la configuracion
 
 param(
   [string]$Servidor = "https://lp.seas.com.mx/visor",
   [string]$Carpeta = "",
-  [switch]$NoReiniciar
+  [switch]$NoReiniciar,
+  [string]$ProbarRegistro = "",
+  [string]$Desde = "",
+  [int]$Espera = 25
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +43,92 @@ $Portal = $Servidor.TrimEnd('/')
 $Cloudflare = "https://portal.14saa1.workers.dev"
 
 function Di($t) { Write-Host $t }
+
+# ---------- lectura del registro ----------
+
+function RegistroDe($instalacion) {
+  # El agente escribe consola.log en %LOCALAPPDATA%\Visor. Si la instalacion es otra
+  # carpeta, se mira el de junto al ejecutable solo si existe; si no, el de %LOCALAPPDATA%.
+  $juntoAlExe = Join-Path $instalacion "consola.log"
+  $enLocal = Join-Path (Join-Path $env:LOCALAPPDATA "Visor") "consola.log"
+  if ((Split-Path -Parent $enLocal) -ne $instalacion) {
+    if (Test-Path $enLocal) { return $enLocal }
+    return $juntoAlExe
+  }
+  return $juntoAlExe
+}
+
+function ArranquesDespues {
+  # Devuelve los arranques con hora posterior a $Desde, del mas viejo al mas nuevo, cada
+  # uno con la linea "servidor:" que va justo encima (el agente escribe una y luego la otra).
+  param([string]$Ruta, [datetime]$Desde)
+  $res = New-Object System.Collections.ArrayList
+  if (-not (Test-Path $Ruta)) { return $res }
+  $lineas = @(Get-Content -Path $Ruta -Tail 400 -Encoding UTF8 -ErrorAction SilentlyContinue)
+  for ($i = 0; $i -lt $lineas.Count; $i++) {
+    if ($lineas[$i] -match 'arranque .*?(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})') {
+      $hora = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+      if ($hora -ge $Desde) {
+        $srv = ""
+        $tope = [Math]::Max(0, $i - 8)
+        for ($j = $i - 1; $j -ge $tope; $j--) {
+          if ($lineas[$j] -match 'servidor:\s*(\S+)') { $srv = $Matches[1]; break }
+        }
+        [void]$res.Add((New-Object psobject -Property @{ hora = $hora; servidor = $srv }))
+      }
+    }
+  }
+  return $res
+}
+
+function EsperarArranqueNuevo {
+  param([string]$Ruta, [datetime]$Desde, [int]$Segundos)
+  $hasta = (Get-Date).AddSeconds($Segundos)
+  while ($true) {
+    $lista = @(ArranquesDespues -Ruta $Ruta -Desde $Desde)
+    if ($lista.Count -gt 0) { return $lista[$lista.Count - 1] }
+    if ((Get-Date) -ge $hasta) { return $null }
+    Start-Sleep -Seconds 2
+  }
+}
+
+function DecirVeredicto {
+  param($Arranque, [string]$Ruta)
+  if ($Arranque -eq $null) {
+    Di "NO PUDE CONFIRMAR que el Visor haya arrancado de nuevo: en '$Ruta' no hay ninguna linea 'arranque' con hora posterior al reinicio."
+    Di "La configuracion quedo escrita, pero no puedo asegurar que el Visor la haya tomado."
+    Di "Mira el proceso y el registro:"
+    Di "  Get-Process VisorAgente | Select-Object Id,StartTime"
+    Di "  Get-Content ""$Ruta"" -Tail 8"
+    return 6
+  }
+  Di ("El Visor arranco de nuevo a las " + $Arranque.hora.ToString("yyyy-MM-dd HH:mm:ss") + " y dice que usa: " + $Arranque.servidor)
+  if ($Arranque.servidor -eq $Portal) {
+    Di "LISTO: quedo apuntando al portal $Portal"
+    return 0
+  }
+  if ($Arranque.servidor -eq "") {
+    Di "El arranque nuevo no dejo una linea 'servidor:' legible."
+    return 5
+  }
+  if ($Arranque.servidor -eq $Cloudflare) {
+    Di "OJO: ese arranque es nuevo y sigue usando Cloudflare ($Cloudflare)."
+    Di "El archivo esta escrito y el Visor arranco despues, asi que esta leyendo otro archivo de configuracion:"
+    Di "mira la linea 'arranque ... exe=' para ver de que carpeta es el ejecutable que corre."
+    return 4
+  }
+  Di "OJO: el Visor dice otra direccion: $($Arranque.servidor)"
+  return 5
+}
+
+# ---------- prueba de la lectura del registro (la usa la prueba automatica) ----------
+
+if ($ProbarRegistro -ne "") {
+  if ($Desde -eq "") { Di "ERROR: falta -Desde para probar el registro."; exit 2 }
+  $d = [datetime]::ParseExact($Desde, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+  $a = EsperarArranqueNuevo -Ruta $ProbarRegistro -Desde $d -Segundos 3
+  exit (DecirVeredicto -Arranque $a -Ruta $ProbarRegistro)
+}
 
 # ---------- 1. encontrar la instalacion ----------
 
@@ -117,6 +219,7 @@ if ($NoReiniciar) {
 
 # ---------- 3. reiniciar ----------
 
+$marca = (Get-Date).AddSeconds(-1)
 $tarea = "Visor agente"
 $hayTarea = $false
 try {
@@ -141,37 +244,33 @@ if (-not $hayTarea) {
   Start-Process -FilePath (Join-Path $instalacion "VisorAgente.exe") -WorkingDirectory $instalacion
 }
 
-# ---------- 4. verificar en el registro ----------
-
-$registro = Join-Path $instalacion "consola.log"
-$encontrado = ""
-$hasta = (Get-Date).AddSeconds(25)
-while ((Get-Date) -lt $hasta) {
+# Que la instancia viva sea de este arranque: si la de antes no se cerro, seguiria con la
+# configuracion vieja (el agente tiene candado: una segunda instancia se cierra sola).
+Start-Sleep -Seconds 3
+$vivas = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue)
+$vieja = $false
+foreach ($p in $vivas) {
+  try { if ($p.StartTime -lt $marca) { $vieja = $true } } catch { }
+}
+if ($vieja -or $vivas.Count -eq 0) {
+  if ($vieja) {
+    Di "La instancia que estaba abierta no se cerro (arranco antes del reinicio): la cierro y la vuelvo a abrir."
+  } else {
+    Di "El Visor no quedo abierto: lo vuelvo a abrir."
+  }
+  $vivas | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2
-  if (Test-Path $registro) {
-    try {
-      $lineas = Get-Content -Path $registro -Tail 200 -Encoding UTF8
-      for ($i = $lineas.Count - 1; $i -ge 0; $i--) {
-        if ($lineas[$i] -match "servidor:\s*(\S+)") { $encontrado = $Matches[1]; break }
-      }
-    } catch { }
-    if ($encontrado -ne "") { break }
+  if ($hayTarea) {
+    schtasks /Run /TN "$tarea" > $null 2>&1
+    Start-Sleep -Seconds 3
+  }
+  if (@(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count -eq 0) {
+    Start-Process -FilePath (Join-Path $instalacion "VisorAgente.exe") -WorkingDirectory $instalacion
   }
 }
-if ($encontrado -eq "") {
-  Di "No pude leer la linea 'servidor:' del registro todavia ($registro)."
-  Di "El Visor puede tardar unos segundos en arrancar: vuelve a mirar el registro en un minuto."
-  exit 0
-}
-Di "El Visor dice que usa: $encontrado"
-if ($encontrado -eq $Portal) {
-  Di "LISTO: quedo apuntando al portal $Portal"
-  exit 0
-}
-if ($encontrado -eq $Cloudflare) {
-  Di "OJO: sigue usando Cloudflare ($Cloudflare). El archivo quedo escrito pero el Visor que corrio no lo tomo."
-  Di "Cierra el Visor del todo (bandeja, salir) y vuelve a correr este script."
-  exit 4
-}
-Di "OJO: el Visor dice otra direccion: $encontrado"
-exit 5
+
+# ---------- 4. verificar en el registro ----------
+
+$registro = RegistroDe $instalacion
+$arranque = EsperarArranqueNuevo -Ruta $registro -Desde $marca -Segundos $Espera
+exit (DecirVeredicto -Arranque $arranque -Ruta $registro)

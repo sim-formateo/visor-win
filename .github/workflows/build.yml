@@ -680,6 +680,56 @@ jobs:
           $global:LASTEXITCODE = 0
           "### Script del portal`n- instalado: escribio la direccion y conservo el otro campo`n- sin Visor: lo dijo y no escribio nada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Probar la lectura del registro del script del portal
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-registro'
+          if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
+          New-Item -ItemType Directory -Path $raiz -Force | Out-Null
+          $viejo = @(
+            '0000 servidor: https://portal.14saa1.workers.dev (por defecto (Cloudflare))',
+            '0000 arranque v2.4.6 (binario 2.4.6) 2026-12-21 04:20:27 sesion 1 usuario runner exe=C:\Visor\VisorAgente.exe',
+            '0000 cursor del equipo: ok'
+          )
+          $nuevoPortal = @(
+            '0000 servidor: https://lp.seas.com.mx/visor (C:\Users\x\AppData\Local\Visor\visor.config.json)',
+            '0000 arranque v2.4.7 (binario 2.4.7) 2026-12-21 04:45:10 sesion 1 usuario runner exe=C:\Visor\VisorAgente.exe'
+          )
+          $nuevoCloudflare = @(
+            '0000 servidor: https://portal.14saa1.workers.dev (por defecto (Cloudflare))',
+            '0000 arranque v2.4.7 (binario 2.4.7) 2026-12-21 04:45:10 sesion 1 usuario runner exe=C:\Visor\VisorAgente.exe'
+          )
+          # 1. Solo hay arranque VIEJO: no se puede confirmar nada, y no se acusa a Cloudflare.
+          $f1 = Join-Path $raiz 'viejo.log'
+          Set-Content -Path $f1 -Value $viejo -Encoding UTF8
+          $o1 = (& .\herramientas\apuntar-portal.ps1 -ProbarRegistro $f1 -Desde '2026-12-21 04:40:00' 6>&1 | Out-String)
+          $c1 = $LASTEXITCODE
+          Write-Host $o1
+          if ($c1 -ne 6) { throw "con solo el arranque viejo tenia que decir 'no pude confirmar' (codigo 6) y salio con $c1" }
+          if ($o1 -notmatch 'NO PUDE CONFIRMAR') { throw "no lo dijo con esas palabras" }
+          if ($o1 -match 'sigue usando Cloudflare') { throw "acuso a Cloudflare sin tener un arranque nuevo: es la falsa alarma que hay que evitar" }
+          # 2. Arranque nuevo con el portal: LISTO.
+          $f2 = Join-Path $raiz 'nuevo-portal.log'
+          Set-Content -Path $f2 -Value ($viejo + $nuevoPortal) -Encoding UTF8
+          $o2 = (& .\herramientas\apuntar-portal.ps1 -ProbarRegistro $f2 -Desde '2026-12-21 04:40:00' 6>&1 | Out-String)
+          $c2 = $LASTEXITCODE
+          Write-Host $o2
+          if ($c2 -ne 0) { throw "con arranque nuevo en el portal tenia que decir LISTO (0) y salio con $c2" }
+          if ($o2 -notmatch 'LISTO') { throw "no dijo LISTO" }
+          if ($o2 -notmatch '04:45:10') { throw "no dijo de que arranque esta hablando" }
+          # 3. Arranque nuevo que sigue en Cloudflare: ahi si hay que avisar.
+          $f3 = Join-Path $raiz 'nuevo-cloudflare.log'
+          Set-Content -Path $f3 -Value ($viejo + $nuevoCloudflare) -Encoding UTF8
+          $o3 = (& .\herramientas\apuntar-portal.ps1 -ProbarRegistro $f3 -Desde '2026-12-21 04:40:00' 6>&1 | Out-String)
+          $c3 = $LASTEXITCODE
+          Write-Host $o3
+          if ($c3 -ne 4) { throw "con arranque nuevo en Cloudflare tenia que avisar (codigo 4) y salio con $c3" }
+          if ($o3 -notmatch 'OJO') { throw "no aviso con OJO" }
+          "### Registro del portal`n- arranque viejo: no pude confirmar (no acusa a Cloudflare)`n- arranque nuevo con portal: LISTO`n- arranque nuevo con Cloudflare: OJO" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $global:LASTEXITCODE = 0
+
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
         shell: pwsh

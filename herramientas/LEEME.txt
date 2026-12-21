@@ -12,8 +12,12 @@ APUNTAR EL VISOR AL PORTAL  (tres pasos)
 3. Lee las ultimas lineas de la ventana. Al final tiene que decir:
       LISTO: quedo apuntando al portal https://lp.seas.com.mx/visor
 
-   Si dice "OJO: sigue usando Cloudflare", cierra el Visor desde la bandeja (salir del
-   todo) y vuelve a correr el .bat.
+   Si dice "NO PUDE CONFIRMAR", la direccion quedo escrita pero el Visor no volvio a
+   arrancar: cierra el Visor desde la bandeja (salir del todo) y vuelve a correr el .bat.
+
+   Si dice "OJO: ese arranque es nuevo y sigue usando Cloudflare", entonces esta leyendo
+   otro archivo de configuracion: mira en la ventana la linea "arranque ... exe=" para ver
+   de que carpeta es el Visor que corre, y avisame con esa linea.
 
 QUE HACE
 - Busca la instalacion del Visor (la carpeta del programa que esta corriendo, y
