@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.4")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.4")]
+[assembly: System.Reflection.AssemblyVersion("2.8.5")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.5")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -463,6 +463,17 @@ namespace Visor
                     ThreadPool.QueueUserWorkItem(delegate(object o)
                     {
                         InformarVnc(true);
+                        // Si el VNC no esta, el agente lo instala el mismo con los permisos que
+                        // ya tiene: el .bat depende del UAC, y por conexion remota el aviso de
+                        // UAC a veces ni se ve. El resultado va a la bitacora, salga como salga.
+                        try
+                        {
+                            string inst = InstalarElVnc(true);
+                            AnotarConsola(inst);
+                            try { AnotarRemoto(inst); } catch { }
+                            if (inst.IndexOf("LISTO") >= 0) vncEntrada = 0;
+                        }
+                        catch (Exception eInst) { AnotarConsola("vnc instalacion: NO PUDE (" + Corto(eInst.Message) + ")"); }
                         // Esta linea es la que dice, sin adivinar, si los eventos van por RFB:
                         // es lo primero que hay que mirar en su bitacora.
                         try
@@ -2875,6 +2886,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (tipo == "office_escribir") r = EscribirPorOffice(ProgramaOfficePedido(Str(p, "app")), AplicarFormato(Str(p, "texto"), Str(p, "formato")), Str(p, "color"), Str(p, "modo"), Str(p, "celda"));
                     else if (tipo == "instalar") r = InstalarPrograma(Str(p, "app"));
                     else if (tipo == "estado_ollama") r = EstadoOllama();
+                    else if (tipo == "instalar_vnc") r = InstalarElVnc(false);
                     else if (tipo == "traer_modelo") r = TraerModelo(Str(p, "modelo"));
                     else if (tipo == "medir_modelo") r = MedirModelo(Str(p, "modelo"));
                     else if (tipo == "diagnostico_gpu") r = DiagnosticoGpu();
@@ -8335,6 +8347,27 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && pedido[6] == 0x07 && pedido[7] == 0x80 && pedido[8] == 0x04 && pedido[9] == 0x38;
             sb.AppendLine((okPedido ? "ok   " : "FALLO") + "  el pedido de cuadro lleva la pantalla entera: " + AHex(pedido));
             if (!okPedido) fallos++;
+
+            // La instalacion del VNC desde el propio agente: las decisiones, sin instalar nada.
+            string iYa = TextoDeLaInstalacionDelVnc(true, true, false, 0, 0, true, true, false, "");
+            string iSin = TextoDeLaInstalacionDelVnc(false, false, false, 0, 0, false, false, false, "");
+            string iMotivo = TextoDeLaInstalacionDelVnc(true, false, false, 0, 0, false, false, false, "no pude bajar el instalador");
+            string iCod = TextoDeLaInstalacionDelVnc(true, false, true, VncMsiBytes, 1603, false, false, false, "");
+            string iNoEscucha = TextoDeLaInstalacionDelVnc(true, false, true, VncMsiBytes, 0, false, false, false, "");
+            string iBien = TextoDeLaInstalacionDelVnc(true, false, true, VncMsiBytes, 0, true, true, false, "");
+            string iRegla = TextoDeLaInstalacionDelVnc(true, false, false, VncMsiBytes, 0, true, true, true, "");
+            bool okInst = iYa.IndexOf("ya estaba") >= 0
+                && iSin.IndexOf("NO PUDE") >= 0 && iSin.IndexOf("no corre elevado") >= 0
+                && iMotivo.IndexOf("no pude bajar el instalador") >= 0
+                && iCod.IndexOf("1603") >= 0
+                && iNoEscucha.IndexOf("NO PUDE") >= 0
+                && iBien.IndexOf("LISTO") >= 0 && iBien.IndexOf("sin reglas de firewall") >= 0
+                && iRegla.IndexOf("OJO") >= 0
+                && iBien.IndexOf("bajado de tightvnc.com") >= 0
+                && iRegla.IndexOf("ya estaba en TEMP") >= 0;
+            sb.AppendLine((okInst ? "ok   " : "FALLO") + "  la instalacion del VNC dice LISTO o NO PUDE con el motivo: " + iBien);
+            if (!okInst) fallos++;
+            sb.AppendLine("info    sin permisos diria: " + iSin);
 
             string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
             try
