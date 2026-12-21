@@ -395,9 +395,9 @@ namespace Visor
                 Post(Servidor + "/a/modelo", CuerpoDeModelos(Id, ms), 15000);
                 AnotarConsola("modelos: mandé " + ms.Count + " al portal");
             }
-            catch (WebException we)
+            catch (System.Net.WebException we)
             {
-                HttpWebResponse r = we.Response as HttpWebResponse;
+                System.Net.HttpWebResponse r = we.Response as System.Net.HttpWebResponse;
                 if (r != null && (int)r.StatusCode == 404)
                 {
                     rutaDeModelosNoExiste = true;
