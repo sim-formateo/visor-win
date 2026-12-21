@@ -208,6 +208,7 @@ namespace Visor
             System.Collections.Generic.List<IntPtr> memorias = new System.Collections.Generic.List<IntPtr>();
             MemoryStream pcm = new MemoryStream();
             object candado = new object();
+            double picoLocal = 0;   // no se puede tocar un parametro out dentro del delegado
             try
             {
                 WAVEFORMATEX wf = new WAVEFORMATEX();
@@ -236,7 +237,7 @@ namespace Visor
                                 double a = Math.Abs((double)sm) / 32768.0;
                                 if (a > m) m = a;
                             }
-                            lock (candado) { pcm.Write(buf, 0, n); if (m > pico) pico = m; }
+                            lock (candado) { pcm.Write(buf, 0, n); if (m > picoLocal) picoLocal = m; }
                         }
                         waveInAddBuffer(h, p1, Marshal.SizeOf(typeof(WAVEHDR)));
                     }
@@ -263,7 +264,7 @@ namespace Visor
                 waveInStop(hwi);
                 waveInReset(hwi);
                 byte[] datos;
-                lock (candado) { datos = pcm.ToArray(); }
+                lock (candado) { datos = pcm.ToArray(); pico = picoLocal; }
                 EscribirWav(ruta, datos, 16000, 1, 16);
                 return datos.Length > 0;
             }
