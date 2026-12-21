@@ -323,28 +323,42 @@ namespace Visor
             System.Threading.Thread.Sleep(1200);
             ArrancarElPortal();
 
-            string nueva = "";
+            // La verificacion NO pregunta al portal. /api/motor exige cookie de sesion de panel
+            // y el Visor no la tiene: devuelve 401 sin version, y antes eso se tomaba como
+            // "no quedo" y se deshacia una actualizacion que si estaba bien. Lo que manda es
+            // el disco: si los dos archivos son los buenos, la actualizacion esta hecha.
             bool archivosBien = false;
-            for (int i = 0; i < 30; i++)
+            try
             {
-                System.Threading.Thread.Sleep(1000);
-                try { nueva = VersionDelPortalLocal(); } catch { }
-                if (nueva == VersionPortalEsperada) break;
-                // Si la version no se puede leer pero los dos archivos ya son los buenos y el
-                // portal contesta, la actualizacion esta hecha: no se puede pedir mas.
-                try
-                {
-                    string pjs2 = Path.Combine(carpeta, "portal.js");
-                    string smj2 = Path.Combine(carpeta, "servidor.mjs");
-                    archivosBien = string.Equals(Sha256De(pjs2), ShaPortalJs, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(Sha256De(smj2), ShaServidorMjs, StringComparison.OrdinalIgnoreCase);
-                }
-                catch { archivosBien = false; }
-                if (archivosBien && nueva.Length > 0) { nueva = VersionPortalEsperada; break; }
+                string pjs2 = Path.Combine(carpeta, "portal.js");
+                string smj2 = Path.Combine(carpeta, "servidor.mjs");
+                archivosBien = File.Exists(pjs2) && File.Exists(smj2)
+                    && string.Equals(Sha256De(pjs2), ShaPortalJs, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Sha256De(smj2), ShaServidorMjs, StringComparison.OrdinalIgnoreCase);
             }
-            if (nueva == VersionPortalEsperada) return TextoDelPortal(false, false, "", true, nueva, false);
+            catch { archivosBien = false; }
 
-            // No quedo: se devuelve todo a como estaba y se arranca otra vez.
+            // /api/motor solo informa: si contesta con version, se apunta; si da 401, 404, se
+            // queda callado o tarda, NO es un fallo y no revierte nada.
+            string nueva = "";
+            for (int i = 0; i < 10; i++)
+            {
+                System.Threading.Thread.Sleep(700);
+                try { nueva = VersionDelPortalLocal(); } catch { }
+                if (nueva.Length > 0) break;
+            }
+
+            if (archivosBien)
+            {
+                string linea = "portal actualizado: " + VersionPortalEsperada
+                    + " (confirmado por los archivos en disco"
+                    + (nueva.Length > 0 ? "; /api/motor dice " + nueva : "; /api/motor no dio version, no hace falta") + ")";
+                return linea;
+            }
+
+            // No quedo: los archivos en disco no son los buenos. Se devuelve todo a como estaba
+            // y se arranca otra vez. Esto solo pasa si la escritura fallo, no porque el portal
+            // no conteste.
             try
             {
                 string b1 = Path.Combine(carpeta, "portal.js.bak");
@@ -356,7 +370,7 @@ namespace Visor
             MatarNodeDelPortal();
             System.Threading.Thread.Sleep(1200);
             ArrancarElPortal();
-            return TextoDelPortal(false, false, "el portal no dijo la " + VersionPortalEsperada + " despues de reiniciar (dijo \"" + (nueva.Length > 0 ? nueva : "nada") + "\")", false, nueva, true);
+            return TextoDelPortal(false, false, "los archivos en disco no quedaron con el sha256 bueno despues de escribirlos", false, nueva, true);
         }
     }
 }
