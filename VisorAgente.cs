@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.9")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.9")]
+[assembly: System.Reflection.AssemblyVersion("2.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.7.0")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2631,7 +2631,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         return;
                     }
                     AnotarConsola("BUCLE no pudo: " + resBucle + "; sigo con el respaldo (plan del portal y reglas)");
-                    if (id != "local") Paso(id, 0, 1, "el modelo local no pudo (" + Corto(resBucle) + "): sigo con el respaldo de plan y reglas", "error", false, null);
+                    // Si lo que fallo fue la captura, no es un fallo de la orden: es que este
+                    // proceso no puede leer el escritorio. Se dice como aviso y se sigue con el
+                    // plan del portal, en vez de marcarla en rojo.
+                    bool falloCaptura = resBucle.StartsWith("no pude capturar la pantalla");
+                    if (id != "local") Paso(id, 0, 1,
+                        falloCaptura
+                            ? ("no pude capturar la pantalla (" + Corto(resBucle) + "): este proceso no puede leer el escritorio. Sigo con el plan.")
+                            : ("el modelo local no pudo (" + Corto(resBucle) + "): sigo con el respaldo de plan y reglas"),
+                        falloCaptura ? "aviso" : "error", false, null);
                     else AnotarConsola("RESPALDO " + Corto(resBucle));
 
                     // Primero el modelo: elige entre los verbos que existen. Si no puede, o
@@ -2672,8 +2680,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     catch (Exception e) { res = "me detuve: " + Corto(e.Message); }
                     if (id != "local")
                     {
-                        string b64o;
-                        byte[] jf = Foto(out b64o);
+                        string b64o = "";
+                        byte[] jf = null;
+                        // La foto es un extra: si no se puede capturar, la orden sigue y se dice.
+                        try { jf = Foto(out b64o); }
+                        catch (Exception eFoto)
+                        {
+                            AnotarConsola("no pude capturar la pantalla para la orden " + id + ": " + Corto(eFoto.Message));
+                            try { AnotarRemoto("orden " + id + ": no pude capturar la pantalla (" + Corto(eFoto.Message) + "); sigo sin foto"); } catch { }
+                        }
                         if (jf != null) Subir(id, 2, jf);
                         Paso(id, 1, 2, res, cumplido ? "ok" : "error", false, jf != null ? id + ":2" : null);
                         Paso(id, 2, 2, cumplido ? "Listo" : "Me detuve", cumplido ? "ok" : "error", true, jf != null ? id + ":2" : null);
