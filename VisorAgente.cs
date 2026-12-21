@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.6")]
+[assembly: System.Reflection.AssemblyVersion("2.6.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2136,6 +2136,10 @@ namespace Visor
         static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool CloseHandle(IntPtr h);
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr GetThreadDesktop(uint idHilo);
+        [DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr h, int indice);
         [DllImport("user32.dll")]
@@ -5332,9 +5336,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 int volvio = MoverEntrada(antes.X, antes.Y);
                 linea += " (lo devolvi a " + antes.X + "," + antes.Y + " codigo=" + volvio + ")";
             }
-            // La prueba a fondo (BlockInput, integridad del frente, ventana propia y escritorio
-            // de entrada) va aparte para no cortar la linea de siempre en el portal.
-            if (!cayo) linea += " | " + InformarDiagnosticoProfundo();
+            // La prueba a fondo NO corre al arrancar: atar un hilo al escritorio de entrada y
+            // soltarlo mal tumbo el agente en su maquina (2.6.6). Se pide desde el portal o
+            // desde la bandeja, y aqui solo se dice que existe.
             return linea;
         }
 
@@ -5541,8 +5545,34 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return d;
         }
 
-        // Lo que separa BlockInput, UIPI y un gancho, en una pasada y en una sola linea.
+        // TODO el diagnostico corre en un hilo propio, y ese hilo se devuelve a su escritorio
+        // antes de terminar. En la 2.6.6 esto corria en el hilo del agente: se ataba al
+        // escritorio de entrada y se cerraba su handle sin devolverlo, y a partir de ahi
+        // cualquier llamada de user32 de ese hilo tumbaba el proceso sin excepcion. Fue lo que
+        // dejo al Visor sin latir a los cuatro segundos de arrancar.
         internal static string DiagnosticoProfundoDeEntrada()
+        {
+            Rectangle propia = new Rectangle(0, 0, 0, 0);
+            bool hayPropia = false;
+            try
+            {
+                if (W != null && !W.IsDisposed) { propia = W.Bounds; hayPropia = true; }
+            }
+            catch { }
+            string resultado = "";
+            Thread h = new Thread(delegate()
+            {
+                try { resultado = DiagnosticoProfundoEnEsteHilo(propia, hayPropia); }
+                catch (Exception e) { resultado = "excepcion(" + Corto(e.Message) + ")"; }
+            });
+            h.IsBackground = true;
+            try { h.SetApartmentState(ApartmentState.MTA); } catch { }
+            h.Start();
+            if (!h.Join(15000)) return "no termino en 15 s";
+            return resultado;
+        }
+
+        static string DiagnosticoProfundoEnEsteHilo(Rectangle propia, bool hayPropia)
         {
             StringBuilder sb = new StringBuilder();
             // 1) La ventana al frente y de quien es, con su nivel de integridad.
@@ -5552,15 +5582,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 uint pid = 0;
                 string proc = "?";
                 if (fg != IntPtr.Zero) { try { GetWindowThreadProcessId(fg, out pid); proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { } }
-                string titulo = "";
-                try { titulo = AutomationElement.FromHandle(fg).Current.Name; } catch { }
-                if (titulo.Length > 40) titulo = titulo.Substring(0, 40);
-                sb.Append("frente=").Append(proc).Append("(\"").Append(titulo).Append("\") integridad=")
+                sb.Append("frente=").Append(proc).Append(" integridad=")
                   .Append(pid != 0 ? NivelDeIntegridad((int)pid) : "?");
             }
             catch { sb.Append("frente=?"); }
-            // 2) BlockInput: si estaba activo y se suelta, se mueve?
             POINT antes; bool hayAntes = GetCursorPos(out antes);
+            // 2) BlockInput: si estaba activo y se suelta, se mueve?
             try
             {
                 Marshal.GetLastWin32Error();
@@ -5569,40 +5596,36 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.Append(" blockinput_off=").Append(ok ? "si" : ("no(" + e + ")"));
                 if (ok && hayAntes)
                 {
-                    int x = antes.X + 40, y = antes.Y + 0;
-                    bool movido = SetCursorPos(x, y);
+                    int x = antes.X + 40, y = antes.Y;
+                    SetCursorPos(x, y);
                     Thread.Sleep(150);
                     POINT q; bool hq = GetCursorPos(out q);
-                    bool llego = hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2;
-                    sb.Append(" tras_blockinput=").Append(llego ? "si" : "no");
+                    sb.Append(" tras_blockinput=").Append((hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2) ? "si" : "no");
                     try { SetCursorPos(antes.X, antes.Y); } catch { }
                 }
             }
-            catch (Exception e1) { sb.Append(" blockinput_off=excepcion(").Append(Corto(e1.Message)).Append(")"); }
+            catch (Exception e1) { sb.Append(" blockinput_off=excepcion(" + Corto(e1.Message) + ")"); }
             // 3) Inyectar contra la ventana propia: no depende de UIPI.
             try
             {
-                IntPtr propia = (W != null && !W.IsDisposed) ? W.Handle : IntPtr.Zero;
-                if (propia != IntPtr.Zero)
+                if (hayPropia)
                 {
-                    Rectangle r; bool hayR = false;
-                    try { r = W.Bounds; hayR = true; } catch { r = new Rectangle(0, 0, 0, 0); }
-                    if (hayR)
-                    {
-                        int cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2;
-                        SetCursorPos(cx, cy);
-                        Thread.Sleep(150);
-                        POINT q; bool hq = GetCursorPos(out q);
-                        sb.Append(" en_ventana_propia=").Append((hq && Math.Abs(q.X - cx) <= 2 && Math.Abs(q.Y - cy) <= 2) ? "si" : "no");
-                    }
+                    int cx = propia.Left + propia.Width / 2, cy = propia.Top + propia.Height / 2;
+                    SetCursorPos(cx, cy);
+                    Thread.Sleep(150);
+                    POINT q; bool hq = GetCursorPos(out q);
+                    sb.Append(" en_ventana_propia=").Append((hq && Math.Abs(q.X - cx) <= 2 && Math.Abs(q.Y - cy) <= 2) ? "si" : "no");
                 }
                 else sb.Append(" en_ventana_propia=sin_ventana");
             }
             catch { sb.Append(" en_ventana_propia=excepcion"); }
-            // 4) Con el escritorio de entrada abierto y atado a este hilo.
+            // 4) Atar ESTE hilo (no el del agente) al escritorio de entrada y devolverlo despues.
+            IntPtr original = IntPtr.Zero;
+            IntPtr entrada = IntPtr.Zero;
             try
             {
-                IntPtr entrada = OpenInputDesktop(0, false, 0x0001);
+                original = GetThreadDesktop(GetCurrentThreadId());
+                entrada = OpenInputDesktop(0, false, 0x0001);
                 if (entrada == IntPtr.Zero) sb.Append(" setthreaddesktop=sin_escritorio(" + Marshal.GetLastWin32Error() + ")");
                 else
                 {
@@ -5619,10 +5642,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         sb.Append(" setthreaddesktop=si movio=").Append((hq && Math.Abs(q.X - x) <= 2 && Math.Abs(q.Y - y) <= 2) ? "si" : "no")
                           .Append(" setcursorpos=").Append(puso ? "si" : "no");
                     }
-                    CloseDesktop(entrada);
                 }
             }
             catch (Exception e4) { sb.Append(" setthreaddesktop=excepcion(" + Corto(e4.Message) + ")"); }
+            finally
+            {
+                // Devolver el hilo a SU escritorio antes de cerrar el de entrada: cerrar el
+                // escritorio estando atado a el deja el hilo con un handle muerto, y eso mata
+                // el proceso en la siguiente llamada de user32.
+                if (original != IntPtr.Zero) { try { SetThreadDesktop(original); } catch { } }
+                if (entrada != IntPtr.Zero) { try { CloseDesktop(entrada); } catch { } }
+            }
             if (hayAntes) { try { SetCursorPos(antes.X, antes.Y); } catch { } }
             return sb.ToString();
         }
