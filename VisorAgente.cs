@@ -7148,47 +7148,49 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             int build = Build();
             int marco = -1, acrilico = -1, esquinas = -1, oscuro = -1;
-            try
+            // El marco extendido a toda la ventana (margenes -1) mas mica/acrilico es lo que
+            // lavaba la ventana en Windows 11: el material se dibuja encima del contenido y el
+            // texto desaparece. Se deja de usar a proposito. El vidrio lo pinta el programa.
+            bool usarMaterialDelSistema = false;
+            if (usarMaterialDelSistema)
             {
-                MARGINS m = new MARGINS();
-                m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
-                marco = DwmExtendFrameIntoClientArea(h, ref m);
+                try
+                {
+                    MARGINS m = new MARGINS();
+                    m.Left = -1; m.Right = -1; m.Top = -1; m.Bottom = -1;
+                    marco = DwmExtendFrameIntoClientArea(h, ref m);
+                }
+                catch { }
             }
-            catch { }
             try
             {
                 int v = Ventana.TemaClaro ? 0 : 1;   // DWMWA_USE_IMMERSIVE_DARK_MODE
                 oscuro = DwmSetWindowAttribute(h, 20, ref v, sizeof(int));
             }
             catch { }
-            try
+            if (usarMaterialDelSistema)
             {
-                // Mica primero: es el material que Windows usa justo para esto, dejar intuir el
-                // fondo sin comerse el texto. Si el sistema no lo acepta, se prueba acrilico.
-                int v = 2;                           // DWMSBT_MAINWINDOW (mica)
-                acrilico = DwmSetWindowAttribute(h, 38, ref v, sizeof(int));
-                if (acrilico != 0)
+                try
                 {
-                    int v2 = 3;                      // DWMSBT_TRANSIENTWINDOW (acrilico)
-                    acrilico = DwmSetWindowAttribute(h, 38, ref v2, sizeof(int));
+                    int v = 2;                           // DWMSBT_MAINWINDOW (mica)
+                    acrilico = DwmSetWindowAttribute(h, 38, ref v, sizeof(int));
+                    if (acrilico != 0)
+                    {
+                        int v2 = 3;                      // DWMSBT_TRANSIENTWINDOW (acrilico)
+                        acrilico = DwmSetWindowAttribute(h, 38, ref v2, sizeof(int));
+                    }
                 }
+                catch { }
             }
-            catch { }
             try
             {
                 int v = 2;                           // DWMWCP_ROUND
                 esquinas = DwmSetWindowAttribute(h, 33, ref v, sizeof(int));
             }
             catch { }
-            // Con el marco extendido y el material aceptado, el vidrio es el del sistema.
-            bool ok = (marco == 0 && acrilico == 0);
-            string via = "sistema";
-            // En Windows 10 el atributo 38 no existe: ahi queda el acrilico viejo (accents).
-            if (!ok)
-            {
-                ok = Overlay.Acrilico(h, Ventana.TemaClaro);
-                via = ok ? "accent" : "ninguno";
-            }
+            // El material del sistema queda apagado: el marco lo pinta la ventana.
+            bool ok = false;
+            string via = usarMaterialDelSistema ? "sistema" : "propio";
             Activo = ok;
             Diagnostico = "build=" + build + " marco=" + marco + " acrilico=" + acrilico + " esquinas=" + esquinas + " oscuro=" + oscuro + " via=" + via + " vidrio=" + (Activo ? "1" : "0");
             return Activo;
@@ -7260,7 +7262,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // solido. Con vidrio el fondo va en negro, que es el color que el compositor
             // toma como "aqui no pinte nada": por ahi se ve el material de atras.
             try { IntPtr h = Handle; } catch { }
-            if (Vidrio.Activo) BackColor = Color.Black;
+            // Aqui estaba "if (Vidrio.Activo) BackColor = Color.Black", el truco clasico del
+            // vidrio de WinForms: fondo negro y que el material se vea por detras. Con el marco
+            // extendido a TODA la ventana y mica del sistema, el material se dibuja encima y
+            // deja la ventana lavada: en su PC (18:03) el texto y hasta el boton azul
+            // desaparecieron. En el runner de CI no hay mica, por eso ahi se veia bien. Ya no
+            // se usa el material del sistema: el marco se pinta aqui y se ve igual en todas
+            // las maquinas.
             PonerBandeja();
             // Minimizar manda a la bandeja: la ventana se esconde y queda el icono.
             Resize += new EventHandler(delegate(object o, EventArgs ev)
@@ -7272,7 +7280,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             titulo.Text = "VISOR";
             titulo.Font = new Font("Segoe UI Semibold", 15f);
             titulo.BackColor = Color.Transparent;
-            titulo.ForeColor = TemaClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
+            titulo.ForeColor = ColorDeTexto(ColorDeTarjeta(), 7.0);
             titulo.Location = new Point(42, 58);
             titulo.Size = new Size(300, 28);
             Controls.Add(titulo);
@@ -7280,7 +7288,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Label sub = new Label();
             sub.Text = "agente de vision y accion";
             sub.BackColor = Color.Transparent;
-            sub.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
+            sub.ForeColor = ColorDeTexto(ColorDeTarjeta(), 4.5);
             sub.Location = new Point(44, 86);
             sub.Size = new Size(320, 18);
             Controls.Add(sub);
@@ -7288,7 +7296,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             linea = new Label();
             linea.Text = "iniciando";
             linea.BackColor = Color.Transparent;
-            linea.ForeColor = TemaClaro ? Color.FromArgb(40, 50, 68) : Color.FromArgb(220, 230, 245);
+            linea.ForeColor = ColorDeTexto(ColorDeTarjeta(), 7.0);
             linea.Location = new Point(44, 116);
             linea.Size = new Size(380, 20);
             Controls.Add(linea);
@@ -7297,7 +7305,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sesion.Text = "";
             sesion.Font = new Font("Segoe UI", 8f);
             sesion.BackColor = Color.Transparent;
-            sesion.ForeColor = TemaClaro ? Color.FromArgb(150, 80, 14) : Color.FromArgb(255, 180, 120);
+            sesion.ForeColor = ColorDeTexto(ColorDeTarjeta(), 4.5);
             sesion.Location = new Point(44, 156);
             sesion.Size = new Size(380, 18);
             Controls.Add(sesion);
@@ -7305,7 +7313,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             detalle = new Label();
             detalle.Text = "";
             detalle.BackColor = Color.Transparent;
-            detalle.ForeColor = TemaClaro ? Color.FromArgb(84, 96, 116) : Color.FromArgb(126, 144, 172);
+            detalle.ForeColor = ColorDeTexto(ColorDeTarjeta(), 4.5);
             detalle.Location = new Point(44, 136);
             detalle.Size = new Size(380, 18);
             Controls.Add(detalle);
@@ -7373,6 +7381,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             boton.FlatAppearance.MouseDownBackColor = Color.FromArgb(34, 76, 186);
             boton.Click += new EventHandler(Pulsar);
             Controls.Add(boton);
+
+            // Una sola vez, 4 s despues de abrir: se mide la ventana en la pantalla de verdad y
+            // se manda al registro. Asi el proximo "se ve mal" trae numeros de SU maquina, no
+            // del render del runner, que no tiene el mismo Windows ni el mismo escritorio.
+            System.Windows.Forms.Timer medir = new System.Windows.Forms.Timer();
+            medir.Interval = 4000;
+            medir.Tick += new EventHandler(delegate(object o, EventArgs ev)
+            {
+                try { medir.Stop(); medir.Dispose(); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object x) { MedirDeVerdad(); }); } catch { }
+            });
+            medir.Start();
 
             Button cerrar = new Button();
             cerrar.Text = "Salir";
@@ -7610,51 +7630,147 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (GraphicsPath p = Overlay.Redondo(new Rectangle(0, 0, Width, Height), 18))
             {
-                // Con vidrio, el material del sistema queda detras y encima va una superficie
-                // estable del color del tema, con un margen para que el vidrio asome en el
-                // borde. Sin esa capa el texto queda encima de lo que haya detras y no hay
-                // contraste que aguante: se probo y la ventana se leia como una mancha.
-                // En WinForms la capa no puede ser translucida de verdad (lo que el programa
-                // pinta se compone opaco), asi que es una superficie solida con el vidrio
-                // alrededor, que es como lo hacen las propias ventanas de Windows.
-                if (Vidrio.Activo)
+                // Marco de vidrio pintado por el programa: 24 px por los lados y 46 arriba,
+                // donde viven la X, el minimizar y el tema. Encima, la tarjeta del contenido.
+                // Es opaco y sale igual en cualquier maquina: el material del sistema (mica y
+                // acrilico) se comia el texto en Windows 11, y en el runner no existe, asi que
+                // el CI daba verde con una ventana que en su PC no se leia.
+                Color marco = TemaClaro ? Color.FromArgb(228, 234, 243) : Color.FromArgb(26, 32, 45);
+                Color marcoAbajo = TemaClaro ? Color.FromArgb(214, 222, 234) : Color.FromArgb(18, 23, 34);
+                using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), marco, marcoAbajo, LinearGradientMode.Vertical))
                 {
-                    // El vidrio va de MARCO: 24 px por los lados y 40 arriba, donde viven la X,
-                    // el minimizar y el tema. Encima, una tarjeta redondeada con su sombra.
-                    // Con 8 px el vidrio no se leia como vidrio, se leia como una caja con un
-                    // borde raro; con marco y tarjeta se ve la jerarquia: material alrededor,
-                    // contenido encima.
-                    Rectangle tarjeta = new Rectangle(24, 46, Width - 48, Height - 70);
-                    // Sombra: tres anillos hacia afuera, cada uno mas claro. Es opaca porque en
-                    // esta ventana no hay transparencia por pixel; se lee como sombra igual.
-                    Color[] anillos = TemaClaro
-                        ? new Color[] { Color.FromArgb(150, 158, 172), Color.FromArgb(184, 190, 202), Color.FromArgb(216, 220, 229) }
-                        : new Color[] { Color.FromArgb(4, 6, 10), Color.FromArgb(10, 13, 19), Color.FromArgb(17, 21, 29) };
-                    for (int i = anillos.Length; i >= 1; i--)
-                    {
-                        Rectangle r = new Rectangle(tarjeta.X - i * 2, tarjeta.Y - i * 2, tarjeta.Width + i * 4, tarjeta.Height + i * 4);
-                        using (GraphicsPath pa = Overlay.Redondo(r, 16 + i * 2))
-                        using (SolidBrush sb = new SolidBrush(anillos[i - 1])) g.FillPath(sb, pa);
-                    }
-                    using (GraphicsPath pi = Overlay.Redondo(tarjeta, 16))
-                    {
-                        using (SolidBrush relleno = new SolidBrush(TemaClaro ? Color.FromArgb(247, 248, 252) : Color.FromArgb(28, 34, 46)))
-                            g.FillPath(relleno, pi);
-                        using (Pen bordeTarjeta = new Pen(TemaClaro ? Color.FromArgb(228, 232, 240) : Color.FromArgb(48, 56, 72), 1f)) g.DrawPath(bordeTarjeta, pi);
-                    }
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+                    g.Restore(st);
                 }
-                if (!Vidrio.Activo)
+                Rectangle tarjeta = new Rectangle(24, 46, Width - 48, Height - 70);
+                // Sombra: tres anillos hacia afuera, cada uno mas claro.
+                Color[] anillos = TemaClaro
+                    ? new Color[] { Color.FromArgb(150, 158, 172), Color.FromArgb(184, 190, 202), Color.FromArgb(216, 220, 229) }
+                    : new Color[] { Color.FromArgb(4, 6, 10), Color.FromArgb(10, 13, 19), Color.FromArgb(17, 21, 29) };
+                for (int i = anillos.Length; i >= 1; i--)
                 {
-                    using (LinearGradientBrush br = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Color.FromArgb(34, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
-                    {
-                        GraphicsState st = g.Save();
-                        g.SetClip(p);
-                        g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
-                        g.Restore(st);
-                    }
+                    Rectangle r = new Rectangle(tarjeta.X - i * 2, tarjeta.Y - i * 2, tarjeta.Width + i * 4, tarjeta.Height + i * 4);
+                    using (GraphicsPath pa = Overlay.Redondo(r, 16 + i * 2))
+                    using (SolidBrush sb = new SolidBrush(anillos[i - 1])) g.FillPath(sb, pa);
                 }
-                using (Pen borde = new Pen(Color.FromArgb(Vidrio.Activo ? 96 : 70, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                using (GraphicsPath pi = Overlay.Redondo(tarjeta, 16))
+                {
+                    using (SolidBrush relleno = new SolidBrush(ColorDeTarjeta()))
+                        g.FillPath(relleno, pi);
+                    using (Pen bordeTarjeta = new Pen(TemaClaro ? Color.FromArgb(226, 231, 239) : Color.FromArgb(48, 56, 72), 1f)) g.DrawPath(bordeTarjeta, pi);
+                }
+                using (Pen borde = new Pen(Color.FromArgb(90, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
+        }
+
+        // El color de la tarjeta, en un solo lugar. El texto NO se elige por la bandera del
+        // tema sino por el brillo de este color: asi el texto y el fondo no pueden salir de
+        // fuentes distintas y dejar la ventana en blanco sobre blanco.
+        internal static Color ColorDeTarjeta()
+        {
+            return TemaClaro ? Color.FromArgb(247, 248, 252) : Color.FromArgb(28, 34, 46);
+        }
+
+        internal static double Brillo(Color c)
+        {
+            double r = c.R / 255.0, gg = c.G / 255.0, b = c.B / 255.0;
+            r = r <= 0.04045 ? r / 12.92 : Math.Pow((r + 0.055) / 1.055, 2.4);
+            gg = gg <= 0.04045 ? gg / 12.92 : Math.Pow((gg + 0.055) / 1.055, 2.4);
+            b = b <= 0.04045 ? b / 12.92 : Math.Pow((b + 0.055) / 1.055, 2.4);
+            return 0.2126 * r + 0.7152 * gg + 0.0722 * b;
+        }
+
+        internal static double Contraste(Color a, Color b)
+        {
+            double la = Brillo(a), lb = Brillo(b);
+            double hi = Math.Max(la, lb), lo = Math.Min(la, lb);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+
+        // Texto que se lee sobre la tarjeta que de verdad se pinta. Si la tarjeta es clara, el
+        // texto va oscuro; si es oscura, va claro. Y si el color elegido no llega a 4.5, se
+        // oscurece o se aclara hasta que llegue: nunca se publica texto que no se lea.
+        internal static Color ColorDeTexto(Color fondo, double minimo)
+        {
+            bool fondoClaro = Brillo(fondo) > 0.35;
+            Color c = fondoClaro ? Color.FromArgb(26, 34, 48) : Color.FromArgb(234, 240, 250);
+            for (int i = 0; i < 12 && Contraste(c, fondo) < minimo; i++)
+            {
+                c = fondoClaro
+                    ? Color.FromArgb(Math.Max(0, c.R - 12), Math.Max(0, c.G - 12), Math.Max(0, c.B - 12))
+                    : Color.FromArgb(Math.Min(255, c.R + 12), Math.Min(255, c.G + 12), Math.Min(255, c.B + 12));
+            }
+            return c;
+        }
+
+        // Mide lo que de verdad se ve en la pantalla de esta maquina: saca el rectangulo de la
+        // ventana, busca el color dominante del fondo y el pixel mas oscuro (o mas claro) de la
+        // zona del texto, y saca el contraste. Si el escritorio no deja capturar (runner de CI,
+        // sesion bloqueada) lo dice en vez de inventar un numero.
+        internal void MedirDeVerdad()
+        {
+            try
+            {
+                Rectangle r = Bounds;
+                if (r.Width < 100 || r.Height < 100) { Programa.AnotarRemoto("VENTANA real: la ventana mide " + r.Width + "x" + r.Height + ", no la puedo medir"); return; }
+                using (Bitmap b = new Bitmap(r.Width, r.Height))
+                {
+                    using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                    double ct = ContrasteDeZona(b, new Rectangle(44, 54, 300, 34));
+                    double ce = ContrasteDeZona(b, new Rectangle(44, 112, 380, 26));
+                    double cd = ContrasteDeZona(b, new Rectangle(44, 132, 380, 24));
+                    double cb = ContrasteDeZona(b, new Rectangle(46, 202, 116, 30));
+                    double cm = ContrasteDeZona(b, new Rectangle(6, 52, 10, 40));
+                    string linea = "VENTANA real: tema=" + (TemaClaro ? "claro" : "oscuro")
+                        + " tam=" + r.Width + "x" + r.Height
+                        + " vidrio=" + (Vidrio.Activo ? "sistema" : "propio")
+                        + " titulo=" + ct.ToString("0.00") + " estado=" + ce.ToString("0.00")
+                        + " detalle=" + cd.ToString("0.00") + " boton=" + cb.ToString("0.00")
+                        + " marco=" + cm.ToString("0.00")
+                        + (ct < 4.5 || ce < 4.5 || cd < 4.5 ? "  OJO: hay texto por debajo de 4.5" : "  todo el texto se lee");
+                    Programa.AnotarRemoto(linea);
+                    Programa.Anotar(linea);
+                    try { b.Save(Path.Combine(Programa.Carpeta, "ventana-real.jpg"), System.Drawing.Imaging.ImageFormat.Jpeg); } catch { }
+                }
+            }
+            catch (Exception e)
+            {
+                Programa.AnotarRemoto("VENTANA real: no pude medir la pantalla (" + e.Message + "); en el runner de CI no hay escritorio");
+            }
+        }
+
+        // Contraste entre el fondo dominante de la zona y el pixel que mas se separa de el.
+        static double ContrasteDeZona(Bitmap b, Rectangle z)
+        {
+            try
+            {
+                if (z.Right > b.Width) z.Width = b.Width - z.X;
+                if (z.Bottom > b.Height) z.Height = b.Height - z.Y;
+                if (z.Width <= 0 || z.Height <= 0) return 0;
+                Dictionary<int, int> cuenta = new Dictionary<int, int>();
+                int mejor = 0, mejorN = 0;
+                for (int y = z.Y; y < z.Bottom; y++)
+                    for (int x = z.X; x < z.Right; x++)
+                    {
+                        Color c = b.GetPixel(x, y);
+                        int k = (c.R << 16) | (c.G << 8) | c.B;
+                        int n = cuenta.ContainsKey(k) ? cuenta[k] + 1 : 1;
+                        cuenta[k] = n;
+                        if (n > mejorN) { mejorN = n; mejor = k; }
+                    }
+                Color fondo = Color.FromArgb((mejor >> 16) & 255, (mejor >> 8) & 255, mejor & 255);
+                double peor = 1.0;
+                foreach (int k in cuenta.Keys)
+                {
+                    Color c = Color.FromArgb((k >> 16) & 255, (k >> 8) & 255, k & 255);
+                    double v = Contraste(c, fondo);
+                    if (v > peor) peor = v;
+                }
+                return peor;
+            }
+            catch { return 0; }
         }
 
         bool pantallaOk = true;
@@ -7686,7 +7802,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else
             {
-                sesion.ForeColor = Color.FromArgb(120, 200, 150);
+                // El verde claro sobre la tarjeta clara daba contraste 1.8: no se leia.
+                sesion.ForeColor = ColorDeTexto(ColorDeTarjeta(), 4.5);
                 sesion.Text = "pantalla disponible";
             }
         }

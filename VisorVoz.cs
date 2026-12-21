@@ -834,9 +834,14 @@ namespace Visor
             // El modo escucha arranca prendido: el aviso tiene que decir "esperando", no "en linea".
             CerrarVentana();
             EscuchaSiempre = true;
+            // El runner no tiene microfono, y ahora el aviso dice la verdad cuando no hay motor:
+            // para probar el arranque del modo escucha se hace de cuenta que el motor si abrio.
+            bool vozAntesArranque = VozActiva;
+            VozActiva = true;
             bool arrancaEscuchando = escuchaDeFabrica && EstadoDeEscucha().StartsWith("esperando");
             sb.AppendLine((arrancaEscuchando ? "ok   " : "FALLO") + "  el modo escucha arranca prendido y el aviso dice " + EstadoDeEscucha());
             if (!arrancaEscuchando) fallos++;
+            VozActiva = vozAntesArranque;
 
             // La orden del portal deja la palabra vigente y la cambia, y en los dos casos la
             // ultima linea del paso dice "palabra: <la que quedo>".
