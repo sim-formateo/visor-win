@@ -600,6 +600,11 @@ namespace Visor
             return orden;
         }
 
+        // La misma funcion que usa el gancho, declarada aqui para poder leerla desde el camino
+        // de la decision (la del gancho vive dentro de su clase y no se ve desde fuera).
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int vKey);
+
         // Las tres teclas del atajo, leidas del sistema en este momento.
         internal static bool TeclasDelAtajoApretadas()
         {
