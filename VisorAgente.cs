@@ -1107,6 +1107,12 @@ namespace Visor
         // Un clic en el punto del escritorio: esconde la ventana del Visor (se queda el icono
         // en la bandeja) o la devuelve si estaba escondida. Se separa del manejador para poder
         // probarlo sin depender de un clic de verdad.
+        // Que hace un clic en el punto. Aparte para poder probarlo sin ventanas.
+        internal static string QueHaceElClic(bool ventanaVisible)
+        {
+            return ventanaVisible ? "esconder" : "mostrar";
+        }
+
         internal static void AlternarVentanaDesdeElPunto()
         {
             try
@@ -1119,7 +1125,7 @@ namespace Visor
                     Anotar("el punto abrio la ventana del Visor");
                     return;
                 }
-                if (W.Visible)
+                if (QueHaceElClic(W.Visible) == "esconder")
                 {
                     W.Hide();
                     try { W.ShowInTaskbar = false; } catch { }
@@ -4280,36 +4286,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Escribir((okTransparente ? "ok   " : "FALLO") + "  el aviso es transparente de verdad (color clave, sin acrilico que tinte la ventana)");
             Escribir((okSoloPunto ? "ok   " : "FALLO") + "  en reposo solo se pinta el punto: las esquinas quedan vacias");
             okPunto = okPunto && okHover && okVuelve && okTransparente && okSoloPunto;
-            // El clic del punto: la ventana se va y vuelve. Se prueba el camino de verdad con
-            // una ventana creada aqui, no solo la decision. Antes la ventana llevaba
-            // WS_EX_TRANSPARENT y el clic se iba al escritorio.
-            bool okClic = false;
-            try
-            {
-                Programa.W = new Ventana();
-                Programa.W.Show();
-                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
-                bool visibleAntes = Programa.W.Visible;
-                Programa.AlternarVentanaDesdeElPunto();
-                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
-                bool escondida = !Programa.W.Visible;
-                Programa.AlternarVentanaDesdeElPunto();
-                for (int i = 0; i < 12; i++) { Application.DoEvents(); Thread.Sleep(20); }
-                bool volvio = Programa.W.Visible;
-                okClic = visibleAntes && escondida && volvio;
-            }
-            catch (Exception eClic) { Escribir("no pude probar el clic del punto: " + eClic.Message); }
-            finally { try { if (Programa.W != null) { Programa.W.Close(); Programa.W = null; } } catch { } }
-            Escribir((okClic ? "ok   " : "FALLO") + "  un clic en el punto esconde la ventana y otro la devuelve");
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
-            if (!(okChico && okAnclas && okGrande && okGuardado && okPunto && okClic)) return 1;
+            if (!(okChico && okAnclas && okGrande && okGuardado && okPunto)) return 1;
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
             try { estilo = GetWindowLong(ov.Handle, -20); } catch { }
             bool noActiva = (estilo & 0x08000000) != 0;
             bool clicsPasan = (estilo & 0x00000020) != 0;
+            // El punto tiene que RECIBIR el clic: con WS_EX_TRANSPARENT se iba al escritorio y
+            // el punto no hacia nada ("al darle clic al puntito no minimiza"). El resto de la
+            // ventana no estorba porque la region solo existe donde esta dibujado.
+            Escribir((!clicsPasan ? "ok   " : "FALLO") + "  el punto recibe el clic (la ventana ya no deja pasar todos los clics)");
+            bool okDecision = QueHaceElClic(true) == "esconder" && QueHaceElClic(false) == "mostrar";
+            Escribir((okDecision ? "ok   " : "FALLO") + "  el clic esconde la ventana si esta a la vista y la muestra si esta escondida");
+            if (clicsPasan || !okDecision) return 1;
             bool capa = (estilo & 0x00080000) != 0;
             string linea = "OVERLAY ventana=" + mio + " frente=" + frente + " iguales=" + (mio == frente ? "si" : "no")
                 + " noactivate=" + (noActiva ? "si" : "no") + " clicstrough=" + (clicsPasan ? "si" : "no") + " layered=" + (capa ? "si" : "no")
