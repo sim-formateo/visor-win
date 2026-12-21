@@ -555,33 +555,45 @@ namespace Visor
             try
             {
                 if (e == null || e.Result == null) return;
-                string texto = e.Result.Text;
-                double conf = e.Result.Confidence;
-                bool esDespierto = e.Result.Grammar != null && e.Result.Grammar.Name == "despierto";
-                // Compuerta de ruido: si mientras se dijo la frase no hubo nivel, no es una
-                // orden. Queda en el registro y NO se manda al modelo.
-                double pico = PicoUltimos(2500);
-                if (!PasaNivel(pico))
-                {
-                    string sinNivel = "VOZ sin nivel \"" + texto + "\" pico=" + pico.ToString("0.00") + " conf=" + conf.ToString("0.00") + " -> no se manda";
-                    EscribirVoz(sinNivel);
-                    AnotarRemoto(sinNivel);
-                    return;
-                }
-                string motivo = "";
-                bool ambiente = false;
-                string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, esDespierto, out motivo, out ambiente);
-                string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
-                    + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
-                PrimeraFraseEscucha = false;
-                EscribirVoz(linea);
-                // Tambien al portal: esta linea es la que dice si la frase se oyo y que se hizo
-                // con ella. Sin ella, el siguiente diagnostico vuelve a ser a ciegas.
-                AnotarRemoto("VOZ " + linea);
-                if (orden.Length == 0) return;
-                EjecutarOrdenVoz(orden, ambiente, conf);
+                AtenderFrase(e.Result.Text, e.Result.Confidence, PicoUltimos(2500));
             }
             catch (Exception ex) { Anotar("voz: fallo al atender lo reconocido: " + ex.Message); }
+        }
+
+        // Toda la decision y la ejecucion de una frase, en una sola funcion: la llama el evento
+        // del motor y la llama la prueba con el boton apretado. Asi lo que se prueba es el mismo
+        // camino que usa el, no una copia.
+        internal static bool SinEjecutar = false;   // la prueba no ejecuta acciones de verdad
+
+        internal static string AtenderFrase(string texto, double conf, double pico)
+        {
+            string motivo = "";
+            bool ambiente = false;
+            // Compuerta de ruido: si mientras se dijo la frase no hubo nivel, no es una orden.
+            // Queda en el registro y NO se manda al modelo.
+            if (!PasaNivel(pico))
+            {
+                string sinNivel = "VOZ sin nivel \"" + texto + "\" pico=" + pico.ToString("0.00") + " conf=" + conf.ToString("0.00") + " -> no se manda";
+                EscribirVoz(sinNivel);
+                AnotarRemoto(sinNivel);
+                return "";
+            }
+            string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, false, out motivo, out ambiente);
+            string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
+                + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+            PrimeraFraseEscucha = false;
+            EscribirVoz(linea);
+            AnotarRemoto("VOZ " + linea);
+            if (orden.Length == 0) return "";
+            if (!SinEjecutar) EjecutarOrdenVoz(orden, ambiente, conf);
+            return orden;
+        }
+
+        // Solo para la prueba: mueve la misma bandera que mueve el gancho del teclado.
+        internal static void PttParaPrueba(bool abajo)
+        {
+            pttApretado = abajo;
+            if (abajo) pttDesde = DateTime.Now;
         }
 
         internal static void LeerPalabraClave()
@@ -1104,6 +1116,23 @@ namespace Visor
             fallos += Caso(sb, "solo la palabra no manda nada al modelo", "visor", 0.90, false, true, true, "", false);
             fallos += Caso(sb, "despues de la palabra, la tele NO entra: se exige la palabra en la misma frase", "abre excel", 0.90, false, true, false, "", false);
             fallos += Caso(sb, "ni con la tele hablando en voz alta entra sin la palabra", "el partido empieza a las ocho", 0.95, false, true, false, "", false);
+            // El atajo de punta a punta: la bandera que pone el gancho del teclado y la misma
+            // funcion que atiende lo que oye el motor. Antes se probaba solo la tabla de
+            // decision, y el defecto ("cambia el boton pero no lo hace") cabia entre las dos.
+            bool sinEjecutarAntes = SinEjecutar;
+            bool pttAntes = pttApretado;
+            SinEjecutar = true;
+            PttParaPrueba(true);
+            string conAtajo = AtenderFrase("abre word", 0.90, 0.50);
+            PttParaPrueba(false);
+            string sinAtajo = AtenderFrase("abre word", 0.90, 0.50);
+            string sinNivelFrase = AtenderFrase("visor abre word", 0.90, 0.00);
+            SinEjecutar = sinEjecutarAntes;
+            pttApretado = pttAntes;
+            bool okAtajo = conAtajo == "abre word" && sinAtajo == "" && sinNivelFrase == "";
+            sb.AppendLine((okAtajo ? "ok   " : "FALLO") + "  con el atajo apretado la frase se manda sin la palabra (" + conAtajo + "), sin atajo no (" + sinAtajo + "), y sin nivel tampoco (" + sinNivelFrase + ")");
+            if (!okAtajo) fallos++;
+
             // Compuerta de ruido: sin nivel no es una orden.
             bool okNivel = !PasaNivel(0.00) && !PasaNivel(0.02) && PasaNivel(0.30);
             sb.AppendLine((okNivel ? "ok   " : "FALLO") + "  la compuerta de ruido descarta lo que no trae nivel (pico minimo " + NivelMinimoFrase.ToString("0.00") + ")");
