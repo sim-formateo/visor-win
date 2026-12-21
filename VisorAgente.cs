@@ -4649,6 +4649,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
                 + (cayo ? "" : (" causas: " + pasos + extra
                     + " sendinput_codigo=" + codigo + " win32=" + ultimoErrorEntrada
+                    + " elevado=" + (ProcesoElevado() ? "si" : "no")
                     + " conexion=" + EstadoDeConexion()
                     + (EstadoDeConexion() == "desconectada" ? " (sesion desconectada: Windows no deja inyectar entrada; hay que devolverla a consola con tscon)" : "")
                     + " causa: " + CausaDeNoMovimiento()));
@@ -6179,6 +6180,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Si no llega, se dice; SetCursorPos queda solo para la prueba de arranque, donde no
         // hay ningun clic detras.
         static int ultimoErrorEntrada = 0;
+
+        // Si este proceso corre de verdad con token de administrador. Se pregunta al token,
+        // no se deduce de donde esta el exe ni de lo que diga la tarea.
+        internal static bool ProcesoElevado()
+        {
+            try
+            {
+                System.Security.Principal.WindowsIdentity id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                System.Security.Principal.WindowsPrincipal p = new System.Security.Principal.WindowsPrincipal(id);
+                return p.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
 
         internal static string MoverComprobado(int x, int y, out int codigo, out string pasos)
         {
