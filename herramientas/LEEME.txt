@@ -1,0 +1,35 @@
+APUNTAR EL VISOR AL PORTAL  (tres pasos)
+
+1. Copia estos dos archivos juntos en cualquier carpeta de tu equipo:
+      apuntar-portal.bat
+      apuntar-portal.ps1
+   (tienen que estar en la MISMA carpeta)
+
+2. Doble clic en apuntar-portal.bat
+   Si Windows pide permisos de administrador, dale que si: el Visor corre con permisos
+   altos y hay que escribirle la configuracion en su carpeta.
+
+3. Lee las ultimas lineas de la ventana. Al final tiene que decir:
+      LISTO: quedo apuntando al portal https://lp.seas.com.mx/visor
+
+   Si dice "OJO: sigue usando Cloudflare", cierra el Visor desde la bandeja (salir del
+   todo) y vuelve a correr el .bat.
+
+QUE HACE
+- Busca la instalacion del Visor (la carpeta del programa que esta corriendo, y
+  %LOCALAPPDATA%\Visor).
+- Escribe o actualiza visor.config.json con la direccion del portal, sin borrar los
+  demas campos que ya tenga.
+- Reinicia el Visor por la tarea "Visor agente" (la que arranca con permisos altos); si
+  esa tarea no existe, lo cierra y lo vuelve a abrir.
+- Lee el registro y te dice que direccion esta usando de verdad.
+
+SI NO ENCUENTRA EL VISOR
+El script no inventa: te lo dice y no escribe nada. Entonces corre, desde la carpeta
+donde estan estos archivos:
+
+      apuntar-portal.bat -Carpeta "C:\ruta\donde\esta\VisorAgente.exe"
+
+PARA VOLVER A CLOUDFLARE
+
+      apuntar-portal.bat -Servidor https://portal.14saa1.workers.dev

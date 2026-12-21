@@ -648,6 +648,36 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba del conocimiento fallo (codigo $($p.ExitCode))" }
 
+      - name: Probar el script que apunta el Visor al portal
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal'
+          if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
+          # Caso A: hay Visor instalado y ya habia configuracion con otro campo.
+          $inst = Join-Path $raiz 'instalado'
+          New-Item -ItemType Directory -Path $inst -Force | Out-Null
+          Copy-Item .\VisorAgente.exe $inst
+          Set-Content -Path (Join-Path $inst 'visor.config.json') -Value '{"servidor":"http://viejo.local","token":"abc"}' -Encoding UTF8
+          & .\herramientas\apuntar-portal.ps1 -Carpeta $inst -NoReiniciar
+          $cod = $LASTEXITCODE
+          Write-Host "codigo caso A: $cod"
+          $cfg = Get-Content (Join-Path $inst 'visor.config.json') -Raw | ConvertFrom-Json
+          Write-Host ("config: servidor=" + $cfg.servidor + " token=" + $cfg.token)
+          if ($cod -ne 0) { throw "el script fallo con Visor instalado (codigo $cod)" }
+          if ($cfg.servidor -ne 'https://lp.seas.com.mx/visor') { throw "no escribio la direccion del portal: $($cfg.servidor)" }
+          if ($cfg.token -ne 'abc') { throw "borro el otro campo de la configuracion" }
+          # Caso B: carpeta sin Visor: tiene que decirlo y no escribir nada.
+          $vacia = Join-Path $raiz 'vacia'
+          New-Item -ItemType Directory -Path $vacia -Force | Out-Null
+          & .\herramientas\apuntar-portal.ps1 -Carpeta $vacia -NoReiniciar
+          $cod2 = $LASTEXITCODE
+          Write-Host "codigo caso B: $cod2"
+          if ($cod2 -eq 0) { throw "sin Visor instalado el script dijo que todo bien" }
+          if (Test-Path (Join-Path $vacia 'visor.config.json')) { throw "escribio configuracion en una carpeta sin Visor" }
+          "### Script del portal`n- instalado: escribio la direccion y conservo el otro campo`n- sin Visor: lo dijo y no escribio nada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
         shell: pwsh
