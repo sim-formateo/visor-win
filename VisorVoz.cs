@@ -1596,6 +1596,7 @@ namespace Visor
             string motivoLibre = "";
             bool ambLibre = false;
             string libreOk = DecidirVoz("abre word", 0.90, false, true, false, out motivoLibre, out ambLibre);
+            bool libreOkAmbiente = ambLibre;   // las llamadas siguientes lo pisan
             string libreUna = DecidirVoz("word", 0.90, false, true, false, out motivoLibre, out ambLibre);
             string libreBaja = DecidirVoz("abre paint", 0.20, false, true, false, out motivoLibre, out ambLibre);
             string libreOtra = DecidirVoz("abre excel", 0.90, false, true, false, out motivoLibre, out ambLibre);
@@ -1603,7 +1604,7 @@ namespace Visor
             string avisoLibre = EstadoDeEscucha();
             PonerEscuchaLibre(false, "prueba");
             string avisoCerrado = EstadoDeEscucha();
-            bool okLibre = libreOk == "abre word" && ambLibre
+            bool okLibre = libreOk == "abre word" && libreOkAmbiente
                 && libreUna == "" && libreBaja == "" && libreOtra == "abre excel" && libreRepite == ""
                 && avisoLibre == "escuchando" && avisoCerrado.StartsWith("esperando");
             sb.AppendLine((okLibre ? "ok   " : "FALLO") + "  escucha libre: entra la frase clara sin palabra ni boton (" + libreOk + "), no entra la de una palabra (" + libreUna
