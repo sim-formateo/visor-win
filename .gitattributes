@@ -1,0 +1,7 @@
+# Los archivos se guardan y se sacan TAL CUAL. Sin esto, el checkout de Windows convierte
+# los finales de linea y los assets del release salen con otro tamano y otro sha256 que los
+# que espera el agente (paso con portal.js en 2.8.9: 822,649 bytes en vez de 814,081).
+* -text
+
+# El .bat si quiere finales de linea de Windows, que es lo que espera cmd.
+*.bat text eol=crlf
