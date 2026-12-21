@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.70")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.70")]
+[assembly: System.Reflection.AssemblyVersion("2.3.71")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.71")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -37,6 +37,9 @@ namespace Visor
         public static volatile bool Pausado = false;
         public static Ventana W;
         public static Overlay Aviso = null;
+        // Version publicada mas nueva que la que corre, si la hay. La ventana la muestra al lado
+        // del estado para que no tenga que ir al portal a averiguarlo.
+        internal static string VersionNueva = "";
         public static string Version = "0.0.0";
         public static string Instancia = "0000";
 
@@ -301,6 +304,8 @@ namespace Visor
                 // Los modelos que hay en el Ollama de esta máquina se anuncian al portal al
                 // arrancar, en segundo plano para no retrasar la ventana.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
+                // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); }); } catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
@@ -316,6 +321,29 @@ namespace Visor
                 }
                 try { MessageBox.Show("Visor no pudo arrancar: " + e.Message, "Visor"); } catch { }
             }
+        }
+
+        // Mira la ultima version publicada y, si es mas nueva, la anota para que la ventana la
+        // muestre. No descarga nada: solo mira.
+        internal static void RevisarVersionNueva()
+        {
+            try
+            {
+                Release r = BuscarRelease(null);
+                if (r == null || r.version == null || r.version.Length == 0) return;
+                if (Comparar(r.version, Version) > 0)
+                {
+                    VersionNueva = r.version;
+                    AnotarConsola("version: hay " + r.version + " publicada (corre " + Version + ")");
+                    try { if (W != null) W.CambiarVersion(); } catch { }
+                }
+                else
+                {
+                    VersionNueva = "";
+                    try { if (W != null) W.CambiarVersion(); } catch { }
+                }
+            }
+            catch (Exception e) { Anotar("version: no pude mirar la ultima publicada: " + e.Message); }
         }
 
         static void Escribir(string t)
@@ -7232,7 +7260,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return claro ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 40, 58);
         }
 
-        Label titulo, linea, detalle, sesion;
+        Label titulo, linea, detalle, sesion, versionEtiqueta;
         Button botonToken;
         Button botonModelo;
         Label tokenEstado;
@@ -7296,6 +7324,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sub.Location = new Point(44, 86);
             sub.Size = new Size(320, 18);
             Controls.Add(sub);
+
+            // La version, siempre en el mismo lugar: a la derecha de la linea de estado.
+            // Si hay una mas nueva publicada, lo dice ahi mismo.
+            versionEtiqueta = new Label();
+            versionEtiqueta.Font = new Font("Segoe UI", 8f);
+            versionEtiqueta.BackColor = Color.Transparent;
+            versionEtiqueta.ForeColor = ColorDeTexto(ColorDeTarjeta(), 4.5);
+            versionEtiqueta.TextAlign = ContentAlignment.TopRight;
+            versionEtiqueta.Location = new Point(286, 116);
+            versionEtiqueta.Size = new Size(150, 18);
+            Controls.Add(versionEtiqueta);
 
             linea = new Label();
             linea.Text = "iniciando";
@@ -7397,6 +7436,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 try { Invalidate(new Rectangle(44, 278, Width - 88, 6)); } catch { }
             });
             nivelReloj.Start();
+
+            CambiarVersion();
 
             System.Windows.Forms.Timer medir = new System.Windows.Forms.Timer();
             medir.Interval = 4000;
@@ -7744,6 +7785,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     : Color.FromArgb(Math.Min(255, c.R + 12), Math.Min(255, c.G + 12), Math.Min(255, c.B + 12));
             }
             return c;
+        }
+
+        // Lo que dice la etiqueta, en una funcion aparte para poder probarlo sin ventana.
+        internal static string TextoDeVersion(string corre, string nueva)
+        {
+            string t = "v" + (corre == null ? "" : corre);
+            if (nueva != null && nueva.Length > 0) t += " · hay " + nueva;
+            return t;
+        }
+
+        // "v2.3.70" o "v2.3.70 · hay 2.3.71". Siempre en el mismo sitio.
+        internal void CambiarVersion()
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action(CambiarVersion), new object[0]); return; }
+                if (versionEtiqueta == null) return;
+                versionEtiqueta.Text = TextoDeVersion(Programa.Version, Programa.VersionNueva);
+            }
+            catch { }
         }
 
         // Mide lo que de verdad se ve en la pantalla de esta maquina: saca el rectangulo de la

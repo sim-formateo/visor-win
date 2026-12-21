@@ -1207,6 +1207,12 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // La version en la ventana: siempre igual, y con aviso cuando hay una mas nueva.
+            bool okVersion = Ventana.TextoDeVersion("2.3.71", "") == "v2.3.71"
+                && Ventana.TextoDeVersion("2.3.71", "2.3.72") == "v2.3.71 · hay 2.3.72";
+            sb.AppendLine((okVersion ? "ok   " : "FALLO") + "  la etiqueta de version dice cual corre y si hay una mas nueva");
+            if (!okVersion) fallos++;
+
             // La orden del portal y su resumen, sin microfono ni red.
             bool okAccion = AccionDeVoz("prueba_voz") && AccionDeVoz("prueba_whisper") && !AccionDeVoz("palabra");
             string resumenPrueba = ResumenDePruebaVoz("WHISPER prueba\ntranscripcion: 1234 ms para 5 s de audio\ntexto: \"abre word\"");
