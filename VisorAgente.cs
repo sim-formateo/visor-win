@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.4")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.4")]
+[assembly: System.Reflection.AssemblyVersion("2.9.5")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.5")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5504,10 +5504,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             POINT antes;
             bool hayAntes = GetCursorPos(out antes);
             Rectangle v = PantallaParaLaEntrada();
+            // El punto se calcula con el tamano que reporta el SERVIDOR VNC, que es el de la
+            // sesion por la que el usuario entra (su iPhone: 760x1417), no con el que ve este
+            // proceso (1920x1080). Pedir 960,540 en una pantalla de 760x1417 cae fuera y la
+            // prueba decia "no se movio" aunque todo estuviera bien.
+            int anchoVnc = 0, altoVnc = 0;
+            bool hayTamanoVnc = false;
+            try { hayTamanoVnc = Vnc.TamanoDelServidor(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, out anchoVnc, out altoVnc); }
+            catch { hayTamanoVnc = false; }
+            Rectangle vObjetivo = hayTamanoVnc ? new Rectangle(0, 0, anchoVnc, altoVnc) : v;
             // El destino NO puede ser donde ya esta el cursor: si lo es, la prueba no prueba
             // nada y antes cantaba "SE MOVIO" sin haber movido nada (falso verde en su maquina,
             // 12:44: pedi 960,540 antes=960,540 quedo=960,540 -> SE MOVIO).
-            string puntoObjetivo = PuntoParaProbar(v, hayAntes ? antes.X : v.Left + v.Width / 2, hayAntes ? antes.Y : v.Top + v.Height / 2);
+            string puntoObjetivo = PuntoParaProbar(vObjetivo, hayAntes ? antes.X : vObjetivo.Left + vObjetivo.Width / 2, hayAntes ? antes.Y : vObjetivo.Top + vObjetivo.Height / 2);
             string[] xyObjetivo = puntoObjetivo.Split(',');
             int objetivoX = v.Left + v.Width / 2;
             int objetivoY = v.Top + v.Height / 2;
@@ -5575,6 +5584,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + " -> " + (elPuntoYaEraElActual ? "NO PRUEBA NADA (el punto pedido es donde ya estaba el cursor)"
                     : (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO")))
                 + " elevado=" + (elevado ? "si" : "no")
+                + " pantalla_vnc=" + (hayTamanoVnc ? (anchoVnc + "x" + altoVnc) : "?")
                 + " pantalla: fisica=" + v.Left + "," + v.Top + " " + v.Width + "x" + v.Height
                 + " logica=" + SystemInformation.VirtualScreen.Width + "x" + SystemInformation.VirtualScreen.Height
                 + " dpi=" + DpiDeLaPantalla()

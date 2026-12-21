@@ -175,7 +175,42 @@ namespace Visor
                 try { AvisoPoner(EstadoDeEscucha()); } catch { }
                 AnotarConsola("VOZ no arranco: " + e.Message);
                 EscribirVoz("no arranco: " + e.Message);
+                // Al arrancar la sesion, Windows a veces todavia no tiene el microfono listo
+                // (winmm 2) y SAPI se queja de un valor que no encuentra. Antes se quedaba asi
+                // para siempre. Ahora se reintenta solo, y cada intento queda escrito.
+                ReintentarVoz("al arrancar: " + Corto(e.Message));
             }
+        }
+
+        // Reintentos del arranque de la voz: hasta 5, cada 20 segundos. Si el microfono aparece
+        // despues de entrar (lo normal en una sesion remota o recien iniciada), la voz entra sola.
+        static int reintentosVozActivo = 0;
+
+        static void ReintentarVoz(string motivo)
+        {
+            // Un solo hilo de reintentos: si ya hay uno corriendo, este no hace nada.
+            if (Interlocked.CompareExchange(ref reintentosVozActivo, 1, 0) != 0) return;
+            Thread h = new Thread(delegate()
+            {
+                try
+                {
+                for (int intento = 1; intento <= 5; intento++)
+                {
+                    Thread.Sleep(20000);
+                    try
+                    {
+                        AnotarConsola("VOZ reintento " + intento + " de 5 (el anterior: " + motivo + ")");
+                        IniciarVoz();
+                        if (VozActiva) { AnotarConsola("VOZ arranco en el reintento " + intento); return; }
+                    }
+                    catch (Exception e) { AnotarConsola("VOZ reintento " + intento + " fallo: " + Corto(e.Message)); }
+                }
+                AnotarConsola("VOZ: no arranco despues de 5 reintentos; queda SAPI sin microfono");
+                }
+                finally { reintentosVozActivo = 0; }
+            });
+            h.IsBackground = true;
+            h.Start();
         }
 
         // Elige el motor de voz: primero uno en espanol; si solo hay de otro idioma se

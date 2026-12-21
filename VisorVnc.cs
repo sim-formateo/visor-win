@@ -655,5 +655,22 @@ namespace Visor
                 }
             }
         }
+
+        // El tamano de pantalla que reporta el servidor VNC: es el de la sesion por la que el
+        // usuario entra de verdad (su iPhone, por ejemplo), no el que ve el proceso del Visor.
+        internal static bool TamanoDelServidor(string password, int puerto, out int ancho, out int alto)
+        {
+            ancho = 0; alto = 0;
+            if (string.IsNullOrEmpty(password)) return false;
+            TcpClient c = null;
+            try
+            {
+                c = Conectar(puerto);
+                Entrar(c, password, out ancho, out alto);
+                return ancho > 0 && alto > 0;
+            }
+            catch { return false; }
+            finally { try { if (c != null) c.Close(); } catch { } }
+        }
     }
 }
