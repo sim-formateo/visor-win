@@ -40,7 +40,10 @@ Name: "{userstartup}\Visor"; Filename: "{app}\VisorAgente.exe"; WorkingDir: "{ap
 
 [Run]
 Filename: "{app}\VisorAgente.exe"; Parameters: "--limpiar"; Flags: runhidden waituntilterminated
-Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent
+; runascurrentuser: con "postinstall" a secas, Inno lo arranca como el usuario original, o
+; sea SIN permisos altos, y el mouse se queda muerto hasta que el usuario corre el instalador
+; otra vez. Con runascurrentuser arranca con las credenciales del instalador (elevadas).
+Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"
