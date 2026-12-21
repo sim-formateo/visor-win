@@ -489,6 +489,20 @@ namespace Visor
                                     AnotarConsola(lineaPortal);
                                     try { AnotarRemoto(lineaPortal); } catch { }
                                 }
+                                else if (lineaPortal.IndexOf("ya estaba") >= 0)
+                                {
+                                    // Los archivos son los buenos, pero si el portal sigue
+                                    // sirviendo otra version (el proceso viejo en memoria), se
+                                    // reinicia solo. Es el caso que se vio en su maquina.
+                                    string sirviendo = "";
+                                    try { sirviendo = VersionDelPortalLocal(); } catch { }
+                                    if (sirviendo.Length > 0 && sirviendo != VersionPortalEsperada)
+                                    {
+                                        string lineaReinicio = ReiniciarElPortalLocal();
+                                        AnotarConsola(lineaReinicio);
+                                        try { AnotarRemoto(lineaReinicio); } catch { }
+                                    }
+                                }
                             }
                             catch { }
                         }

@@ -120,6 +120,14 @@ namespace Visor
             // el boton Ejecutar del portal no hacia nada y el no sabia por que.
             else if (Programa.Tareas.EsAccionDeTarea(Str(orden, "action"))) Programa.Tareas.CorrerTareaDelPortal(orden);
             // Actualizar el portal que corre en esta misma maquina desde el release del Visor.
+            // Reiniciar el portal ya: para cuando los archivos son los buenos pero el proceso
+            // sigue sirviendo la version vieja desde memoria.
+            else if (Str(orden, "action") == "reiniciar_portal")
+            {
+                string lineaReinicio = Programa.ReiniciarElPortalLocal();
+                try { Programa.AnotarConsola(lineaReinicio); } catch { }
+                try { Programa.AnotarRemoto(lineaReinicio); } catch { }
+            }
             else if (Str(orden, "action") == "actualizar_portal")
             {
                 string lineaPortal = Programa.ActualizarPortalLocal(false);

@@ -149,17 +149,68 @@ namespace Visor
             catch { }
         }
 
-        static void ArrancarElPortal()
+        // Arranca el portal por la tarea "Visor local". Si la tarea no esta o falla, se arranca
+        // node a mano en la carpeta del portal: sin eso, "actualizado" era solo el archivo y el
+        // portal seguia sirviendo la version vieja desde memoria.
+        static string ArrancarElPortal(string carpeta)
         {
+            string porTarea = "";
             try
             {
                 ProcessStartInfo si = new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + TareaDelPortal + "\"");
                 si.UseShellExecute = false;
                 si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
                 si.CreateNoWindow = true;
-                using (Process p = Process.Start(si)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(15000); }
+                using (Process p = Process.Start(si))
+                {
+                    string salida = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+                    p.WaitForExit(15000);
+                    if (p.ExitCode == 0) return "";
+                    porTarea = "la tarea " + TareaDelPortal + " no arranco (codigo " + p.ExitCode + ")";
+                }
             }
-            catch { }
+            catch (Exception e) { porTarea = "no pude lanzar la tarea " + TareaDelPortal + " (" + Corto(e.Message) + ")"; }
+
+            // Respaldo: node a mano en la carpeta del portal.
+            string[] posibles = new string[] { "node.exe", @"C:\Program Files\nodejs\node.exe", @"C:\Program Files (x86)\nodejs\node.exe" };
+            for (int i = 0; i < posibles.Length; i++)
+            {
+                try
+                {
+                    ProcessStartInfo si2 = new ProcessStartInfo(posibles[i], "servidor.mjs");
+                    si2.WorkingDirectory = carpeta;
+                    si2.UseShellExecute = false;
+                    si2.CreateNoWindow = true;
+                    Process.Start(si2);
+                    return porTarea + "; arranque node a mano";
+                }
+                catch { }
+            }
+            return porTarea + "; y tampoco pude arrancar node a mano";
+        }
+
+        // ¿El portal contesta algo? Vale cualquier respuesta HTTP (200 o 401): lo que se mira es
+        // que haya un proceso escuchando y sirviendo, no la version.
+        internal static bool ElPortalContesta()
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(UrlMotorLocal);
+                req.Method = "GET";
+                req.Timeout = 3000;
+                req.ReadWriteTimeout = 3000;
+                req.UserAgent = "Visor/" + Version;
+                try { req.Proxy = null; } catch { }
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { return true; }
+            }
+            catch (WebException we)
+            {
+                // 401, 403, 404: contesta, aunque no nos deje entrar.
+                if (we.Response != null) return true;
+                return false;
+            }
+            catch { return false; }
         }
 
         // Baja un archivo del release y lo deja en destino solo si el sha256 coincide.
@@ -284,6 +335,33 @@ namespace Visor
             return bien ? 0 : 1;
         }
 
+        // Reinicia el portal ahora mismo: mata el node que corre servidor.mjs y lo vuelve a
+        // levantar. Sirve para cuando los archivos ya son los buenos pero el proceso sigue con
+        // la version vieja en memoria.
+        internal static string ReiniciarElPortalLocal()
+        {
+            string carpeta = "";
+            string problema = "";
+            try { problema = RevisarLaCarpetaDelPortal(out carpeta); }
+            catch (Exception e) { problema = "no pude mirar la carpeta del portal (" + Corto(e.Message) + ")"; }
+            if (problema.Length > 0) return "portal NO PUDE (" + problema + ")";
+            MatarNodeDelPortal();
+            System.Threading.Thread.Sleep(1200);
+            string arranque = ArrancarElPortal(carpeta);
+            bool contesta = false;
+            for (int i = 0; i < 25; i++)
+            {
+                contesta = ElPortalContesta();
+                if (contesta) break;
+                System.Threading.Thread.Sleep(1000);
+            }
+            string version = "";
+            try { version = VersionDelPortalLocal(); } catch { }
+            if (!contesta) return "portal NO PUDE (no volvio a arrancar" + (arranque.Length > 0 ? ": " + arranque : "") + ")";
+            return "portal reiniciado: contesta" + (version.Length > 0 ? (" y dice " + version) : " (no dio version)")
+                + (arranque.Length > 0 ? ("; " + arranque) : "");
+        }
+
         // Actualiza el portal local. Devuelve la linea de la bitacora. Nunca lanza.
         internal static string ActualizarPortalLocal(bool soloSiAtrasado)
         {
@@ -360,7 +438,8 @@ namespace Visor
 
             MatarNodeDelPortal();
             System.Threading.Thread.Sleep(1200);
-            ArrancarElPortal();
+            string arranque = ArrancarElPortal(carpeta);
+            if (arranque.Length > 0) { try { AnotarConsola("portal: " + arranque); } catch { } }
 
             // La verificacion NO pregunta al portal. /api/motor exige cookie de sesion de panel
             // y el Visor no la tiene: devuelve 401 sin version, y antes eso se tomaba como
@@ -387,13 +466,24 @@ namespace Visor
                 if (nueva.Length > 0) break;
             }
 
-            if (archivosBien)
+            // Y ademas el portal tiene que estar SIRVIENDO: con los archivos buenos pero el
+            // proceso viejo en memoria, el portal sigue en la version anterior (le paso a el:
+            // disco en 2.7.10 y /api/motor en 2.7.6).
+            bool contesta = false;
+            for (int i = 0; i < 20; i++)
             {
-                string linea = "portal actualizado: " + VersionPortalEsperada
-                    + " (confirmado por los archivos en disco"
-                    + (nueva.Length > 0 ? "; /api/motor dice " + nueva : "; /api/motor no dio version, no hace falta") + ")";
-                return linea;
+                contesta = ElPortalContesta();
+                if (contesta) break;
+                System.Threading.Thread.Sleep(1000);
             }
+            if (archivosBien && contesta)
+            {
+                return "portal actualizado: " + VersionPortalEsperada
+                    + " (archivos en disco con el hash bueno y el portal contestando"
+                    + (nueva.Length > 0 ? "; /api/motor dice " + nueva : "; /api/motor no dio version") + ")";
+            }
+            if (archivosBien && !contesta)
+                return "portal NO PUDE (los archivos quedaron bien pero el portal no volvio a arrancar; revisa la tarea " + TareaDelPortal + ")";
 
             // No quedo: los archivos en disco no son los buenos. Se devuelve todo a como estaba
             // y se arranca otra vez. Esto solo pasa si la escritura fallo, no porque el portal
@@ -408,7 +498,7 @@ namespace Visor
             catch { }
             MatarNodeDelPortal();
             System.Threading.Thread.Sleep(1200);
-            ArrancarElPortal();
+            ArrancarElPortal(carpeta);
             return TextoDelPortal(false, false, "los archivos en disco no quedaron con el sha256 bueno despues de escribirlos", false, nueva, true);
         }
     }
