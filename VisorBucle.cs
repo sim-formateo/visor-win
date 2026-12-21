@@ -380,8 +380,13 @@ namespace Visor
 
         // Se manda al arrancar y cuando cambie la lista: así el selector del portal ve los
         // modelos que hay en su máquina.
+        // Si el portal no tiene la ruta, se dice UNA vez y no se vuelve a llamar: antes cada
+        // arranque dejaba un 404 en el registro y parecia una falla de la maquina.
+        static bool rutaDeModelosNoExiste = false;
+
         internal static void PublicarModelos()
         {
+            if (rutaDeModelosNoExiste) return;
             try
             {
                 string error;
@@ -389,6 +394,17 @@ namespace Visor
                 if (ms.Count == 0) { AnotarConsola("modelos: " + (error.Length > 0 ? error : "no hay ninguno en Ollama")); return; }
                 Post(Servidor + "/a/modelo", CuerpoDeModelos(Id, ms), 15000);
                 AnotarConsola("modelos: mandé " + ms.Count + " al portal");
+            }
+            catch (WebException we)
+            {
+                HttpWebResponse r = we.Response as HttpWebResponse;
+                if (r != null && (int)r.StatusCode == 404)
+                {
+                    rutaDeModelosNoExiste = true;
+                    AnotarConsola("modelos: el portal no tiene la ruta /a/modelo (404); dejo de llamarla hasta que exista");
+                    return;
+                }
+                AnotarConsola("modelos: no pude mandarlos al portal: " + Corto(we.Message));
             }
             catch (Exception e) { AnotarConsola("modelos: no pude mandarlos al portal: " + Corto(e.Message)); }
         }

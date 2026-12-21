@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.64")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.64")]
+[assembly: System.Reflection.AssemblyVersion("2.3.65")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.65")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -81,6 +81,7 @@ namespace Visor
             string textoObjetivo = "";
             bool ventana = false;
             bool vidrioPrueba = false;
+            bool microfonos = false;
             bool ratonPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
@@ -142,6 +143,7 @@ namespace Visor
                     if (args[i] == "--prueba-vidrio") vidrioPrueba = true;
                     if (args[i] == "--prueba-mouse") ratonPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
+                    if (args[i] == "--microfonos") { microfonos = true; }
                     if (args[i] == "--prueba-tareas") { pruebaTareas = true; }
                     if (args[i] == "--prueba-reemplazo") { pruebaReemplazo = true; }
                     if (args[i] == "--prueba-camara") { pruebaCamara = true; }
@@ -204,6 +206,7 @@ namespace Visor
                 if (ratonPrueba) { string l = PruebaDeMovimientoDetallada(); Console.Write(l + Environment.NewLine); try { File.WriteAllText(Path.Combine(Carpeta, "prueba-mouse.txt"), l + Environment.NewLine); } catch { } Environment.Exit(0); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
+                if (microfonos) { Environment.Exit(ProbarMicrofonos()); return; }
                 if (pruebaTareas) { Environment.Exit(PruebaTareas()); return; }
                 if (pruebaReemplazo) { Environment.Exit(PruebaReemplazo()); return; }
                 if (pruebaCamara) { Environment.Exit(PruebaCamara()); return; }
@@ -6877,17 +6880,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         void Pulso(object o, EventArgs e)
         {
             fase++;
-            if (Programa.VozActiva)
-            {
-                // Barras de verdad: el nivel sale del microfono, no de una animacion.
-                nivel += (Programa.NivelVoz - nivel) * 0.5;
-            }
-            else if (Estado == "en línea" || Estado == "escuchando")
-            {
-                if (fase % 4 == 0) objetivo = 0.18 + azar.NextDouble() * 0.82;
-                nivel += (objetivo - nivel) * 0.35;
-            }
-            else nivel += (0.08 - nivel) * 0.2;
+            // Las barras son el nivel REAL del microfono, siempre y sin animacion de relleno.
+            // Antes, cuando no habia motor, se movian solas: eso hacia creer que oia cuando no
+            // oia nada, que es justo el error que se vio en su PC.
+            nivel += (Programa.NivelVoz - nivel) * 0.5;
+            if (nivel < 0.005) nivel = 0;
             punto = Mezcla(punto, ColorDe(Estado), 0.18);
             Invalidate();
         }
@@ -6996,10 +6993,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             int x = 36;
             int alto = 16;
+            // Cuatro barras del mismo nivel, con un pequeño escalon para que se lean como
+            // medidor: el alto sale del nivel y de nada mas.
+            double[] escalon = new double[] { 0.7, 0.85, 1.0, 0.85 };
             for (int i = 0; i < 4; i++)
             {
-                double f = 0.55 + 0.45 * Math.Sin(fase * 0.16 + i * 1.05);
-                int h = 3 + (int)(alto * nivel * f);
+                int h = 3 + (int)(alto * nivel * escalon[i]);
                 if (h < 3) h = 3;
                 if (h > alto) h = alto;
                 Rectangle rb = new Rectangle(x, cy - h / 2, 4, h);
@@ -7387,6 +7386,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // Una sola vez, 4 s despues de abrir: se mide la ventana en la pantalla de verdad y
             // se manda al registro. Asi el proximo "se ve mal" trae numeros de SU maquina, no
             // del render del runner, que no tiene el mismo Windows ni el mismo escritorio.
+            // El medidor se refresca 10 veces por segundo, solo esa franja.
+            System.Windows.Forms.Timer nivelReloj = new System.Windows.Forms.Timer();
+            nivelReloj.Interval = 100;
+            nivelReloj.Tick += new EventHandler(delegate(object o, EventArgs ev)
+            {
+                try { Invalidate(new Rectangle(44, 278, Width - 88, 6)); } catch { }
+            });
+            nivelReloj.Start();
+
             System.Windows.Forms.Timer medir = new System.Windows.Forms.Timer();
             medir.Interval = 4000;
             medir.Tick += new EventHandler(delegate(object o, EventArgs ev)
@@ -7664,6 +7672,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     using (Pen bordeTarjeta = new Pen(TemaClaro ? Color.FromArgb(226, 231, 239) : Color.FromArgb(48, 56, 72), 1f)) g.DrawPath(bordeTarjeta, pi);
                 }
                 using (Pen borde = new Pen(Color.FromArgb(90, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+                // Medidor del microfono, siempre visible y alimentado por el nivel real: si no
+                // llega audio se queda vacio, y eso es informacion, no adorno.
+                Rectangle barra = new Rectangle(44, 278, Width - 88, 6);
+                using (GraphicsPath bp = Overlay.Redondo(barra, 3))
+                using (SolidBrush fondoBarra = new SolidBrush(TemaClaro ? Color.FromArgb(224, 230, 240) : Color.FromArgb(44, 52, 68)))
+                    g.FillPath(fondoBarra, bp);
+                double nv = Programa.NivelVoz;
+                if (nv > 1) nv = 1;
+                int anchoNivel = (int)(barra.Width * nv);
+                if (anchoNivel >= 3)
+                {
+                    using (GraphicsPath bp = Overlay.Redondo(new Rectangle(barra.X, barra.Y, anchoNivel, barra.Height), 3))
+                    using (SolidBrush relleno = new SolidBrush(Color.FromArgb(24, 140, 100)))
+                        g.FillPath(relleno, bp);
+                }
             }
         }
 

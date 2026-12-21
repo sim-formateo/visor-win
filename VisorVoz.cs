@@ -231,8 +231,219 @@ namespace Visor
                 AnotarConsola(linea);
                 AnotarRemoto(linea);
                 EscribirVoz(linea);
+                // Si no llego nada, el siguiente dato es QUE dispositivos hay y como estan.
+                if (max < 0.01) MedirDispositivosSiNoLlegaAudio();
             }
             catch { }
+        }
+
+
+        // ---------- dispositivos de entrada ----------
+        // Enumerar y medir el nivel de cada microfono. Hace falta porque en escritorio remoto
+        // el microfono del telefono solo existe en la PC si el cliente lo redirige, y entonces
+        // "no llega audio" no es un permiso de Windows sino que no hay dispositivo.
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WAVEINCAPS
+        {
+            public short wMid;
+            public short wPid;
+            public int vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szPname;
+            public int dwFormats;
+            public short wChannels;
+            public short wReserved1;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEFORMATEX
+        {
+            public short wFormatTag;
+            public short nChannels;
+            public int nSamplesPerSec;
+            public int nAvgBytesPerSec;
+            public short nBlockAlign;
+            public short wBitsPerSample;
+            public short cbSize;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WAVEHDR
+        {
+            public IntPtr lpData;
+            public int dwBufferLength;
+            public int dwBytesRecorded;
+            public IntPtr dwUser;
+            public int dwFlags;
+            public int dwLoops;
+            public IntPtr lpNext;
+            public IntPtr reserved;
+        }
+
+        delegate void WaveInProc(IntPtr hwi, int uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2);
+
+        [DllImport("winmm.dll")] static extern int waveInGetNumDevs();
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int waveInGetDevCaps(IntPtr uDeviceID, ref WAVEINCAPS pwic, int cbwic);
+        [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr hwi, int uDeviceID, ref WAVEFORMATEX pwfx, WaveInProc dwCallback, IntPtr dwInstance, int fdwOpen);
+        [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr hwi, IntPtr pwh, int cbwh);
+        [DllImport("winmm.dll")] static extern int waveInStart(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInStop(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInReset(IntPtr hwi);
+        [DllImport("winmm.dll")] static extern int waveInClose(IntPtr hwi);
+
+        internal static List<string> DispositivosDeEntrada(out string error)
+        {
+            error = "";
+            List<string> nombres = new List<string>();
+            try
+            {
+                int n = waveInGetNumDevs();
+                for (int i = 0; i < n; i++)
+                {
+                    WAVEINCAPS c = new WAVEINCAPS();
+                    int r = waveInGetDevCaps((IntPtr)i, ref c, Marshal.SizeOf(typeof(WAVEINCAPS)));
+                    string nombre = (r == 0 && c.szPname != null) ? c.szPname.Trim() : "";
+                    nombres.Add(nombre.Length > 0 ? nombre : "dispositivo " + i);
+                }
+                if (n == 0) error = "no hay ningun dispositivo de entrada";
+            }
+            catch (Exception e) { error = "no pude listar los dispositivos: " + Corto(e.Message); }
+            return nombres;
+        }
+
+        // Abre el dispositivo, graba unos milisegundos y devuelve el pico mas alto (0 a 1).
+        // Si no se puede abrir lo dice con el codigo de winmm en vez de devolver un cero mudo.
+        internal static double NivelDeDispositivo(int indice, int ms, out string error)
+        {
+            error = "";
+            IntPtr hwi = IntPtr.Zero;
+            List<IntPtr> cabeceras = new List<IntPtr>();
+            List<IntPtr> memorias = new List<IntPtr>();
+            double maximo = 0;
+            object candado = new object();
+            try
+            {
+                WAVEFORMATEX wf = new WAVEFORMATEX();
+                wf.wFormatTag = 1;
+                wf.nChannels = 1;
+                wf.nSamplesPerSec = 16000;
+                wf.wBitsPerSample = 16;
+                wf.nBlockAlign = (short)(wf.nChannels * wf.wBitsPerSample / 8);
+                wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+                wf.cbSize = 0;
+                WaveInProc proc = delegate(IntPtr h, int msg, IntPtr inst, IntPtr p1, IntPtr p2)
+                {
+                    try
+                    {
+                        if (msg != 0x3C0) return;   // WIM_DATA
+                        WAVEHDR hdr = (WAVEHDR)Marshal.PtrToStructure(p1, typeof(WAVEHDR));
+                        int n = hdr.dwBytesRecorded;
+                        if (n > 1 && hdr.lpData != IntPtr.Zero)
+                        {
+                            byte[] buf = new byte[n];
+                            Marshal.Copy(hdr.lpData, buf, 0, n);
+                            double m = 0;
+                            for (int i = 0; i + 1 < n; i += 2)
+                            {
+                                short sm = (short)(buf[i] | (buf[i + 1] << 8));
+                                double a = Math.Abs((double)sm) / 32768.0;
+                                if (a > m) m = a;
+                            }
+                            lock (candado) { if (m > maximo) maximo = m; }
+                        }
+                        waveInAddBuffer(h, p1, Marshal.SizeOf(typeof(WAVEHDR)));
+                    }
+                    catch { }
+                };
+                int r = waveInOpen(out hwi, indice, ref wf, proc, IntPtr.Zero, 0x30000);
+                if (r != 0)
+                {
+                    error = "no pude abrir el dispositivo " + indice + " (winmm " + r + ")";
+                    hwi = IntPtr.Zero;
+                    return 0;
+                }
+                int tam = 3200;   // 100 ms a 16 kHz mono 16 bits
+                for (int i = 0; i < 4; i++)
+                {
+                    IntPtr mem = Marshal.AllocHGlobal(tam);
+                    memorias.Add(mem);
+                    WAVEHDR hdr = new WAVEHDR();
+                    hdr.lpData = mem;
+                    hdr.dwBufferLength = tam;
+                    IntPtr ph = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                    Marshal.StructureToPtr(hdr, ph, false);
+                    cabeceras.Add(ph);
+                    waveInPrepareHeader(hwi, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                    waveInAddBuffer(hwi, ph, Marshal.SizeOf(typeof(WAVEHDR)));
+                }
+                waveInStart(hwi);
+                Thread.Sleep(ms);
+                waveInStop(hwi);
+                waveInReset(hwi);
+                lock (candado) { return maximo; }
+            }
+            catch (Exception e)
+            {
+                error = "no pude medir el dispositivo " + indice + ": " + Corto(e.Message);
+                return 0;
+            }
+            finally
+            {
+                if (hwi != IntPtr.Zero)
+                {
+                    for (int i = 0; i < cabeceras.Count; i++) { try { waveInUnprepareHeader(hwi, cabeceras[i], Marshal.SizeOf(typeof(WAVEHDR))); } catch { } }
+                    try { waveInClose(hwi); } catch { }
+                }
+                for (int i = 0; i < cabeceras.Count; i++) { try { Marshal.FreeHGlobal(cabeceras[i]); } catch { } }
+                for (int i = 0; i < memorias.Count; i++) { try { Marshal.FreeHGlobal(memorias[i]); } catch { } }
+            }
+        }
+
+        // Una linea por dispositivo, con su nivel. Se manda al registro y se guarda en
+        // microfonos.txt: con eso se responde "que microfonos ve la maquina" sin adivinar.
+        internal static string RetratoDeMicrofonos(int ms)
+        {
+            StringBuilder sb = new StringBuilder();
+            string error;
+            List<string> ds = DispositivosDeEntrada(out error);
+            sb.AppendLine("MICROFONOS " + DateTime.Now.ToString("HH:mm:ss") + " (" + ds.Count + " dispositivo(s))");
+            if (ds.Count == 0) sb.AppendLine("  no hay ningun dispositivo de entrada" + (error.Length > 0 ? ": " + error : ""));
+            for (int i = 0; i < ds.Count; i++)
+            {
+                string e2;
+                double nv = NivelDeDispositivo(i, ms, out e2);
+                sb.AppendLine("  [" + i + "] " + ds[i] + " -> nivel maximo en " + (ms / 1000) + " s = " + nv.ToString("0.00") + (e2.Length > 0 ? " (" + e2 + ")" : ""));
+            }
+            return sb.ToString();
+        }
+
+        internal static int ProbarMicrofonos()
+        {
+            string txt = RetratoDeMicrofonos(2000);
+            try { Console.WriteLine(txt); } catch { }
+            try { File.WriteAllText(Path.Combine(Carpeta, "microfonos.txt"), txt); } catch { }
+            string[] lineas = txt.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lineas.Length; i++) { try { AnotarRemoto(lineas[i].Trim()); } catch { } }
+            return 0;
+        }
+
+        // Al arrancar, si el motor abrio pero no llego ni un decibelio, se miden los
+        // dispositivos uno por uno: asi el registro dice si hay microfono y cual.
+        static void MedirDispositivosSiNoLlegaAudio()
+        {
+            try
+            {
+                string txt = RetratoDeMicrofonos(2000);
+                string[] lineas = txt.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < lineas.Length; i++)
+                {
+                    AnotarRemoto(lineas[i].Trim());
+                    EscribirVoz(lineas[i].Trim());
+                }
+            }
+            catch (Exception e) { try { AnotarRemoto("MICROFONOS: no pude medirlos: " + Corto(e.Message)); } catch { } }
         }
 
         static void VozReconocio(object o, SpeechRecognizedEventArgs e)
@@ -824,6 +1035,18 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // Los dispositivos de entrada: en el runner puede no haber ninguno, y eso tiene
+            // que decirlo con motivo, no reventar.
+            string errorDisp;
+            List<string> disp = DispositivosDeEntrada(out errorDisp);
+            bool okDisp = disp != null && (disp.Count > 0 || errorDisp.Length > 0);
+            string retrato = RetratoDeMicrofonos(100);
+            bool okRetrato = retrato.Contains("MICROFONOS") && retrato.Contains("dispositivo");
+            sb.AppendLine((okDisp ? "ok   " : "FALLO") + "  los dispositivos de entrada se pueden listar: " + (disp == null ? 0 : disp.Count) + " (" + (errorDisp.Length > 0 ? errorDisp : "sin error") + ")");
+            if (!okDisp) fallos++;
+            sb.AppendLine((okRetrato ? "ok   " : "FALLO") + "  el retrato de microfonos dice cuantos hay y como estan");
+            if (!okRetrato) fallos++;
+
             string antesPalabra = PalabraClave;
             PalabraClave = "computadora";
             CerrarVentana();

@@ -159,6 +159,24 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de voz fallo: la decision no es la que debe" }
 
+      - name: Probar la lista de microfonos (nombre y nivel de cada uno)
+        # En escritorio remoto puede no haber NINGUN dispositivo de entrada: el microfono del
+        # telefono solo aparece si el cliente lo redirige. Esta prueba comprueba que la orden
+        # termina bien, que escribe el archivo y que dice cuantos dispositivos hay.
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $agente = Join-Path $env:LOCALAPPDATA 'Visor\VisorAgente.exe'
+          if (!(Test-Path $agente)) { throw "no encuentro el agente instalado" }
+          $p = Start-Process -FilePath $agente -ArgumentList '--microfonos' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "--microfonos termino con codigo $($p.ExitCode)" }
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\microfonos.txt'
+          if (!(Test-Path $f)) { throw "--microfonos no escribio microfonos.txt" }
+          $t = Get-Content $f -Raw
+          Write-Host $t
+          if ($t -notmatch 'MICROFONOS') { throw "microfonos.txt no dice cuantos dispositivos hay: $t" }
+          if ($t -match '\(0 dispositivo\(s\)\)' -and $t -notmatch 'no hay ningun dispositivo de entrada') { throw "sin dispositivos tiene que decirlo con el motivo: $t" }
+
       - name: Probar el reemplazo del exe (el fallo que se vio en su PC)
         timeout-minutes: 3
         shell: pwsh
