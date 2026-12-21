@@ -365,15 +365,17 @@ try {
             if (GetForegroundWindow() != h)
                 throw new Exception("el documento \"" + titulo + "\" no quedó al frente: no puedo comprobar contra lo que se ve");
 
-            // b. El contador de palabras de esa ventana, leído de la ventana.
+            // b. El contador de palabras de la ventana ya NO decide: se vio que marca 0 aunque el
+            // texto esté escrito (el documento abierto en la pantalla de inicio no lo actualiza,
+            // y leer la barra de estado depende del zoom y del tema). Contar palabras de la
+            // ventana era un criterio que fallaba en falso y tumbaba una orden que había ido
+            // bien. Lo que decide es la lectura de vuelta del propio documento, que va abajo.
             if (programa == "word")
             {
                 int palabras;
                 string como = ContarPalabrasDeLaVentana(h, out palabras);
-                if (palabras < 0)
-                    throw new Exception("no pude comprobar el contador de palabras de \"" + titulo + "\": " + como);
                 if (palabras == 0)
-                    throw new Exception("el documento \"" + titulo + "\" está en 0 palabras según su ventana: el texto no entró donde se ve");
+                    AnotarRemoto("office: la ventana de Word marca 0 palabras aunque el texto esta escrito; el contador de la ventana no se usa como prueba (" + como + ")");
             }
 
             // c. El texto leído de vuelta contiene lo escrito, con sus mayúsculas.
