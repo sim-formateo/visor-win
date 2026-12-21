@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.63")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.63")]
+[assembly: System.Reflection.AssemblyVersion("2.3.64")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.64")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -288,6 +288,9 @@ namespace Visor
                 }
                 catch (Exception e) { Anotar("no se pudo mostrar el aviso de escucha: " + e.Message); }
                 try { IniciarVoz(); } catch (Exception e) { Anotar("voz no arranco: " + e.Message); }
+                // El aviso se calculo ANTES de arrancar la voz, asi que decia "esperando visor"
+                // aunque el motor no hubiera abierto. Se refresca con el estado de verdad.
+                try { Aviso.Estado = Programa.EstadoDeEscucha(); } catch { }
                 try { Tareas.Iniciar(); } catch (Exception e) { Anotar("tareas no arrancaron: " + e.Message); }
                 // Los modelos que hay en el Ollama de esta máquina se anuncian al portal al
                 // arrancar, en segundo plano para no retrasar la ventana.

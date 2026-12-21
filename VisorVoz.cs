@@ -90,7 +90,11 @@ namespace Visor
                 VozActiva = true;
                 VozMotivo = "";
                 AnotarConsola("VOZ lista: " + elegido.Culture.Name + " / " + elegido.Name);
+                AnotarRemoto("VOZ lista: motor=" + elegido.Culture.Name + " / " + elegido.Name + " palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " ver=" + Version);
                 EscribirVoz("motor listo: " + elegido.Culture.Name + " / " + elegido.Name);
+                Thread sonda = new Thread(SondaDeMicrofono);
+                sonda.IsBackground = true;
+                sonda.Start();
                 try
                 {
                     gancho = new GanchoTeclado();
@@ -106,6 +110,8 @@ namespace Visor
             {
                 VozActiva = false;
                 VozMotivo = "no pude abrir el microfono o el motor de voz: " + Corto(e.Message);
+                try { AnotarRemoto("VOZ sin motor: " + VozMotivo + " ver=" + Version); } catch { }
+                try { AvisoPoner(EstadoDeEscucha()); } catch { }
                 AnotarConsola("VOZ no arranco: " + e.Message);
                 EscribirVoz("no arranco: " + e.Message);
             }
@@ -202,6 +208,31 @@ namespace Visor
                 catch { }
                 Thread.Sleep(120);
             }
+        }
+
+        // Tres segundos midiendo el nivel. Es el numero que separa "no hay microfono" de "hay
+        // microfono y el motor no reconoce": si el maximo es 0.00 no llega nada (permiso de
+        // Windows, dispositivo mudo o equivocado) y si llega, el problema es la gramatica.
+        static void SondaDeMicrofono()
+        {
+            try
+            {
+                double max = 0;
+                DateTime fin = DateTime.Now.AddSeconds(3);
+                while (DateTime.Now < fin)
+                {
+                    if (NivelVoz > max) max = NivelVoz;
+                    Thread.Sleep(100);
+                }
+                string linea = "VOZ microfono: nivel maximo en 3 s = " + max.ToString("0.00")
+                    + (max < 0.01
+                        ? " (NO llega audio: permiso de microfono de Windows, dispositivo mudo o el equivocado)"
+                        : " (llega audio: si la palabra no entra, el problema es la gramatica o el umbral)");
+                AnotarConsola(linea);
+                AnotarRemoto(linea);
+                EscribirVoz(linea);
+            }
+            catch { }
         }
 
         static void VozReconocio(object o, SpeechRecognizedEventArgs e)
@@ -345,6 +376,9 @@ namespace Visor
         // barras moviendose.
         internal static string EstadoDeEscucha()
         {
+            // Si no hay motor o no abrio el microfono, el aviso NO puede decir "esperando":
+            // eso es mentir y es peor que antes, porque parece que escucha y no oye nada.
+            if (!VozActiva) return "sin microfono";
             if (pttApretado) return "escuchando (boton)";
             if (!EscuchaSiempre) return "en linea";
             if (VentanaAbierta()) return "escuchando " + SegundosQueQuedan() + "s";
