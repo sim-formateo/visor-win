@@ -76,6 +76,16 @@ if not defined PASS (
 )
 call :anota "contrasena: leida de %PASSFILE% (no se escribe aqui)"
 
+rem ---------- el plan: ensena lo que haria y se va, sin bajar ni instalar nada ----------
+if /i "%PLAN%"=="si" (
+  echo PLAN: usaria el instalador de TightVNC 2.8.91 en %MSI% ^(lo bajaria de %URL% si no esta^)
+  echo PLAN: start /wait msiexec.exe /i "%MSI%" /qn /norestart ADDLOCAL=Server SERVER_REGISTER_AS_SERVICE=1 SERVER_ADD_FIREWALL_EXCEPTION=0 VIEWER_ADD_FIREWALL_EXCEPTION=0 SET_USEVNCAUTHENTICATION=1 VALUE_OF_USEVNCAUTHENTICATION=1 SET_PASSWORD=1 VALUE_OF_PASSWORD=******** SET_ALLOWLOOPBACK=1 VALUE_OF_ALLOWLOOPBACK=1 SET_RUNCONTROLINTERFACE=0 /l*v "%LOG%"
+  call :anota "LISTO: plan revisado, no baje ni instale nada"
+  echo.
+  call :pausa
+  exit /b 0
+)
+
 rem ---------- 3. el instalador ----------
 if not exist "%MSI%" (
   call :anota "bajando el instalador: %URL%"
@@ -104,15 +114,6 @@ call :anota "instalador: %MSI% (%PESOREAL% bytes)"
 
 rem ---------- 4. instalar ----------
 set "ARGS=/i "%MSI%" /qn /norestart ADDLOCAL=Server SERVER_REGISTER_AS_SERVICE=1 SERVER_ADD_FIREWALL_EXCEPTION=0 VIEWER_ADD_FIREWALL_EXCEPTION=0 SET_USEVNCAUTHENTICATION=1 VALUE_OF_USEVNCAUTHENTICATION=1 SET_PASSWORD=1 VALUE_OF_PASSWORD=%PASS% SET_ALLOWLOOPBACK=1 VALUE_OF_ALLOWLOOPBACK=1 SET_RUNCONTROLINTERFACE=0 /l*v "%LOG%""
-if /i "%PLAN%"=="si" (
-  echo PLAN: msiexec !ARGS:VALUE_OF_PASSWORD=%PASS%=VALUE_OF_PASSWORD=********!
-  call :anota "plan: msiexec !ARGS:VALUE_OF_PASSWORD=%PASS%=VALUE_OF_PASSWORD=********!"
-  echo PLAN: despues miro el servicio, el puerto 5900 y que no haya regla de firewall.
-  call :anota "LISTO: plan revisado, no toque nada"
-  echo.
-  call :pausa
-  exit /b 0
-)
 call :anota "instalando en silencio (esto tarda un poco)..."
 start /wait "" msiexec.exe !ARGS!
 set "COD=%ERRORLEVEL%"
