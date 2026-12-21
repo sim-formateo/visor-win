@@ -3699,10 +3699,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
             string causa = CausaDeNoMovimiento();
             Escribir("causa medida en este runner: " + causa);
-            Caso("la causa trae recorte, sesion, remota, sesion del frente y el resumen de sesiones",
-                causa.IndexOf("recorte=") >= 0 && causa.IndexOf("sesion=") >= 0
-                && causa.IndexOf("remota=") >= 0 && causa.IndexOf("sesion_del_frente=") >= 0
-                && causa.IndexOf("sesiones=") >= 0);
+            Caso("la causa trae sesion, entrada, remota, el resumen de sesiones y el recorte",
+                causa.IndexOf("sesion=") >= 0 && causa.IndexOf("entrada=") >= 0
+                && causa.IndexOf("remota=") >= 0 && causa.IndexOf("sesiones=") >= 0
+                && causa.IndexOf("recorte=") >= 0);
             Caso("el recorte del cursor se puede leer (vacio o un rectangulo de cuatro numeros)",
                 RecorteDelCursor() == "" || RecorteDelCursor().Split(',').Length == 4);
             Caso("un punto imposible no cuenta como que el cursor esta ahi", !CursorEn(-99999, -99999));
