@@ -614,7 +614,7 @@ namespace Visor
                 string error;
                 string texto = Transcribir(wav, out ms, out error);
                 string cabeza = "VOZ " + MarcaDeAhora() + " whisper " + ms + " ms pico=" + pico.ToString("0.00")
-                    + (error.Length > 0 ? (" error=" + error) : "") + " -> \\"" + (texto == null ? "" : texto) + "\\"";
+                    + (error.Length > 0 ? (" error=" + error) : "") + " -> \"" + (texto == null ? "" : texto) + "\"";
                 EscribirVoz(cabeza);
                 AnotarRemoto(cabeza);
                 if (texto == null || texto.Trim().Length == 0) return;
