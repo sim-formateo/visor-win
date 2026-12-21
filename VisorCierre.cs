@@ -126,8 +126,12 @@ namespace Visor
                 string acc = Str(orden, "action");
                 if (acc.Length > 0 && !Programa.Tareas.AccionConocida(acc))
                 {
-                    try { Programa.AnotarConsola("ORDEN accion desconocida: " + acc + " (id " + Str(orden, "id") + ")"); } catch { }
-                    try { Programa.AnotarRemoto("ORDEN accion desconocida: " + acc); } catch { }
+                    // Ojo con esta linea: la orden SI se ejecuta, la pasa el planificador aqui
+                    // debajo. Antes decia "accion desconocida" a secas y parecia que el Visor
+                    // habia rechazado la orden (paso con "plan", que es la accion de siempre).
+                    string aviso = "ORDEN accion no listada: " + acc + " (id " + Str(orden, "id") + "); la paso al planificador, no es un rechazo";
+                    try { Programa.AnotarConsola(aviso); } catch { }
+                    try { Programa.AnotarRemoto("ORDEN accion no listada: " + acc + "; la paso al planificador, no es un rechazo"); } catch { }
                 }
                 Plan(orden);
             }
