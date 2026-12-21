@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.73")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.73")]
+[assembly: System.Reflection.AssemblyVersion("2.3.74")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.74")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4594,6 +4594,30 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // saber si el que falla es SetCursorPos, la inyeccion o el escritorio; con las tres, si.
         // Se puede correr sola desde la bandeja o por una orden del portal, sin reiniciar
         // nada, y espera un segundo antes de medir: un proceso recien nacido no es buena muestra.
+        // El cursor no siempre esta en su sitio a los 200 ms: se le da tiempo y se reintenta leer
+        // antes de decir que no se movio. Una prueba que grita en falso es peor que no tenerla, y
+        // esta decia "NO SE MOVIO" mientras los eventos reales se aplicaban.
+        static bool EsperarCursor(int x, int y, int msMax, out POINT donde, out int msTardado)
+        {
+            msTardado = 0;
+            donde = new POINT();
+            DateTime ini = DateTime.Now;
+            while ((DateTime.Now - ini).TotalMilliseconds <= msMax)
+            {
+                POINT p;
+                if (GetCursorPos(out p))
+                {
+                    donde = p;
+                    msTardado = (int)(DateTime.Now - ini).TotalMilliseconds;
+                    if (Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2) return true;
+                }
+                Thread.Sleep(100);
+            }
+            POINT q;
+            if (GetCursorPos(out q)) donde = q;
+            return false;
+        }
+
         internal static string PruebaDeMovimientoDetallada()
         {
             Thread.Sleep(1000);
@@ -4613,14 +4637,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int y = v.Top + v.Height / 2;
             // a) SetCursorPos
             int ca = MoverCursor(x, y);
-            Thread.Sleep(200);
-            POINT p1; bool h1 = GetCursorPos(out p1);
-            sb.AppendLine("prueba de movimiento via a: pedi " + x + "," + y + " codigo=" + ca + " antes=" + deDonde + " quedo=" + PuntoDe(h1, p1));
+            POINT p1; int t1;
+            bool llegoA = EsperarCursor(x, y, 1500, out p1, out t1);
+            bool h1 = true;
+            sb.AppendLine("prueba de movimiento via a: pedi " + x + "," + y + " codigo=" + ca + " antes=" + deDonde + " quedo=" + PuntoDe(h1, p1)
+                + (llegoA ? (" llego en " + t1 + " ms") : " NO llego en 1500 ms"));
             // b) SendInput absoluto
             int cb = MoverEntrada(x, y);
-            Thread.Sleep(200);
-            POINT p2; bool h2 = GetCursorPos(out p2);
-            sb.AppendLine("prueba de movimiento via b: pedi " + x + "," + y + " codigo=" + cb + " antes=" + PuntoDe(h1, p1) + " quedo=" + PuntoDe(h2, p2));
+            POINT p2; int t2;
+            bool llegoB = EsperarCursor(x, y, 1500, out p2, out t2);
+            bool h2 = true;
+            sb.AppendLine("prueba de movimiento via b: pedi " + x + "," + y + " codigo=" + cb + " antes=" + PuntoDe(h1, p1) + " quedo=" + PuntoDe(h2, p2)
+                + (llegoB ? (" llego en " + t2 + " ms") : " NO llego en 1500 ms"));
             // c) SendInput relativo de 30 px, que hoy no tenia camino propio
             int cc = -9;
             try
