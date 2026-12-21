@@ -69,6 +69,11 @@ namespace Visor
         // dicha con el boton apretado salia como ptt=no y no se ejecutaba.
         internal static DateTime capturaInicio = DateTime.MinValue;
         internal static DateTime capturaFin = DateTime.MinValue;
+        // Orden que el portal acepto y todavia no devolvio para ejecutar. Sin esto el aviso se
+        // quedaba en "va por el portal" para siempre y desde fuera parecia que no hacia nada.
+        internal static DateTime esperandoDelPortal = DateTime.MinValue;
+        internal static string esperandoTexto = "";
+        internal static int SegundosDeEsperaDelPortal = 20;
         static DateTime ultimoToque = DateTime.MinValue;
         static DateTime ultimoNivel = DateTime.MinValue;
         static DateTime ultimoAmbiente = DateTime.MinValue;
@@ -1159,6 +1164,7 @@ namespace Visor
             }
             if (ok)
             {
+                MarcarOrdenEnElPortal(orden);
                 EscribirVoz("VOZ va por el portal (" + (estado.Length > 0 ? estado : "en cola") + ")");
                 AnotarRemoto("VOZ resultado: va por el portal (" + (estado.Length > 0 ? estado : "en cola") + ")");
                 AvisoPoner("va por el portal");
@@ -1204,6 +1210,42 @@ namespace Visor
             });
             h.IsBackground = true;
             h.Start();
+        }
+
+        // ---------- la orden que se fue al portal y no volvio ----------
+
+        internal static void MarcarOrdenEnElPortal(string orden)
+        {
+            esperandoDelPortal = DateTime.Now;
+            esperandoTexto = orden == null ? "" : orden;
+        }
+
+        // El portal ya devolvio la orden y se esta ejecutando: se deja de esperar.
+        internal static void LlegoLaOrdenDelPortal()
+        {
+            esperandoDelPortal = DateTime.MinValue;
+        }
+
+        internal static string TextoEsperandoDelPortal()
+        {
+            return esperandoTexto;
+        }
+
+        // true una sola vez, cuando ya pasaron los segundos de espera. La cuenta va aparte para
+        // poder probarla sin relojes.
+        internal static bool VencioLaEsperaDelPortal(DateTime ahora, out int segundos)
+        {
+            segundos = 0;
+            if (esperandoDelPortal == DateTime.MinValue) return false;
+            segundos = (int)(ahora - esperandoDelPortal).TotalSeconds;
+            if (segundos < SegundosDeEsperaDelPortal) return false;
+            esperandoDelPortal = DateTime.MinValue;
+            return true;
+        }
+
+        internal static bool VencioLaEsperaDelPortal(out int segundos)
+        {
+            return VencioLaEsperaDelPortal(DateTime.Now, out segundos);
         }
 
         // UN solo camino para el modo escucha: el boton de la ventana, el menu de la bandeja,
@@ -1488,6 +1530,20 @@ namespace Visor
             if (!okVad) fallos++;
             // Tope duro: un micro que no calla nunca (pico 1.00) junto 265 s de audio en un solo
             // pedazo y whisper tardaba 30 s. A partir del tope se corta aunque no haya silencio.
+            // El aviso no se puede quedar en "va por el portal" para siempre: si la orden no
+            // vuelve en 20 s se dice, y se dice una sola vez.
+            DateTime baseEspera = DateTime.Now;
+            MarcarOrdenEnElPortal("abre word");
+            int segEspera;
+            bool esperaCorta = !VencioLaEsperaDelPortal(baseEspera.AddSeconds(5), out segEspera);
+            bool esperaVencida = VencioLaEsperaDelPortal(baseEspera.AddSeconds(25), out segEspera) && segEspera >= 20;
+            bool esperaUnaVez = !VencioLaEsperaDelPortal(baseEspera.AddSeconds(60), out segEspera);
+            bool esperaSeLimpia = TextoEsperandoDelPortal() == "abre word";
+            LlegoLaOrdenDelPortal();
+            bool esperaLlego = !VencioLaEsperaDelPortal(baseEspera.AddSeconds(90), out segEspera);
+            sb.AppendLine(((esperaCorta && esperaVencida && esperaUnaVez && esperaSeLimpia && esperaLlego) ? "ok   " : "FALLO")
+                + "  si el portal acepta la orden y no la devuelve en 20 s se avisa una sola vez, y al llegar se deja de esperar");
+            if (!(esperaCorta && esperaVencida && esperaUnaVez && esperaSeLimpia && esperaLlego)) fallos++;
             bool okTope = CortarPorNivel(MsMaximoDeFrase + 1000, 0) && !CortarPorNivel(MsMaximoDeFrase - 1000, 0);
             sb.AppendLine((okTope ? "ok   " : "FALLO") + "  una frase que no se calla se corta al tope de " + (MsMaximoDeFrase / 1000) + " s, no al minuto y medio");
             if (!okTope) fallos++;

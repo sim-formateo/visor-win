@@ -2298,6 +2298,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         static void Plan(Dictionary<string, object> orden)
         {
             string id = Str(orden, "id");
+            // Si esta es la orden que se habia quedado en el portal, ya llego: se deja de esperar
+            // y se dice que se esta ejecutando.
+            if (id != "local")
+            {
+                LlegoLaOrdenDelPortal();
+                AvisoPoner("ejecutando");
+                AnotarRemoto("VOZ resultado: el portal devolvio la orden, ejecutando");
+            }
             // Aprender de un video (o usar lo que se aprendio de uno) no es operar la
             // maquina: se atiende aparte y no sigue el camino normal de plan y bucle.
             if (AtenderAprendizaje(orden)) return;
@@ -7551,6 +7559,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             nivel += (Programa.NivelVoz - nivel) * 0.5;
             if (nivel < 0.005) nivel = 0;
             punto = Mezcla(punto, ColorDe(Estado), 0.18);
+            // Si la orden se fue al portal y no vuelve, se dice: el aviso no se puede quedar en
+            // "va por el portal" para siempre.
+            int segundosDeEspera;
+            if (Programa.VencioLaEsperaDelPortal(out segundosDeEspera))
+            {
+                string linea = "VOZ resultado: el portal acepto la orden pero no la devolvio en " + segundosDeEspera
+                    + " s (\"" + Programa.TextoEsperandoDelPortal() + "\")";
+                Programa.AnotarConsola(linea);
+                Programa.AnotarRemoto(linea);
+                Programa.AvisoPoner("sin respuesta del portal");
+            }
             Invalidate();
         }
 
