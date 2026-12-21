@@ -3894,8 +3894,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 AbsolutoDeSendInput(960, 0, 1920, false) == 32767);
             Caso("con escalado el centro de 1920 se manda como 32784 (pixeles fisicos)",
                 AbsolutoDeSendInput(960, 0, 1920, true) == 32784);
-            Caso("el ultimo pixel de la pantalla se manda como 65535 y el primero como 0",
-                AbsolutoDeSendInput(1919, 0, 1920, false) == 65535 && AbsolutoDeSendInput(0, 0, 1920, false) == 0
+            // Con la formula vieja (dividir entre el tamano) el ultimo pixel queda en 65500, o
+            // sea a un pixel del borde: es el precio de la formula que si movia el cursor en su
+            // maquina. Con la fisica llega justo al borde.
+            Caso("el primer pixel va como 0, el ultimo con la formula vieja a un pixel del borde y con la fisica al borde",
+                AbsolutoDeSendInput(0, 0, 1920, false) == 0
+                && AbsolutoDeSendInput(1919, 0, 1920, false) == 65500
                 && AbsolutoDeSendInput(1919, 0, 1920, true) == 65535);
             Caso("una coordenada fuera de la pantalla se recorta al borde, no se desborda",
                 AbsolutoDeSendInput(5000, 0, 1920, false) == 65535 && AbsolutoDeSendInput(-50, 0, 1920, false) == 0);

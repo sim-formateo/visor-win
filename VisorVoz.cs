@@ -1121,6 +1121,9 @@ namespace Visor
             VentanaTrasEjecutar();
             AvisoPoner("te oi");
             AnotarConsola("VOZ orden" + (ambiente ? " (ambiente, decide el modelo)" : "") + ": " + orden);
+            // Al portal tambien: sin esta linea, entre "oi ... EJECUTO" y "VOZ resultado" no hay
+            // nada escrito, y cuando no hace nada no se puede saber por donde se quedo.
+            AnotarRemoto("VOZ orden" + (ambiente ? " (ambiente)" : "") + ": " + orden);
             // La decision va en su propio hilo. La llamada al portal puede tardar hasta 15 s
             // (es su tope), y si se hiciera en el hilo del motor de voz, una frase lenta dejaria
             // sorda la maquina justo cuando la persona esta hablando.
