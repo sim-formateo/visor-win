@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.80")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.80")]
+[assembly: System.Reflection.AssemblyVersion("2.3.81")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.81")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -6036,7 +6036,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // movimiento se lee de vuelta; si no se movio, se prueban las otras vias y, si
         // ninguna lo logra, la linea dice "APLICADO sin desplazamiento" y la causa.
 
-        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+        // El RECT ya existe en VisorOcr.cs, dentro de esta misma clase parcial: se usa ese.
 
         [DllImport("user32.dll", SetLastError = true)] static extern bool GetClipCursor(out RECT rc);
         [DllImport("user32.dll", SetLastError = true)] static extern bool ClipCursor(IntPtr rc);
