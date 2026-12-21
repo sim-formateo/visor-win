@@ -45,16 +45,25 @@ namespace Visor
         {
             AvisoConfig = "";
             string exe = Application.ExecutablePath;
-            string[] sitios = new string[]
+            string juntoAlExe = "";
+            try
             {
-                Path.Combine(Path.GetDirectoryName(exe), "visor.config.json"),
-                Path.Combine(Carpeta, "visor.config.json")
-            };
+                string dir = Path.GetDirectoryName(exe);
+                if (dir != null && dir.Length > 0) juntoAlExe = Path.Combine(dir, "visor.config.json");
+            }
+            catch { }
+            string enCarpeta = "";
+            if (Carpeta != null && Carpeta.Length > 0)
+            {
+                try { enCarpeta = Path.Combine(Carpeta, "visor.config.json"); } catch { }
+            }
+            string[] sitios = new string[] { juntoAlExe, enCarpeta };
             bool alguno = false;
             for (int i = 0; i < sitios.Length; i++)
             {
                 try
                 {
+                    if (sitios[i] == null || sitios[i].Length == 0) continue;
                     if (!File.Exists(sitios[i])) continue;
                     alguno = true;
                     string txt;
@@ -90,7 +99,11 @@ namespace Visor
                 }
                 catch (Exception e) { AvisoConfig = "no pude revisar " + sitios[i] + ": " + e.Message; }
             }
-            if (!alguno) AvisoConfig = "no hay visor.config.json en " + sitios[0] + " ni en " + sitios[1];
+            if (!alguno)
+            {
+                AvisoConfig = "no hay visor.config.json en " + (juntoAlExe.Length > 0 ? juntoAlExe : "(carpeta del ejecutable)");
+                if (enCarpeta.Length > 0) AvisoConfig += " ni en " + enCarpeta;
+            }
         }
         public static string Carpeta;
         public static string Id;
@@ -256,8 +269,9 @@ namespace Visor
                 }
                 // El servidor tambien puede venir de un archivo junto al ejecutable, para
                 // cambiar de portal (local o Cloudflare) sin compilar otra version. El
-                // ARCHIVO manda sobre el argumento: se lee despues y sobrescribe Servidor.
-                LeerConfigDelServidor();
+                // ARCHIVO manda sobre el argumento: se lee un poco mas abajo y sobrescribe
+                // Servidor. No se puede leer aqui: aqui Carpeta todavia es null y la segunda
+                // ruta se arma con Carpeta (era el fallo por el que el archivo no se leia).
             }
 
             try
@@ -265,6 +279,12 @@ namespace Visor
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
                 Carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Visor");
                 Directory.CreateDirectory(Carpeta);
+                // Aqui ya esta Carpeta, asi que las dos rutas de la configuracion se pueden
+                // armar. Antes se llamaba desde el bloque de argumentos, con Carpeta en null:
+                // Path.Combine(null, ...) lanzaba ArgumentNullException, el catch vacio se la
+                // tragaba y el Visor se quedaba en Cloudflare aunque el archivo estuviera al
+                // lado del ejecutable, sin decir por que.
+                LeerConfigDelServidor();
                 LeerTokenMaquina();
                 Equipo = Environment.MachineName;
                 Id = LeerId();
@@ -4039,6 +4059,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 File.Delete(cfg);
                 LeerConfigDelServidor();
                 Caso("si el archivo no esta, el registro lo dice con las dos rutas", AvisoConfig.Contains("no hay visor.config.json en"));
+                // El orden real de arranque: la configuracion se lee cuando Carpeta puede
+                // estar todavia sin asignar. Antes, con Carpeta en null, Path.Combine lanzaba
+                // ArgumentNullException y el catch vacio se la tragaba: el archivo de junto al
+                // ejecutable no se leia y el Visor seguia en Cloudflare sin decir por que.
+                string junto = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "visor.config.json");
+                try
+                {
+                    File.WriteAllText(junto, "{\"servidor\":\"http://127.0.0.1:9999\"}");
+                    string guardada = Carpeta;
+                    Carpeta = null;
+                    Servidor = "https://portal.14saa1.workers.dev"; OrigenDelServidor = "por defecto (Cloudflare)";
+                    LeerConfigDelServidor();
+                    Carpeta = guardada;
+                    Caso("con Carpeta en null (el orden real de arranque) se lee el archivo de junto al ejecutable",
+                        Servidor == "http://127.0.0.1:9999");
+                }
+                catch (Exception e2) { Escribir("no pude probar la lectura con Carpeta en null: " + e2.Message); }
+                finally { try { File.Delete(junto); } catch { } }
             }
             catch (Exception e) { Escribir("no pude probar la configuracion del servidor: " + e.Message); }
             finally { try { File.Delete(cfg); } catch { } Servidor = "https://portal.14saa1.workers.dev"; }
