@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.85")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.85")]
+[assembly: System.Reflection.AssemblyVersion("2.3.86")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.86")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3737,9 +3737,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             ov.Expandido = false; ov.AplicarAncla();
             Escribir((okChico ? "ok   " : "FALLO") + "  el aviso arranca acoplado y chico");
             Escribir((okGuardado ? "ok   " : "FALLO") + "  el ancla guardada se lee bien: el formato viejo x,y no lo deja pegado abajo");
+            // Chico y sin el mouse encima: la ventana existe solo donde esta el circulito.
+            bool okPunto = false;
+            try { using (Graphics g = ov.CreateGraphics()) okPunto = ov.Region != null && Math.Round(ov.Region.GetBounds(g).Width) <= 27; } catch { }
+            Escribir((okPunto ? "ok   " : "FALLO") + "  chico y sin el mouse encima solo existe el circulito del punto (no la palabra)");
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
-            if (!(okChico && okAnclas && okGrande && okGuardado)) return 1;
+            if (!(okChico && okAnclas && okGrande && okGuardado && okPunto)) return 1;
             IntPtr mio = ov.Handle;
             IntPtr frente = GetForegroundWindow();
             int estilo = 0;
@@ -7196,8 +7200,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             catch { }
             Size = TamanoDeEstado();
+            // AplicarAncla ya deja la region buena: chico es solo el circulito del punto.
             AplicarAncla();
-            using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), 21)) Region = new Region(p);
             Ajustar();
             reloj = new System.Windows.Forms.Timer();
             reloj.Interval = 33;
@@ -7358,6 +7362,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         public void PintarEn(Graphics g, Size s)
         {
+            // Chico y sin el mouse encima: solo el punto. La palabra aparece al pasar el
+            // mouse, que es lo que pidio ("que se vea solo el puntito").
+            if (!Expandido && !MostrarTexto) { PintarSoloPunto(g, s); return; }
             if (!Expandido) { PintarChico(g, s); return; }
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
@@ -7445,6 +7452,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         IntPtr enganche = IntPtr.Zero;
         bool arrastrando = false;
         bool arrastroDeVerdad = false;
+        int botonAbajo = 0;
+        bool MostrarTexto = false;
         Point inicioArrastre;
         Point desfase;
 
@@ -7471,13 +7480,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     int msg = wParam.ToInt32();
                     MSLLHOOKSTRUCT m = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                     Point pt = new Point(m.pt.X, m.pt.Y);
-                    if (msg == 0x0204)
+                    // Cualquiera de los dos botones agarra el aviso. Antes solo el derecho, y
+                    // por eso al intentar moverlo con el izquierdo no pasaba nada.
+                    if (msg == 0x0201 || msg == 0x0204)
                     {
                         Rectangle r = new Rectangle(Location, Size);
+                        if (!Expandido && !MostrarTexto) r = new Rectangle(Location, new Size(26, Height));
                         if (r.Contains(pt))
                         {
                             arrastrando = true;
                             arrastroDeVerdad = false;
+                            botonAbajo = msg;
                             inicioArrastre = pt;
                             desfase = new Point(pt.X - Location.X, pt.Y - Location.Y);
                             return (IntPtr)1;
@@ -7491,7 +7504,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         if (arrastroDeVerdad) Location = new Point(pt.X - desfase.X, pt.Y - desfase.Y);
                         return (IntPtr)1;
                     }
-                    else if (msg == 0x0205 && arrastrando)
+                    else if ((msg == 0x0202 || msg == 0x0205) && arrastrando && msg == botonAbajo + 1)
                     {
                         arrastrando = false;
                         if (arrastroDeVerdad) Ancla = AnclaMasCercana(pt);
@@ -7557,10 +7570,54 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 Size = TamanoDeEstado();
                 Rectangle area = Screen.FromPoint(Control.MousePosition).WorkingArea;
                 Location = PuntoDeAncla(Ancla, area, Width, Height, 8);
-                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), Expandido ? 21 : 13)) Region = new Region(p);
+                AplicarRegion();
                 Invalidate();
             }
             catch { }
+        }
+
+        // La region decide que parte de la ventana existe: chico y sin el mouse encima es
+        // solo el circulito del punto, asi no tapa ni se come un clic del escritorio. Con el
+        // mouse encima o expandido, es la barrita completa.
+        void AplicarRegion()
+        {
+            try
+            {
+                int alto = Height;
+                int ancho = Expandido ? Width : (MostrarTexto ? Width : 26);
+                int redondeo = Expandido ? 21 : 13;
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, ancho, alto), redondeo)) Region = new Region(p);
+            }
+            catch { }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (!MostrarTexto) { MostrarTexto = true; AplicarRegion(); Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (MostrarTexto) { MostrarTexto = false; AplicarRegion(); Invalidate(); }
+        }
+
+        // El punto solo, con el mismo vidrio. Es el estado normal cuando esta acoplado.
+        void PintarSoloPunto(Graphics g, Size s)
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(0, 0, 26, s.Height);
+            using (GraphicsPath p = Redondo(r, 13))
+            {
+                using (SolidBrush fondo = new SolidBrush(Color.FromArgb(52, 246, 249, 252))) g.FillPath(fondo, p);
+                using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
+            }
+            int cx = 13, cy = s.Height / 2;
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(40, punto.R, punto.G, punto.B)))
+                g.FillEllipse(halo, new Rectangle(cx - 7, cy - 7, 14, 14));
+            using (SolidBrush b = new SolidBrush(punto))
+                g.FillEllipse(b, new Rectangle(cx - 4, cy - 4, 8, 8));
         }
 
         // El ancla mas cercana al punto donde solto: se comparan las ocho y gana la mas cerca.

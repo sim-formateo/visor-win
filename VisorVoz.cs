@@ -121,6 +121,9 @@ namespace Visor
                 try { instalados = NombresCulturas(SpeechRecognitionEngine.InstalledRecognizers()); } catch { }
                 AnotarRemoto("VOZ lista: motor=" + elegido.Culture.Name + " / " + elegido.Name + " culturas=[" + instalados + "] palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " umbral=0 ver=" + Version);
                 EscribirVoz("motor listo: " + elegido.Culture.Name + " / " + elegido.Name);
+                Thread nivel = new Thread(VigilarNivel);
+                nivel.IsBackground = true;
+                nivel.Start();
                 Thread sonda = new Thread(SondaDeMicrofono);
                 sonda.IsBackground = true;
                 sonda.Start();
@@ -570,6 +573,31 @@ namespace Visor
             catch { }
         }
 
+        // El nivel del microfono, anotado con cuentagotas: una linea la primera vez que el
+        // dispositivo capta algo y luego cada cinco minutos como mucho. Sin esto no se puede
+        // saber desde fuera si el microfono oye o si el que falla es el motor.
+        static void VigilarNivel()
+        {
+            DateTime ultimaLinea = DateTime.MinValue;
+            while (true)
+            {
+                try
+                {
+                    if (VozActiva && EscuchaSiempre)
+                    {
+                        double pico = PicoUltimos(2500);
+                        if (pico >= 0.05 && (DateTime.Now - ultimaLinea).TotalMinutes >= 5)
+                        {
+                            ultimaLinea = DateTime.Now;
+                            AnotarRemoto("VOZ nivel: pico=" + pico.ToString("0.00") + " el microfono capta");
+                        }
+                    }
+                }
+                catch { }
+                Thread.Sleep(2000);
+            }
+        }
+
         static void VozReconocio(object o, SpeechRecognizedEventArgs e)
         {
             try
@@ -817,6 +845,12 @@ namespace Visor
                 for (int i = 0; i < arranques.Length; i++)
                     if (primera == arranques[i]) { primera = limpio.Substring(sp + 1); int sp2 = primera.IndexOf(' '); if (sp2 > 0) primera = primera.Substring(0, sp2); break; }
             }
+            // Variantes que el motor devuelve seguido al oir "visor" en espanol. Se aceptan tal
+            // cual: exigir una sola letra de diferencia dejaba fuera "viso" y "vison", que es
+            // lo que mas sale.
+            string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol" };
+            for (int i = 0; i < variantes.Length; i++)
+                if (primera == variantes[i]) return true;
             return Parecida(PalabraClave, primera);
         }
 
@@ -1142,6 +1176,8 @@ namespace Visor
             }
             if (hayOn) PonerEscucha(on, "lo pidio el portal");
             string linea = "escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada")
+                + " motor=" + (VozActiva ? "abierto" : "cerrado")
+                + " pico=" + PicoUltimos(1500).ToString("0.00")
                 + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
             AnotarConsola("VOZ " + linea);
             AnotarRemoto("VOZ " + linea);
