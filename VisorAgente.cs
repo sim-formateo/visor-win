@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.2")]
+[assembly: System.Reflection.AssemblyVersion("2.9.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -457,6 +457,34 @@ namespace Visor
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
+                // Y cada 15 minutos, no solo al arrancar: si hay version nueva del Visor o el
+                // portal se quedo atras, se aplica solo. Depender del arranque era depender de
+                // que el reiniciara, y eso es justo lo que no quiere.
+                try
+                {
+                    Thread hRevision = new Thread(delegate()
+                    {
+                        while (true)
+                        {
+                            try { Thread.Sleep(15 * 60 * 1000); } catch { break; }
+                            try { RevisarVersionNueva(); AutoActualizarSiHayNueva(); } catch { }
+                            try
+                            {
+                                string lineaPortal = ActualizarPortalLocal(true);
+                                // "ya estaba" cada 15 minutos solo llenaria la bitacora.
+                                if (lineaPortal.Length > 0 && lineaPortal.IndexOf("ya estaba") < 0)
+                                {
+                                    AnotarConsola(lineaPortal);
+                                    try { AnotarRemoto(lineaPortal); } catch { }
+                                }
+                            }
+                            catch { }
+                        }
+                    });
+                    hRevision.IsBackground = true;
+                    hRevision.Start();
+                }
+                catch { }
                 // El VNC local se mira en segundo plano: si no esta, se dice y no pasa nada mas.
                 try
                 {
