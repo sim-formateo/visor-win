@@ -1508,8 +1508,11 @@ namespace Visor
                 // Pixeles del cuadro: para pasarlos a la pantalla hace falta el tamano del
                 // cuadro. Si no se sabe, no se inventa una escala.
                 if (anchoCuadro <= 0 || altoCuadro <= 0) return false;
-                fx = x / (double)anchoCuadro;
-                fy = y / (double)altoCuadro;
+                // Se divide entre (lado - 1) para que el ultimo pixel del cuadro caiga en el
+                // ultimo pixel de la pantalla y el centro caiga en el centro. Dividiendo entre
+                // el lado, el pixel 799 de un cuadro de 800 daba 0.999 y se quedaba corto.
+                fx = x / (double)Math.Max(1, anchoCuadro - 1);
+                fy = y / (double)Math.Max(1, altoCuadro - 1);
             }
             px = FraccionAPixel(fx, pantalla.Left, pantalla.Width);
             py = FraccionAPixel(fy, pantalla.Top, pantalla.Height);
@@ -7526,8 +7529,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okPix2 = PosicionDeEvento(0, 0, 1920, 1080, vp3, out mx, out my) && mx == 0 && my == 0;
             sb.AppendLine((okPix2 ? "ok   " : "FALLO") + "  el 0,0 cae en la esquina de verdad: " + mx + "," + my);
             if (!okPix2) fallos++;
-            bool okPixEsc = PosicionDeEvento(800, 450, 800, 450, vp3, out mx, out my) && Math.Abs(mx - 960) <= 1 && Math.Abs(my - 540) <= 1;
-            sb.AppendLine((okPixEsc ? "ok   " : "FALLO") + "  pixeles de un cuadro de 800x450 se escalan a la pantalla: " + mx + "," + my);
+            bool okPixEsc = PosicionDeEvento(400, 225, 800, 450, vp3, out mx, out my) && Math.Abs(mx - 960) <= 1 && Math.Abs(my - 540) <= 1;
+            sb.AppendLine((okPixEsc ? "ok   " : "FALLO") + "  el centro de un cuadro de 800x450 cae en el centro de la pantalla: " + mx + "," + my);
             if (!okPixEsc) fallos++;
             bool okSinEscala = !PosicionDeEvento(960, 540, 0, 0, vp3, out mx, out my);
             sb.AppendLine((okSinEscala ? "ok   " : "FALLO") + "  sin tamano de cuadro no se inventa la escala de unos pixeles");
