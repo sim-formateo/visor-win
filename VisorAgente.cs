@@ -2134,6 +2134,8 @@ namespace Visor
         static extern bool GetTokenInformation(IntPtr token, int clase, IntPtr info, int tamano, out int devuelto);
         [DllImport("kernel32.dll")]
         static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr h, int indice);
         [DllImport("user32.dll")]
