@@ -587,27 +587,6 @@ namespace Visor
                 probar.Text = "Probar";
                 probar.SetBounds(16, 70, 90, 30);
                 f.Controls.Add(probar);
-                probar.Click += new EventHandler(delegate(object o1, EventArgs e1)
-                {
-                    // Indexa el manual de ejemplo que viaja con el instalador y hace una pregunta:
-                    // asi se ve la cita sin preparar nada.
-                    string ejemplo = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "docs", "recetas-excel.md");
-                    if (!File.Exists(ejemplo)) { estado.Text = "no encuentro el manual de ejemplo en " + ejemplo; return; }
-                    estado.Text = "indexando el manual de ejemplo...";
-                    string error;
-                    string r = Indexar(ejemplo, out error);
-                    estado.Text = r.Length > 0 ? r : ("no indexe nada: " + error);
-                    pregunta.Text = "en que celda se escribe y como se pone una formula";
-                    respuesta.Text = "preguntando...";
-                    Thread h = new Thread(delegate()
-                    {
-                        string e2;
-                        string resp = Responder(pregunta.Text, out e2);
-                        try { f.BeginInvoke(new Action(delegate() { respuesta.Text = resp; })); } catch { }
-                    });
-                    h.IsBackground = true;
-                    h.Start();
-                });
                 Button indexar = new Button();
                 indexar.Text = "Indexar";
                 indexar.SetBounds(116, 70, 120, 30);
@@ -654,6 +633,27 @@ namespace Visor
                     h.IsBackground = true;
                     h.Start();
                 });
+                probar.Click += new EventHandler(delegate(object o1, EventArgs e1)
+                {
+                    // Indexa el manual de ejemplo que viaja con el instalador y hace una pregunta:
+                    // asi se ve la cita sin preparar nada.
+                    string ejemplo = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "docs", "recetas-excel.md");
+                    if (!File.Exists(ejemplo)) { estado.Text = "no encuentro el manual de ejemplo en " + ejemplo; return; }
+                    estado.Text = "indexando el manual de ejemplo...";
+                    string error;
+                    string r = Indexar(ejemplo, out error);
+                    estado.Text = r.Length > 0 ? r : ("no indexe nada: " + error);
+                    pregunta.Text = "en que celda se escribe y como se pone una formula";
+                    respuesta.Text = "preguntando...";
+                    Thread h = new Thread(delegate()
+                    {
+                        string e2;
+                        string resp = Responder(pregunta.Text, out e2);
+                        try { f.BeginInvoke(new Action(delegate() { respuesta.Text = resp; })); } catch { }
+                    });
+                    h.IsBackground = true;
+                    h.Start();
+                });
                 ventanaConocimiento = f;
                 f.Show();
             }
@@ -689,7 +689,6 @@ namespace Visor
             if (!okBusqueda) fallos++;
 
             // 4. Sin pasajes no se inventa: el indice vacio tiene que decirlo.
-            string error;
             List<Hallazgo> vacio = new List<Hallazgo>();
             bool okVacio = vacio.Count == 0;
             sb.AppendLine((okVacio ? "ok   " : "FALLO") + "  sin pasajes que pasen el umbral, la respuesta es 'no encontre', no una invencion");
