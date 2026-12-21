@@ -618,6 +618,21 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { Write-Host "::warning::la prueba del overlay no salio limpia" }
 
+      - name: Probar que un movimiento que no movio nada no se reporta como aplicado
+        timeout-minutes: 3
+        # La maquina del usuario contesto codigo 0 con el cursor clavado y el agente lo
+        # reporto como APLICADO. Esa linea es la que manda a buscar el fallo donde no esta,
+        # asi que se prueba aqui y pone rojo si vuelve a decir que se aplico sin moverse.
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:LOCALAPPDATA 'Visor\prueba-entrada.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-entrada' -PassThru -Wait
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-entrada.txt" }
+          "### Entrada comprobada" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "un movimiento sin desplazamiento se sigue reportando como aplicado, o la causa no se puede leer" }
+
       - name: Probar el registro de la tarea de inicio
         timeout-minutes: 5
         shell: pwsh

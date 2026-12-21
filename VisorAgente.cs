@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.78")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.78")]
+[assembly: System.Reflection.AssemblyVersion("2.3.79")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.79")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -87,6 +87,7 @@ namespace Visor
             bool microfonos = false;
             bool pruebaWhisper = false;
             bool ratonPrueba = false;
+            bool entradaPrueba = false;
             bool overlayPrueba = false;
             bool pruebaVoz = false;
             bool pruebaTareas = false;
@@ -146,6 +147,7 @@ namespace Visor
                     if (args[i] == "--prueba-ventana") ventana = true;
                     if (args[i] == "--prueba-vidrio") vidrioPrueba = true;
                     if (args[i] == "--prueba-mouse") ratonPrueba = true;
+                    if (args[i] == "--prueba-entrada") entradaPrueba = true;
                     if (args[i] == "--prueba-voz") { pruebaVoz = true; }
                     if (args[i] == "--microfonos") { microfonos = true; }
                     if (args[i] == "--prueba-whisper") { pruebaWhisper = true; }
@@ -213,6 +215,7 @@ namespace Visor
                 if (ventana) { Environment.Exit(PruebaVentana()); return; }
                 if (vidrioPrueba) { Environment.Exit(PruebaVidrio()); return; }
                 if (ratonPrueba) { string l = PruebaDeMovimientoDetallada(); Console.Write(l + Environment.NewLine); try { File.WriteAllText(Path.Combine(Carpeta, "prueba-mouse.txt"), l + Environment.NewLine); } catch { } Environment.Exit(0); return; }
+                if (entradaPrueba) { Environment.Exit(PruebaEntrada()); return; }
                 if (overlayPrueba) { Environment.Exit(PruebaOverlay()); return; }
                 if (pruebaVoz) { Environment.Exit(PruebaVoz()); return; }
                 if (microfonos) { Environment.Exit(ProbarMicrofonos()); return; }
@@ -3660,6 +3663,54 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch (Exception e) { Escribir("RECETA FALLO " + e.Message); return 4; }
         }
 
+        // La regla que costo caro: un movimiento que no movio nada no se reporta como
+        // aplicado, y la linea dice la causa. Se prueba la decision y el texto, que es lo que
+        // se puede probar sin raton; el movimiento de verdad se mide en la maquina del usuario.
+        static int PruebaEntrada()
+        {
+            try { File.WriteAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), ""); } catch { }
+            AttachConsole(-1);
+            Escribir("ENTRADA inicio " + DateTime.Now.ToString("s"));
+            int fallos = 0;
+            Action<string, bool> Caso = delegate(string nombre, bool ok)
+            {
+                if (!ok) fallos++;
+                Escribir((ok ? "ok   " : "FALLO") + "  " + nombre);
+            };
+
+            string sinVia = TextoDeMovimiento(false, "", "sendinput=no setcursorpos=no", "recorte=no sesion=1");
+            Caso("sin desplazamiento se dice con la palabra exacta y la causa",
+                sinVia.IndexOf("APLICADO sin desplazamiento") >= 0 && sinVia.IndexOf("recorte=no") >= 0);
+            Caso("el desplazamiento que no llego a un pixel no se disfraza de otra cosa",
+                TextoDeMovimiento(false, "", "sendinput=no setcursorpos=no", "causa X").IndexOf("sendinput=no") >= 0);
+            Caso("cuando SendInput lo movio no se agrega nada al detalle", TextoDeMovimiento(true, "sendinput", "sendinput=si", "x") == "");
+            Caso("cuando lo movio otra via, se dice cual",
+                TextoDeMovimiento(true, "setcursorpos", "setcursorpos=si", "x").IndexOf("setcursorpos") >= 0);
+
+            string lineaSin = LineaDeEvento("mover", "x=542 y=225" + sinVia, 0);
+            Caso("la linea del evento no dice APLICADO a secas cuando no hubo desplazamiento",
+                lineaSin.IndexOf("APLICADO sin desplazamiento") >= 0 && !lineaSin.EndsWith(" APLICADO"));
+            Caso("la linea del evento no dice FALLO cuando el sistema acepto el evento",
+                lineaSin.IndexOf("FALLO") < 0);
+            string lineaOk = LineaDeEvento("mover", "x=542 y=225", 0);
+            Caso("el movimiento que si se movio sigue diciendo APLICADO", lineaOk.EndsWith(" APLICADO"));
+            Caso("un evento rechazado sigue diciendo FALLO con su codigo",
+                LineaDeEvento("mover", "x=1 y=2", 5).IndexOf("FALLO codigo=5") >= 0);
+
+            string causa = CausaDeNoMovimiento();
+            Escribir("causa medida en este runner: " + causa);
+            Caso("la causa trae recorte, sesion, remota y sesion del frente",
+                causa.IndexOf("recorte=") >= 0 && causa.IndexOf("sesion=") >= 0
+                && causa.IndexOf("remota=") >= 0 && causa.IndexOf("sesion_del_frente=") >= 0);
+            Caso("el recorte del cursor se puede leer (vacio o un rectangulo de cuatro numeros)",
+                RecorteDelCursor() == "" || RecorteDelCursor().Split(',').Length == 4);
+            Caso("un punto imposible no cuenta como que el cursor esta ahi", !CursorEn(-99999, -99999));
+
+            Escribir(fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos));
+            try { File.AppendAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), (fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos)) + Environment.NewLine); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
         static int PruebaOverlay()
         {
             try { File.WriteAllText(Path.Combine(Carpeta, "overlay.txt"), ""); } catch { }
@@ -4538,16 +4589,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Rectangle v = SystemInformation.VirtualScreen;
             int objetivoX = v.Left + v.Width / 2;
             int objetivoY = v.Top + v.Height / 2;
-            int codigo = MoverEntrada(objetivoX, objetivoY);
+            int codigo;
+            string pasos;
+            string via = MoverComprobado(objetivoX, objetivoY, out codigo, out pasos);
             Thread.Sleep(150);
             POINT quedo;
             bool hayQuedo = GetCursorPos(out quedo);
             bool movio = hayAntes && hayQuedo && (Math.Abs(quedo.X - antes.X) > 2 || Math.Abs(quedo.Y - antes.Y) > 2);
             bool cayo = hayQuedo && Math.Abs(quedo.X - objetivoX) <= 2 && Math.Abs(quedo.Y - objetivoY) <= 2;
             string linea = "prueba de movimiento: pedi " + objetivoX + "," + objetivoY + " codigo=" + codigo
+                + " via=" + (via.Length == 0 ? "ninguna" : via)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
-                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"));
+                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
+                + (cayo ? "" : (" causas: " + pasos + " causa: " + CausaDeNoMovimiento()));
             if (hayAntes)
             {
                 int volvio = MoverEntrada(antes.X, antes.Y);
@@ -4685,7 +4740,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             string linea = "prueba de movimiento: pedi " + x + "," + y + " codigo=" + ca
                 + " antes=" + deDonde
                 + " quedo=" + PuntoDe(h3, p3)
-                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"));
+                + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
+                + (cayo ? "" : (" causa: " + CausaDeNoMovimiento()));
             if (hayAntes)
             {
                 int volvio = MoverEntrada(antes.X, antes.Y);
@@ -5973,6 +6029,147 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return "codigo de Windows " + codigo;
         }
 
+        // ---------------- Entrada comprobada: no se dice aplicado si no se movio -------------
+        // Su maquina contesto codigo 0 y el cursor se quedo donde estaba, y el agente lo
+        // reporto como APLICADO. Eso manda a buscar el fallo donde no esta. Ahora cada
+        // movimiento se lee de vuelta; si no se movio, se prueban las otras vias y, si
+        // ninguna lo logra, la linea dice "APLICADO sin desplazamiento" y la causa.
+
+        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [DllImport("user32.dll", SetLastError = true)] static extern bool GetClipCursor(out RECT rc);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool ClipCursor(IntPtr rc);
+        [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr h);
+        [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out POINT p);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+        [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int sesion);
+
+        // El cursor esta donde se pidio (con dos pixeles de margen).
+        internal static bool CursorEn(int x, int y)
+        {
+            POINT p;
+            return GetCursorPos(out p) && Math.Abs(p.X - x) <= 2 && Math.Abs(p.Y - y) <= 2;
+        }
+
+        // El recorte del cursor: si otro programa lo encerro en un rectangulo, todo lo que se
+        // pida fuera de el se queda dentro y las tres vias contestan codigo 0. Vacio = sin
+        // recorte. Es una de las causas que dejaban el cursor clavado en 469,259.
+        internal static string RecorteDelCursor()
+        {
+            try
+            {
+                RECT r;
+                if (!GetClipCursor(out r)) return "";
+                if (r.Right - r.Left <= 0 || r.Bottom - r.Top <= 0) return "";
+                Rectangle v = SystemInformation.VirtualScreen;
+                if (r.Left <= v.Left && r.Top <= v.Top && r.Right >= v.Right && r.Bottom >= v.Bottom) return "";
+                return r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom;
+            }
+            catch { return ""; }
+        }
+
+        // Enganchar este hilo al escritorio que de verdad recibe la entrada. Si el hilo esta
+        // en otro escritorio, se manda la entrada a uno que nadie ve y todo contesta 0.
+        static bool EngancharseAlEscritorioDeEntrada()
+        {
+            try
+            {
+                IntPtr d = OpenInputDesktop(0, false, 0x0100 | 0x0080 | 0x0040);
+                if (d == IntPtr.Zero) return false;
+                bool ok = SetThreadDesktop(d);
+                if (!ok) { try { CloseDesktop(d); } catch { } }
+                return ok;
+            }
+            catch { return false; }
+        }
+
+        // Una linea con todo lo que puede impedir que la entrada llegue, para que la causa se
+        // lea en el registro del portal sin adivinar desde fuera.
+        internal static string CausaDeNoMovimiento()
+        {
+            string recorte = RecorteDelCursor();
+            int sesion = -1, consola = -1, sesionFrente = -1, remota = 0;
+            try { sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+            try { consola = WTSGetActiveConsoleSessionId(); } catch { }
+            try { remota = GetSystemMetrics(0x1000); } catch { }   // SM_REMOTESESSION
+            try
+            {
+                uint pid;
+                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                if (pid != 0) ProcessIdToSessionId((int)pid, out sesionFrente);
+            }
+            catch { }
+            bool alcanzable;
+            string entrada = NombreDelEscritorioDeEntrada(out alcanzable);
+            string fisico = "?";
+            try { POINT fis; if (GetPhysicalCursorPos(out fis)) fisico = fis.X + "," + fis.Y; } catch { }
+            return "recorte=" + (recorte.Length == 0 ? "no" : recorte)
+                + " sesion=" + sesion + "/" + EstadoDeConexion() + " consola=" + consola
+                + " entrada=" + entrada + (alcanzable ? "" : " (no alcanzable)")
+                + " remota=" + (remota == 1 ? "si" : "no")
+                + " sesion_del_frente=" + sesionFrente
+                + " fisico=" + fisico;
+        }
+
+        // Mueve probando las vias en orden y comprobando cada una. Devuelve la que lo logro
+        // (vacio si ninguna) y deja en pasos el resultado de cada intento.
+        internal static string MoverComprobado(int x, int y, out int codigo, out string pasos)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            codigo = MoverEntrada(x, y);                       // SendInput absoluto
+            sb.Append("sendinput=" + (CursorEn(x, y) ? "si" : "no"));
+            if (CursorEn(x, y)) { pasos = sb.ToString(); return "sendinput"; }
+            int c2 = MoverCursor(x, y);                        // SetCursorPos
+            sb.Append(" setcursorpos=" + (CursorEn(x, y) ? "si" : "no"));
+            if (CursorEn(x, y)) { codigo = c2; pasos = sb.ToString(); return "setcursorpos"; }
+            string recorte = RecorteDelCursor();
+            if (recorte.Length > 0)
+            {
+                // Alguien tiene el cursor encerrado: se suelta y se repite.
+                try { ClipCursor(IntPtr.Zero); } catch { }
+                Thread.Sleep(40);
+                int c3 = MoverEntrada(x, y);
+                bool fue = CursorEn(x, y);
+                sb.Append(" soltar_recorte(" + recorte + ")=" + (fue ? "si" : "no"));
+                if (fue) { codigo = c3; pasos = sb.ToString(); return "soltar el recorte"; }
+            }
+            if (EngancharseAlEscritorioDeEntrada())
+            {
+                int c4 = MoverEntrada(x, y);
+                bool fue = CursorEn(x, y);
+                sb.Append(" escritorio_entrada=" + (fue ? "si" : "no"));
+                if (fue) { codigo = c4; pasos = sb.ToString(); return "enganchado al escritorio de entrada"; }
+            }
+            pasos = sb.ToString();
+            return "";
+        }
+
+        // La decision, aparte de la entrada de verdad, para poder probarla sin raton.
+        internal static string TextoDeMovimiento(bool seMovio, string via, string pasos, string causa)
+        {
+            if (seMovio && via != null && via.Length > 0)
+                return (via == "sendinput") ? "" : (" (se movio con " + via + ": " + pasos + ")");
+            return " APLICADO sin desplazamiento: ninguna via movio el cursor [" + pasos + "] causa: " + causa;
+        }
+
+        // Mueve y deja en detalle lo que hay que anadir a la linea del evento.
+        internal static int MoverConDetalle(int x, int y, ref string detalle)
+        {
+            POINT antes;
+            bool hayAntes = GetCursorPos(out antes);
+            int codigo;
+            string pasos;
+            string via = MoverComprobado(x, y, out codigo, out pasos);
+            POINT quedo;
+            bool hayQuedo = GetCursorPos(out quedo);
+            bool seMovio = hayAntes && hayQuedo && (quedo.X != antes.X || quedo.Y != antes.Y);
+            // Pedir el punto donde ya estaba no es un fallo: no habia nada que mover.
+            if (!seMovio && via.Length > 0 && hayQuedo && Math.Abs(quedo.X - x) <= 2 && Math.Abs(quedo.Y - y) <= 2)
+                seMovio = true;
+            detalle = (detalle == null ? "" : detalle) + TextoDeMovimiento(seMovio, via, pasos, CausaDeNoMovimiento());
+            return codigo;
+        }
+
         // Mover el cursor por SendInput con la posicion absoluta incluida, que es lo que
         // de verdad llega: comprobado en la CI del 20 dic, con SetCursorPos el cursor se
         // movia pero el clic siguiente caia donde estaba antes y el boton no se pulsaba.
@@ -6053,8 +6250,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // codigo. El archivo local no sirve: ni el ni el portal pueden leer su maquina.
         internal static string LineaDeEvento(string tipo, string detalle, int codigo)
         {
+            // Un movimiento que no movio nada no puede salir como APLICADO a secas: el
+            // detalle ya trae "APLICADO sin desplazamiento" con la causa, y aqui se respeta.
+            bool sinDesplazamiento = codigo == 0 && detalle != null && detalle.IndexOf("APLICADO sin desplazamiento") >= 0;
             string linea = "vivo evento " + tipo + ((detalle != null && detalle.Length > 0) ? " " + detalle : "")
-                + (codigo == 0 ? " APLICADO" : (" FALLO codigo=" + codigo + " (" + MotivoDeCodigo(codigo) + ")"));
+                + (codigo == 0 ? (sinDesplazamiento ? "" : " APLICADO") : (" FALLO codigo=" + codigo + " (" + MotivoDeCodigo(codigo) + ")"));
             if (codigo != 0)
             {
                 int sesion = -1, consola = -1;
@@ -6165,12 +6365,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         internal static void AvisarEvento(string tipo, string detalle, int codigo)
         {
+            bool sinDesplazamiento = codigo == 0 && detalle != null && detalle.IndexOf("APLICADO sin desplazamiento") >= 0;
             if (tipo != "mover")
             {
                 AnotarRemoto(LineaDeEvento(tipo, detalle, codigo));
                 return;
             }
-            if (codigo != 0)
+            if (codigo != 0 || sinDesplazamiento)
             {
                 movimientosFallados++;
                 AnotarRemoto(LineaDeEvento(tipo, detalle, codigo));
@@ -6240,35 +6441,41 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     DeltaAPixeles(dx, dy, vv.Width, vv.Height, out pdx, out pdy);
                     int nx2, ny2;
                     PuntoRelativo(actual.X, actual.Y, pdx, pdy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
-                    codigo = MoverEntrada(nx2, ny2);
+                    string pasosRel;
+                    string viaRel = MoverComprobado(nx2, ny2, out codigo, out pasosRel);
                     POINT despues;
                     bool seMovio = GetCursorPos(out despues) && (despues.X != actual.X || despues.Y != actual.Y);
+                    if (!seMovio && pdx == 0 && pdy == 0) seMovio = true;   // no habia nada que mover
                     detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2
                         + " dx=" + dx + " dy=" + dy + " -> " + pdx + "," + pdy + " px"
-                        + (seMovio ? "" : " (APLICADO sin desplazamiento: no llego a un pixel)");
+                        + (seMovio
+                            ? (viaRel != "" && viaRel != "sendinput" ? (" (se movio con " + viaRel + ": " + pasosRel + ")") : "")
+                            : (pdx == 0 && pdy == 0
+                                ? " (el desplazamiento no llego a un pixel: dx=" + dx + " dy=" + dy + " son 0 px)"
+                                : TextoDeMovimiento(false, viaRel, pasosRel, CausaDeNoMovimiento())));
                 }
                 else codigo = -1;
             }
             else if (tipo == "mover")
             {
-                if (hay) codigo = MoverEntrada(px, py);
+                if (hay) codigo = MoverConDetalle(px, py, ref detalle);
                 else codigo = -1;
             }
             else if (tipo == "abajo")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
                 codigo = Boton(0x0002, 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "arriba")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
                 codigo = Boton(0x0004, 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "clic_der")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(25); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(25); }
                 codigo = Boton(0x0008, 0);
                 Thread.Sleep(25);
                 int r2 = Boton(0x0010, 0);
@@ -6277,7 +6484,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "doble")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(30); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(30); }
                 codigo = rm;
                 for (int i = 0; i < 2; i++)
                 {
@@ -6300,8 +6507,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (conDestino && (px2 != px || py2 != py))
                 {
                     // Vino con destino de verdad: arrastre completo de una vez.
-                    Rectangle v = SystemInformation.VirtualScreen;
-                    codigo = MoverEntrada(px, py);
+                    codigo = MoverConDetalle(px, py, ref detalle);
                     Thread.Sleep(40);
                     int rb = Boton(0x0002, 0);
                     if (codigo == 0) codigo = rb;
@@ -6320,7 +6526,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 else if (conDestino)
                 {
                     // Es el arranque del gesto: se aprieta aqui y se suelta con el "soltar".
-                    codigo = MoverEntrada(px, py);
+                    codigo = MoverConDetalle(px, py, ref detalle);
                     Thread.Sleep(20);
                     int rb = Boton(0x0002, 0);
                     if (codigo == 0) codigo = rb;
@@ -6331,7 +6537,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "abajo_arriba")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(20); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(20); }
                 codigo = Boton(0x0002, 0);
                 Thread.Sleep(30);
                 int r2 = Boton(0x0004, 0);
@@ -6340,7 +6546,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "soltar")
             {
-                if (hay) { rm = MoverEntrada(px, py); Thread.Sleep(15); }
+                if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
                 codigo = Boton(0x0004, 0);
                 if (codigo == 0) codigo = rm;
                 if (arrastrando)
