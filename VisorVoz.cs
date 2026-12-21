@@ -755,6 +755,9 @@ namespace Visor
             CerrarVentana();
             fallos += Caso(sb, "con la ventana cerrada vuelve a pedir la palabra", "abre excel", 0.90, false, true, false, "", false);
             // El aviso tiene que decir sin ambiguedad en cual de los tres estados esta.
+            // El aviso solo dice "esperando"/"escuchando" si hay motor; sin motor dice la verdad.
+            bool vozAntes = VozActiva;
+            VozActiva = true;
             bool e0, e1, e2;
             EscuchaSiempre = false;
             e0 = EstadoDeEscucha() == "en linea";
@@ -767,6 +770,11 @@ namespace Visor
             EscuchaSiempre = false;
             sb.AppendLine(((e0 && e1 && e2) ? "ok   " : "FALLO") + "  el aviso distingue apagado / esperando la palabra / escuchando");
             if (!(e0 && e1 && e2)) fallos++;
+            VozActiva = false;
+            bool e3 = EstadoDeEscucha() == "sin microfono";
+            sb.AppendLine((e3 ? "ok   " : "FALLO") + "  sin motor el aviso dice 'sin microfono', no 'esperando': " + EstadoDeEscucha());
+            if (!e3) fallos++;
+            VozActiva = vozAntes;
 
             // El cuerpo de /a/orden: la frase ambiente lleva su marca y su confianza; la del
             // push-to-talk no, para que el portal la trate como orden directa.
