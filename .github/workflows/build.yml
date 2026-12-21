@@ -578,6 +578,7 @@ jobs:
           if (-not $todo) { throw "alguna de las tres ordenes no paso: no se publica" }
 
       - name: Probar la actualizacion (descarga y hash contra un release real)
+        id: prueba_actualizacion
         continue-on-error: true
         timeout-minutes: 4
         shell: pwsh
@@ -588,6 +589,20 @@ jobs:
           $f = Join-Path $env:LOCALAPPDATA 'Visor\actualizar.txt'
           if (Test-Path $f) { Write-Host "--- actualizar.txt ---"; Get-Content $f }
           if ($p.HasExited -and $p.ExitCode -ne 0) { Write-Host "::warning::la prueba de actualizacion no salio limpia (codigo $($p.ExitCode))" }
+
+      - name: Avisar si la prueba de actualizacion no corrio
+        # No bloquea el release (depende de la red de GitHub), pero no puede pasar en silencio:
+        # si falla o se salta, queda una linea en el resumen de la corrida.
+        if: always()
+        shell: pwsh
+        run: |
+          $r = "${{ steps.prueba_actualizacion.outcome }}"
+          if ($r -ne 'success') {
+            Write-Host "::warning::la prueba de actualizacion no corrio o fallo ($r): probablemente red. El release NO se bloquea."
+            "### Aviso`n- la prueba de actualizacion no corrio o fallo ($r): probablemente red. El release NO se bloquea." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } else {
+            Write-Host "prueba de actualizacion: corrio y paso"
+          }
 
       - name: Probar el overlay (siempre encima, sin robar el foco)
         timeout-minutes: 3
