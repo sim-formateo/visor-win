@@ -5759,6 +5759,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // aunque el evento se diera por aplicado. Y lo que no llega a un pixel se acumula.
         static double restoDx = 0, restoDy = 0;
 
+        internal static void OlvidarResto()
+        {
+            restoDx = 0;
+            restoDy = 0;
+        }
+
         internal static void DeltaAPixeles(double dx, double dy, int ancho, int alto, out int px, out int py)
         {
             bool fraccion = Math.Abs(dx) < 1.0 && Math.Abs(dy) < 1.0;
@@ -6497,16 +6503,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!okBorde2) fallos++;
 
             // dx/dy son fraccion de la imagen, no pixeles: 0.0487 sobre 1920 son 93 px.
+            OlvidarResto();
             int fdx, fdy;
             DeltaAPixeles(0.0487, -0.0025, 1920, 1080, out fdx, out fdy);
-            bool okFraccion = fdx == 93 && fdy == -3;
-            sb.AppendLine((okFraccion ? "ok   " : "FALLO") + "  dx=0.0487 sobre 1920 son " + fdx + " px (y dy=-0.0025 sobre 1080 son " + fdy + ")");
+            int esperadoX = (int)Math.Round(0.0487 * 1920), esperadoY = (int)Math.Round(-0.0025 * 1080);
+            bool okFraccion = fdx == esperadoX && fdy == esperadoY && fdx > 50;
+            sb.AppendLine((okFraccion ? "ok   " : "FALLO") + "  dx=0.0487 sobre 1920 son " + fdx + " px (esperado " + esperadoX + "); dy=-0.0025 sobre 1080 son " + fdy);
             if (!okFraccion) fallos++;
             // Lo que no llega a un pixel no se pierde: se acumula hasta que llega.
+            OlvidarResto();
             int ax1, ay1, ax2, ay2;
-            DeltaAPixeles(0.0001, 0, 1920, 1080, out ax1, out ay1);
-            DeltaAPixeles(0.0001, 0, 1920, 1080, out ax2, out ay2);
-            bool okAcumula = ax1 == 0 && ax2 >= 0;
+            DeltaAPixeles(0.0002, 0, 1920, 1080, out ax1, out ay1);
+            DeltaAPixeles(0.0002, 0, 1920, 1080, out ax2, out ay2);
+            bool okAcumula = ax1 == 0 && ax2 == 1;
             sb.AppendLine((okAcumula ? "ok   " : "FALLO") + "  el desplazamiento de menos de un pixel se acumula: " + ax1 + " y luego " + ax2);
             if (!okAcumula) fallos++;
 
