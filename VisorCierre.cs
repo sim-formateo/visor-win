@@ -119,6 +119,13 @@ namespace Visor
             // orden no trae pasos ni objetivo, contestaba "La orden no trae pasos ni objetivo":
             // el boton Ejecutar del portal no hacia nada y el no sabia por que.
             else if (Programa.Tareas.EsAccionDeTarea(Str(orden, "action"))) Programa.Tareas.CorrerTareaDelPortal(orden);
+            // Actualizar el portal que corre en esta misma maquina desde el release del Visor.
+            else if (Str(orden, "action") == "actualizar_portal")
+            {
+                string lineaPortal = Programa.ActualizarPortalLocal(false);
+                try { Programa.AnotarConsola(lineaPortal); } catch { }
+                try { Programa.AnotarRemoto(lineaPortal); } catch { }
+            }
             else
             {
                 // Si la accion no es ninguna de las conocidas, se dice en la bitacora en vez de

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.8")]
+[assembly: System.Reflection.AssemblyVersion("2.8.9")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.9")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -474,6 +474,19 @@ namespace Visor
                             if (inst.IndexOf("LISTO") >= 0) vncEntrada = 0;
                         }
                         catch (Exception eInst) { AnotarConsola("vnc instalacion: NO PUDE (" + Corto(eInst.Message) + ")"); }
+                        // El portal vive en esta misma maquina: si esta por detras de la version
+                        // que trae el Visor, se actualiza solo. Es lo que pidio el: no volver a
+                        // correr bats ni tocar nada a mano.
+                        try
+                        {
+                            string lineaPortal = ActualizarPortalLocal(true);
+                            if (lineaPortal.Length > 0)
+                            {
+                                AnotarConsola(lineaPortal);
+                                try { AnotarRemoto(lineaPortal); } catch { }
+                            }
+                        }
+                        catch (Exception ePort) { AnotarConsola("portal NO PUDE (" + Corto(ePort.Message) + ")"); }
                         // Esta linea es la que dice, sin adivinar, si los eventos van por RFB:
                         // es lo primero que hay que mirar en su bitacora.
                         try
@@ -8423,6 +8436,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine((okInst ? "ok   " : "FALLO") + "  la instalacion del VNC dice LISTO o NO PUDE con el motivo: " + iBien);
             if (!okInst) fallos++;
             sb.AppendLine("info    sin permisos diria: " + iSin);
+
+            // El portal local: las decisiones, sin tocar archivos ni reiniciar nada.
+            string pYa = TextoDelPortal(true, false, "", false, "2.7.9", false);
+            string pOcup = TextoDelPortal(false, true, "", false, "2.7.8", false);
+            string pMal = TextoDelPortal(false, false, "no pude bajar portal.js", false, "2.7.8", false);
+            string pBien = TextoDelPortal(false, false, "", true, "2.7.9", false);
+            string pVolvio = TextoDelPortal(false, false, "el portal no dijo la 2.7.9", false, "2.7.8", true);
+            bool okPortal = pYa.IndexOf("ya estaba") >= 0
+                && pOcup.IndexOf("vista en vivo") >= 0
+                && pMal.IndexOf("NO PUDE") >= 0 && pMal.IndexOf("no pude bajar portal.js") >= 0
+                && pBien == "portal actualizado: 2.7.9"
+                && pVolvio.IndexOf("restaure los respaldos") >= 0;
+            sb.AppendLine((okPortal ? "ok   " : "FALLO") + "  el portal dice LISTO o NO PUDE con el motivo: " + pBien);
+            if (!okPortal) fallos++;
 
             string vivo = "no hay servidor VNC en esta maquina (el saludo no se puede probar aqui)";
             try

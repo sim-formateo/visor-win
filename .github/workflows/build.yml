@@ -14,6 +14,8 @@ on:
       - "VisorVnc.cs"
       - "VisorVncCuadro.cs"
       - "VisorVncInstalar.cs"
+      - "VisorPortalLocal.cs"
+      - "portal/**"
       - "VisorVentana.cs"
       - "VisorCamara.cs"
       - "VisorOcr.cs"
@@ -96,7 +98,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorVozTelefono.cs VisorTareas.cs VisorVnc.cs VisorVncCuadro.cs VisorVncInstalar.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs VisorConocimiento.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorVozTelefono.cs VisorTareas.cs VisorVnc.cs VisorVncCuadro.cs VisorVncInstalar.cs VisorPortalLocal.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs VisorConocimiento.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -1308,3 +1310,5 @@ jobs:
             herramientas/instalar-vnc.bat
             herramientas/instalar-vnc.ps1
             herramientas/LEEME-vnc.txt
+            portal/portal.js
+            portal/servidor.mjs
