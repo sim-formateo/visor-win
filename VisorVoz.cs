@@ -698,7 +698,7 @@ namespace Visor
                 string f = Path.Combine(Carpeta, "voz.txt");
                 FileInfo fi = new FileInfo(f);
                 if (fi.Exists && fi.Length > 200000) File.Delete(f);
-                File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss") + "  " + linea + Environment.NewLine);
+                File.AppendAllText(f, DateTime.Now.ToString("HH:mm:ss") + "  " + Programa.Enmascarar(linea) + Environment.NewLine);
             }
             catch { }
         }

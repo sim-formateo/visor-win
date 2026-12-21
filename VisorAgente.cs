@@ -572,7 +572,7 @@ namespace Visor
 
         internal static void AnotarConsola(string linea)
         {
-            linea = Instancia + " " + linea;
+            linea = Enmascarar(Instancia + " " + linea);
             try { Console.WriteLine(linea); } catch { }
             try
             {
@@ -614,10 +614,31 @@ namespace Visor
             catch { }
         }
 
+        // Un token que entra al registro es un token publicado: el 20 de diciembre se colo uno
+        // en el log del portal y hubo que revocarlo. Todo lo que se guarda o se manda pasa por
+        // aqui y sale con forma de token enmascarada, sin depender de que el que llama se acuerde.
+        internal static string Enmascarar(string linea)
+        {
+            if (linea == null || linea.Length < 20) return linea;
+            try
+            {
+                string r = System.Text.RegularExpressions.Regex.Replace(linea,
+                    @"(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})",
+                    new System.Text.RegularExpressions.MatchEvaluator(delegate(System.Text.RegularExpressions.Match m)
+                    {
+                        string v = m.Value;
+                        return v.Substring(0, 4) + "***" + v.Substring(v.Length - 4);
+                    }));
+                r = System.Text.RegularExpressions.Regex.Replace(r, @"(?i)(bearer\s+)[A-Za-z0-9._\-]{16,}", "$1***");
+                return r;
+            }
+            catch { return linea; }
+        }
+
         // El cuerpo que espera /a/log. Va aparte para poder probarlo sin red.
         internal static string CuerpoDeLog(string id, string linea)
         {
-            return "{\"id\":\"" + Esc(id) + "\",\"linea\":\"" + Esc(linea) + "\"}";
+            return "{\"id\":\"" + Esc(id) + "\",\"linea\":\"" + Esc(Enmascarar(linea)) + "\"}";
         }
 
         // El cuerpo cuando van varias lineas juntas. "linea" se conserva con todas pegadas para
@@ -627,12 +648,12 @@ namespace Visor
         {
             if (lineas == null || lineas.Count == 0) return CuerpoDeLog(id, "");
             StringBuilder sb = new StringBuilder();
-            sb.Append("{\"id\":\"").Append(Esc(id)).Append("\",\"linea\":\"").Append(Esc(string.Join("\n", lineas.ToArray()))).Append("\"");
+            sb.Append("{\"id\":\"").Append(Esc(id)).Append("\",\"linea\":\"").Append(Esc(Enmascarar(string.Join("\n", lineas.ToArray())))).Append("\"");
             sb.Append(",\"lineas\":[");
             for (int i = 0; i < lineas.Count; i++)
             {
                 if (i > 0) sb.Append(",");
-                sb.Append("\"").Append(Esc(lineas[i])).Append("\"");
+                sb.Append("\"").Append(Esc(Enmascarar(lineas[i]))).Append("\"");
             }
             sb.Append("]}");
             return sb.ToString();
@@ -5951,6 +5972,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         internal static void AnotarRemoto(string linea)
         {
             if (linea == null || linea.Length == 0) return;
+            linea = Enmascarar(linea);
             lock (candadoRemoto)
             {
                 if (colaRemota.Count >= 200)
@@ -6412,6 +6434,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okCuerpo = cuerpo == "{\"id\":\"pc-1\",\"linea\":\"dijo \\\"hola\\\"\"}";
             sb.AppendLine((okCuerpo ? "ok   " : "FALLO") + "  el cuerpo de /a/log lleva el id y la linea escapada: " + cuerpo);
             if (!okCuerpo) fallos++;
+
+            // Un token no puede quedar escrito en el registro, ni por error.
+            string conToken = "push con ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 listo";
+            string tapado = Enmascarar(conToken);
+            string cuerpoToken = CuerpoDeLog("pc-1", conToken);
+            bool okTapado = !tapado.Contains("ABCDEFGHIJKLMNOP") && tapado.Contains("***") && tapado.Contains("ghp_")
+                && !cuerpoToken.Contains("ABCDEFGHIJKLMNOP") && Enmascarar("VOZ lista: es-ES") == "VOZ lista: es-ES"
+                && Enmascarar("Bearer abcdefghijklmnopqrstuvwxyz0123").Contains("Bearer ***");
+            sb.AppendLine((okTapado ? "ok   " : "FALLO") + "  el registro enmascara cualquier cosa con forma de token: " + tapado);
+            if (!okTapado) fallos++;
 
             // El lote: tres lineas en una sola peticion, con el texto junto y la lista aparte.
             List<string> tres = new List<string>();
