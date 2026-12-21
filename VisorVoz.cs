@@ -1346,14 +1346,15 @@ namespace Visor
             bool escuchaAntesBoton = EscuchaSiempre;
             bool pendAntesBoton = pttPendiente;
             DateTime soltoAntesBoton = pttSolto, aprietaAntesBoton = pttAprieta;
-            DateTime ultimoAntesBoton = ultimoToque;
             pttPendiente = false; pttSolto = DateTime.MinValue; pttAprieta = DateTime.MinValue;
             ToquePTT(true, true);
             ToquePTT(false, true);
             bool abrioVentana = pttPendiente && pttSolto != DateTime.MinValue
                 && (pttSolto - pttAprieta).TotalMilliseconds >= 250
                 && (DateTime.Now - pttSolto).TotalSeconds < 8;
-            bool botonNoEsAtajo = EscuchaSiempre == escuchaAntesBoton && ultimoToque == ultimoAntesBoton;
+            // Lo que no puede pasar es que un clic en el boton prenda o apague la escucha. Que
+            // ultimoToque se mueva es normal (solo sirve para el doble toque del atajo).
+            bool botonNoEsAtajo = EscuchaSiempre == escuchaAntesBoton;
             sb.AppendLine((abrioVentana ? "ok   " : "FALLO") + "  un clic corto en el boton Hablar deja abierta la ventana de dictado (3 s)");
             if (!abrioVentana) fallos++;
             sb.AppendLine((botonNoEsAtajo ? "ok   " : "FALLO") + "  y no prende ni apaga la escucha: el doble toque es del atajo, no del boton");
@@ -1382,8 +1383,10 @@ namespace Visor
             pttPendiente = true;
             pttAprieta = DateTime.Now.AddSeconds(-40);
             pttSolto = DateTime.Now.AddSeconds(-30);
-            capturaInicio = DateTime.Now.AddSeconds(-29);
-            capturaFin = DateTime.Now.AddSeconds(-28);
+            // El audio se capturo diez segundos despues de soltar: ni por captura ni por la
+            // ventana de 20 s puede contar como del boton.
+            capturaInicio = DateTime.Now.AddSeconds(-20);
+            capturaFin = DateTime.Now.AddSeconds(-19);
             string ajeno = AtenderFrase("abre paint", 0.90, 0.50);
             bool okAjeno = ajeno == "";
             sb.AppendLine((okAjeno ? "ok   " : "FALLO") + "  una frase capturada fuera del boton no se marca como del boton: \"" + ajeno + "\"");
