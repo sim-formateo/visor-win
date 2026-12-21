@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.92")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.92")]
+[assembly: System.Reflection.AssemblyVersion("2.3.93")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.93")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1337,13 +1337,35 @@ namespace Visor
             return origen + (int)Math.Round(f * Math.Max(0, tamano - 1));
         }
 
-        // Pixel a la coordenada absoluta de SendInput (0..65535), con el mismo rectangulo.
-        internal static int AbsolutoDeSendInput(int pixel, int origen, int tamano)
+        // Hay escalado cuando el DPI no es 96. Sin escalado, la pantalla fisica y la logica son
+        // la misma y la formula de la 2.3.88 es la que movia el cursor en su maquina; con
+        // escalado hay que hablar en pixeles fisicos.
+        internal static bool HayEscalado()
         {
-            long v = (long)(pixel - origen) * 65535L / Math.Max(1, tamano - 1);
+            int dpi = DpiDeLaPantalla();
+            return dpi > 0 && Math.Abs(dpi - 96) > 1;
+        }
+
+        // El rectangulo con el que se calcula la entrada: el fisico solo si hay escalado.
+        internal static Rectangle PantallaParaLaEntrada()
+        {
+            return HayEscalado() ? PantallaFisica() : SystemInformation.VirtualScreen;
+        }
+
+        // Pixel a la coordenada absoluta de SendInput (0..65535).
+        // fisica=false: formula de la 2.3.88, dividiendo entre el tamano (la que movia el cursor
+        // en su maquina). fisica=true: entre tamano-1, que es lo correcto en pixeles fisicos.
+        internal static int AbsolutoDeSendInput(int pixel, int origen, int tamano, bool fisica)
+        {
+            long v = (long)(pixel - origen) * 65535L / Math.Max(1, fisica ? tamano - 1 : tamano);
             if (v < 0) v = 0;
             if (v > 65535) v = 65535;
             return (int)v;
+        }
+
+        internal static int AbsolutoDeSendInput(int pixel, int origen, int tamano)
+        {
+            return AbsolutoDeSendInput(pixel, origen, tamano, HayEscalado());
         }
 
         // El DPI de la pantalla, para poder decirlo en el registro.
@@ -1355,7 +1377,7 @@ namespace Visor
 
         static int Raton(uint banderas, int x, int y)
         {
-            Rectangle v = PantallaFisica();
+            Rectangle v = PantallaParaLaEntrada();
             ENTRADA e = new ENTRADA();
             e.type = 0;
             e.mi.dx = AbsolutoDeSendInput(x, v.Left, v.Width);
@@ -3789,6 +3811,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 FraccionAPixel(0.5, 0, 1920) == 960 && FraccionAPixel(0.5, 0, 1280) == 640);
             Caso("la pantalla fisica nunca es menor que la logica",
                 PantallaFisica().Width >= SystemInformation.VirtualScreen.Width);
+            // Sin escalado se usa la formula de la 2.3.88 (dividir entre el tamano): es la que
+            // movia el cursor en su maquina. Con escalado, la de pixeles fisicos.
+            Caso("sin escalado el centro de 1920 se manda como 32767 (la formula de la 2.3.88)",
+                AbsolutoDeSendInput(960, 0, 1920, false) == 32767);
+            Caso("con escalado el centro de 1920 se manda como 32784 (pixeles fisicos)",
+                AbsolutoDeSendInput(960, 0, 1920, true) == 32784);
+            Caso("el ultimo pixel de la pantalla se manda como 65535 y el primero como 0",
+                AbsolutoDeSendInput(1919, 0, 1920, false) == 65535 && AbsolutoDeSendInput(0, 0, 1920, false) == 0
+                && AbsolutoDeSendInput(1919, 0, 1920, true) == 65535);
+            Caso("una coordenada fuera de la pantalla se recorta al borde, no se desborda",
+                AbsolutoDeSendInput(5000, 0, 1920, false) == 65535 && AbsolutoDeSendInput(-50, 0, 1920, false) == 0);
+            Escribir("entrada: escalado=" + (HayEscalado() ? "si" : "no") + " formula=" + (HayEscalado() ? "fisica" : "logica(2.3.88)")
+                + " rectangulo=" + PantallaParaLaEntrada());
             Escribir("pantalla de este runner: fisica=" + PantallaFisica() + " logica=" + SystemInformation.VirtualScreen + " dpi=" + DpiDeLaPantalla());
 
             Escribir(fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos));
@@ -4715,7 +4750,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             POINT antes;
             bool hayAntes = GetCursorPos(out antes);
-            Rectangle v = PantallaFisica();
+            Rectangle v = PantallaParaLaEntrada();
             int objetivoX = v.Left + v.Width / 2;
             int objetivoY = v.Top + v.Height / 2;
             int codigo;
@@ -4765,6 +4800,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + " logica=" + SystemInformation.VirtualScreen.Width + "x" + SystemInformation.VirtualScreen.Height
                 + " dpi=" + DpiDeLaPantalla()
                 + " pedido_absoluto=" + AbsolutoDeSendInput(objetivoX, v.Left, v.Width) + "," + AbsolutoDeSendInput(objetivoY, v.Top, v.Height)
+                + " formula=" + (HayEscalado() ? "fisica" : "logica(2.3.88)")
                 + (cayo ? "" : (" conexion=" + conexion
                     + (conexion == "desconectada" ? " (sesion desconectada: Windows no deja inyectar entrada; hay que devolverla a consola con tscon)" : "")
                     + " causas: " + pasos + extra

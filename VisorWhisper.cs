@@ -616,9 +616,14 @@ namespace Visor
 
         // Cortar por silencio: la frase ya duro lo minimo y lleva un rato callado. Aparte para
         // poder probarlo sin microfono.
+        // Tope duro de una frase. Sin esto, un microfono que entrega ruido a nivel alto sin
+        // callarse nunca (pico 1.00) no deja que llegue el silencio y el bucle junta minutos de
+        // audio en un solo pedazo: whisper tarda 30 s y el push-to-talk no puede emparejar nada.
+        internal static int MsMaximoDeFrase = 12000;
+
         internal static bool CortarPorNivel(double durMs, double silencioMs)
         {
-            return durMs >= MsMinimosDeVoz && silencioMs >= MsDeSilencioParaCortar;
+            return durMs >= MsMinimosDeVoz && (silencioMs >= MsDeSilencioParaCortar || durMs >= MsMaximoDeFrase);
         }
 
         // ---------- captura continua ----------
@@ -860,7 +865,7 @@ namespace Visor
                         double silencio = (DateTime.Now - ultimaVoz).TotalMilliseconds;
                         // Con el atajo la frase dura lo que la tecla: al soltar, se corta ya.
                         if (eraAtajo && !atajo) cortar = dur >= 300;
-                        else if (atajo) cortar = false;
+                        else if (atajo) cortar = dur >= MsMaximoDeFrase;
                         else cortar = CortarPorNivel(dur, silencio);
                     }
                     eraAtajo = atajo;
@@ -872,8 +877,11 @@ namespace Visor
                         if (datos.Length > 3200)
                         {
                             DateTime finFrase = DateTime.Now;
+                            double duro = (finFrase - inicio).TotalMilliseconds;
                             AnotarRemoto("whisper: frase cortada de " + datos.Length + " bytes pico=" + PicoDe(datos).ToString("0.00")
-                                + (eraAtajo ? " (con el boton)" : "") + " -> transcribiendo");
+                                + (eraAtajo ? " (con el boton)" : "") + " audio=" + ((int)(duro / 1000)) + "s"
+                                + (duro >= MsMaximoDeFrase ? " (por el tope: el micro no calla)" : " (por silencio)")
+                                + " -> transcribiendo");
                             TranscribirFraseLocal(datos, inicio, finFrase);
                         }
                     }

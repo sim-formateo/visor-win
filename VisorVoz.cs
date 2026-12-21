@@ -1483,6 +1483,11 @@ namespace Visor
             if (!okMotor) fallos++;
             sb.AppendLine((okVad ? "ok   " : "FALLO") + "  el detector de voz corta por nivel y por silencio, no por tiempo fijo");
             if (!okVad) fallos++;
+            // Tope duro: un micro que no calla nunca (pico 1.00) junto 265 s de audio en un solo
+            // pedazo y whisper tardaba 30 s. A partir del tope se corta aunque no haya silencio.
+            bool okTope = CortarPorNivel(MsMaximoDeFrase + 1000, 0) && !CortarPorNivel(MsMaximoDeFrase - 1000, 0);
+            sb.AppendLine((okTope ? "ok   " : "FALLO") + "  una frase que no se calla se corta al tope de " + (MsMaximoDeFrase / 1000) + " s, no al minuto y medio");
+            if (!okTope) fallos++;
             sb.AppendLine((okEmpujando ? "ok   " : "FALLO") + "  el atajo vale por la bandera del gancho o por la tecla apretada");
             if (!okEmpujando) fallos++;
             sb.AppendLine((okMarca ? "ok   " : "FALLO") + "  las lineas de voz llevan hora con milisegundos: " + MarcaDeAhora());
