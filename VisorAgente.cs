@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.81")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.81")]
+[assembly: System.Reflection.AssemblyVersion("2.3.82")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.82")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -4593,6 +4593,31 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int codigo;
             string pasos;
             string via = MoverComprobado(objetivoX, objetivoY, out codigo, out pasos);
+            string extra = "";
+            // Dos cosas mas que solo se pueden probar aqui, una vez, y no en cada evento:
+            // soltar un recorte que otro programa le haya puesto al cursor, y enganchar el
+            // hilo al escritorio que de verdad recibe la entrada.
+            if (via.Length == 0)
+            {
+                string recorte = RecorteDelCursor();
+                if (recorte.Length > 0)
+                {
+                    try { ClipCursor(IntPtr.Zero); } catch { }
+                    int c3;
+                    string p3;
+                    string v3 = MoverComprobado(objetivoX, objetivoY, out c3, out p3);
+                    extra += " soltar_recorte(" + recorte + ")=" + (v3.Length == 0 ? "no" : "si");
+                    if (v3.Length > 0) { via = "soltar el recorte"; codigo = c3; pasos = p3; }
+                }
+                if (via.Length == 0 && EngancharseAlEscritorioDeEntrada())
+                {
+                    int c4;
+                    string p4;
+                    string v4 = MoverComprobado(objetivoX, objetivoY, out c4, out p4);
+                    extra += " escritorio_entrada=" + (v4.Length == 0 ? "no" : "si");
+                    if (v4.Length > 0) { via = "enganchado al escritorio de entrada"; codigo = c4; pasos = p4; }
+                }
+            }
             Thread.Sleep(150);
             POINT quedo;
             bool hayQuedo = GetCursorPos(out quedo);
@@ -4603,7 +4628,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
                 + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
-                + (cayo ? "" : (" causas: " + pasos + " causa: " + CausaDeNoMovimiento()));
+                + (cayo ? "" : (" causas: " + pasos + extra + " causa: " + CausaDeNoMovimiento()));
             if (hayAntes)
             {
                 int volvio = MoverEntrada(antes.X, antes.Y);
@@ -6138,35 +6163,33 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + " fisico=" + fisico;
         }
 
-        // Mueve probando las vias en orden y comprobando cada una. Devuelve la que lo logro
-        // (vacio si ninguna) y deja en pasos el resultado de cada intento.
+        // Espera a que el cursor llegue al punto: el movimiento no es instantaneo, y leer
+        // de inmediato daba falsos negativos que hacian tomar el camino pesado sin motivo.
+        static bool LlegoElCursor(int x, int y, int msMax)
+        {
+            DateTime ini = DateTime.Now;
+            while (true)
+            {
+                if (CursorEn(x, y)) return true;
+                if ((DateTime.Now - ini).TotalMilliseconds >= msMax) return false;
+                Thread.Sleep(30);
+            }
+        }
+
+        // Mueve y comprueba, sin tocar nada mas: SendInput y, si no llego, SetCursorPos.
+        // El recorte del cursor y el enganche al escritorio de entrada se prueban aparte, en
+        // la prueba de arranque, porque en medio de un evento pueden romper el propio evento.
         internal static string MoverComprobado(int x, int y, out int codigo, out string pasos)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
             codigo = MoverEntrada(x, y);                       // SendInput absoluto
-            sb.Append("sendinput=" + (CursorEn(x, y) ? "si" : "no"));
-            if (CursorEn(x, y)) { pasos = sb.ToString(); return "sendinput"; }
+            bool fue = LlegoElCursor(x, y, 240);
+            sb.Append("sendinput=" + (fue ? "si" : "no"));
+            if (fue) { pasos = sb.ToString(); return "sendinput"; }
             int c2 = MoverCursor(x, y);                        // SetCursorPos
-            sb.Append(" setcursorpos=" + (CursorEn(x, y) ? "si" : "no"));
-            if (CursorEn(x, y)) { codigo = c2; pasos = sb.ToString(); return "setcursorpos"; }
-            string recorte = RecorteDelCursor();
-            if (recorte.Length > 0)
-            {
-                // Alguien tiene el cursor encerrado: se suelta y se repite.
-                try { ClipCursor(IntPtr.Zero); } catch { }
-                Thread.Sleep(40);
-                int c3 = MoverEntrada(x, y);
-                bool fue = CursorEn(x, y);
-                sb.Append(" soltar_recorte(" + recorte + ")=" + (fue ? "si" : "no"));
-                if (fue) { codigo = c3; pasos = sb.ToString(); return "soltar el recorte"; }
-            }
-            if (EngancharseAlEscritorioDeEntrada())
-            {
-                int c4 = MoverEntrada(x, y);
-                bool fue = CursorEn(x, y);
-                sb.Append(" escritorio_entrada=" + (fue ? "si" : "no"));
-                if (fue) { codigo = c4; pasos = sb.ToString(); return "enganchado al escritorio de entrada"; }
-            }
+            fue = LlegoElCursor(x, y, 240);
+            sb.Append(" setcursorpos=" + (fue ? "si" : "no"));
+            if (fue) { codigo = c2; pasos = sb.ToString(); return "setcursorpos"; }
             pasos = sb.ToString();
             return "";
         }
