@@ -101,6 +101,12 @@ namespace Visor
         // Baja un archivo con reintentos y lo deja en la carpeta de modelos. No pisa lo que ya
         // esta completo: la descarga se hace una sola vez.
         internal static bool SinDescargas = false;      // en modo prueba no se baja nada
+
+        // Hay una vista en vivo abierta? Entonces la descarga no le quita el ancho de banda.
+        internal static bool VivoAbierto()
+        {
+            try { return !string.IsNullOrEmpty(vivoSalaPlan); } catch { return false; }
+        }
         internal static string UltimoMotivoDescarga = "";
 
         static bool Bajar(string url, string destino, string etiqueta)
@@ -129,10 +135,23 @@ namespace Visor
                             long total = 0;
                             long esperado = r.ContentLength;
                             long ultimoAviso = -1;
+                            DateTime relojBanda = DateTime.Now;
                             while ((leidos = entrada.Read(buf, 0, buf.Length)) > 0)
                             {
+                                // La vista en vivo usa la misma red: mientras hay una sesion
+                                // abierta, la descarga espera. Y en general va a 2 MB/s como
+                                // mucho, para no dejar sin ancho a los cuadros.
+                                while (VivoAbierto())
+                                {
+                                    Thread.Sleep(1000);
+                                    relojBanda = DateTime.Now;
+                                }
                                 salida.Write(buf, 0, leidos);
                                 total += leidos;
+                                double msUsados = (DateTime.Now - relojBanda).TotalMilliseconds;
+                                double msQueTocaban = leidos / 2048.0;   // 2 MB/s
+                                if (msQueTocaban > msUsados) Thread.Sleep((int)(msQueTocaban - msUsados));
+                                relojBanda = DateTime.Now;
                                 // Que se vea que avanza: cada 5 MB, en el registro y en la ventana.
                                 long bloque = total / (5L * 1024 * 1024);
                                 if (bloque != ultimoAviso)
