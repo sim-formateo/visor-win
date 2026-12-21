@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.77")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.77")]
+[assembly: System.Reflection.AssemblyVersion("2.3.78")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.78")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5754,6 +5754,22 @@ static string UiaEscribir2(string texto, string campo, string ventana)
 
         // Donde queda el cursor al moverlo con un delta, recortado a la pantalla. Se prueba
         // aparte del raton de verdad para poder medirlo en la CI.
+        // El portal manda dx y dy como FRACCION del ancho y alto de la imagen (0.0487 = 4.87%),
+        // no como pixeles. Leidos como pixeles, 0.0487 se redondeaba a 0 y el cursor no se movia
+        // aunque el evento se diera por aplicado. Y lo que no llega a un pixel se acumula.
+        static double restoDx = 0, restoDy = 0;
+
+        internal static void DeltaAPixeles(double dx, double dy, int ancho, int alto, out int px, out int py)
+        {
+            bool fraccion = Math.Abs(dx) < 1.0 && Math.Abs(dy) < 1.0;
+            restoDx += fraccion ? dx * ancho : dx;
+            restoDy += fraccion ? dy * alto : dy;
+            px = (int)Math.Round(restoDx);
+            py = (int)Math.Round(restoDy);
+            restoDx -= px;
+            restoDy -= py;
+        }
+
         internal static void PuntoRelativo(int x, int y, double dx, double dy, int izq, int arr, int der, int aba, out int nx, out int ny)
         {
             nx = (int)Math.Round(x + dx);
@@ -6214,10 +6230,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if (GetCursorPos(out actual))
                 {
                     Rectangle vv = SystemInformation.VirtualScreen;
+                    int pdx, pdy;
+                    DeltaAPixeles(dx, dy, vv.Width, vv.Height, out pdx, out pdy);
                     int nx2, ny2;
-                    PuntoRelativo(actual.X, actual.Y, dx, dy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
+                    PuntoRelativo(actual.X, actual.Y, pdx, pdy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
                     codigo = MoverEntrada(nx2, ny2);
-                    detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2 + " dx=" + dx + " dy=" + dy;
+                    POINT despues;
+                    bool seMovio = GetCursorPos(out despues) && (despues.X != actual.X || despues.Y != actual.Y);
+                    detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2
+                        + " dx=" + dx + " dy=" + dy + " -> " + pdx + "," + pdy + " px"
+                        + (seMovio ? "" : " (APLICADO sin desplazamiento: no llego a un pixel)");
                 }
                 else codigo = -1;
             }
@@ -6473,6 +6495,20 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okBorde2 = rx == 1919 && ry == 1079;
             sb.AppendLine((okBorde2 ? "ok   " : "FALLO") + "  y tambien en el borde de abajo a la derecha: " + rx + "," + ry);
             if (!okBorde2) fallos++;
+
+            // dx/dy son fraccion de la imagen, no pixeles: 0.0487 sobre 1920 son 93 px.
+            int fdx, fdy;
+            DeltaAPixeles(0.0487, -0.0025, 1920, 1080, out fdx, out fdy);
+            bool okFraccion = fdx == 93 && fdy == -3;
+            sb.AppendLine((okFraccion ? "ok   " : "FALLO") + "  dx=0.0487 sobre 1920 son " + fdx + " px (y dy=-0.0025 sobre 1080 son " + fdy + ")");
+            if (!okFraccion) fallos++;
+            // Lo que no llega a un pixel no se pierde: se acumula hasta que llega.
+            int ax1, ay1, ax2, ay2;
+            DeltaAPixeles(0.0001, 0, 1920, 1080, out ax1, out ay1);
+            DeltaAPixeles(0.0001, 0, 1920, 1080, out ax2, out ay2);
+            bool okAcumula = ax1 == 0 && ax2 >= 0;
+            sb.AppendLine((okAcumula ? "ok   " : "FALLO") + "  el desplazamiento de menos de un pixel se acumula: " + ax1 + " y luego " + ax2);
+            if (!okAcumula) fallos++;
 
             string uCuadro = UrlDeCuadro("sala-1", 24, 800, 600, true);
             bool okUrl = uCuadro.Contains("&w=800&h=600&rapido=1") && !uCuadro.Contains("&h=0");
