@@ -846,20 +846,20 @@ jobs:
           $puertoEstatico = 8899
           $srv = Join-Path $env:RUNNER_TEMP 'estatico.mjs'
           $codigo = @'
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-const raiz = process.argv[2];
-const puerto = Number(process.argv[3]);
-http.createServer((req, res) => {
-  const n = path.basename(decodeURIComponent(req.url.split('?')[0]));
-  try {
-    const b = fs.readFileSync(path.join(raiz, n));
-    res.writeHead(200, { 'content-type': 'application/octet-stream' });
-    res.end(b);
-  } catch (e) { res.writeHead(404); res.end('no'); }
-}).listen(puerto, '127.0.0.1');
-'@
+          import http from 'node:http';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const raiz = process.argv[2];
+          const puerto = Number(process.argv[3]);
+          http.createServer((req, res) => {
+            const n = path.basename(decodeURIComponent(req.url.split('?')[0]));
+            try {
+              const b = fs.readFileSync(path.join(raiz, n));
+              res.writeHead(200, { 'content-type': 'application/octet-stream' });
+              res.end(b);
+            } catch (e) { res.writeHead(404); res.end('no'); }
+          }).listen(puerto, '127.0.0.1');
+          '@
           Set-Content -Path $srv -Value $codigo -Encoding UTF8
           $estatico = Start-Process node -ArgumentList @($srv, 'portal', $puertoEstatico) -PassThru -NoNewWindow
           Start-Sleep -Seconds 3
