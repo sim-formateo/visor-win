@@ -1416,7 +1416,7 @@ namespace Visor
             // esta maquina y las teclas no llegan a nadie.
             if (VncParaLaEntrada())
             {
-                string error = Vnc.MandarEventos(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, Vnc.EventosDeTexto(texto));
+                string error = Vnc.Sesion.Mandar(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, Vnc.EventosDeTexto(texto));
                 if (error.Length == 0) return 0;
                 vncEntrada = -1;
             }
@@ -7443,9 +7443,40 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool hayAntes = GetCursorPos(out antes);
             int codigo;
             string pasos;
-            string via = MoverComprobado(x, y, out codigo, out pasos);
+            string via;
+            // Con el VNC local disponible se va DIRECTO por RFB: en esta maquina Win32 acepta
+            // el evento y no mueve nada, asi que intentarlo primero solo gasta tiempo (y el
+            // tiempo es lo que hacia que la flecha fuera detras del dedo).
+            if (VncParaLaEntrada())
+            {
+                int aw, ah;
+                string errorVnc = Vnc.MoverConVnc(x, y, AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, out aw, out ah);
+                if (errorVnc.Length == 0)
+                {
+                    via = "vnc";
+                    codigo = 0;
+                    pasos = "pedi " + x + "," + y + " por la conexion de entrada";
+                }
+                else
+                {
+                    via = MoverComprobado(x, y, out codigo, out pasos);
+                    pasos = (pasos == null ? "" : pasos) + " | vnc: " + errorVnc;
+                }
+            }
+            else via = MoverComprobado(x, y, out codigo, out pasos);
             POINT quedo;
             bool hayQuedo = GetCursorPos(out quedo);
+            // El servidor aplica el evento en su sesion: se le da un momento antes de decir
+            // que no se movio (150 ms, no mas: esto esta en el camino del dedo).
+            if (via == "vnc")
+            {
+                for (int espera = 0; espera < 15; espera++)
+                {
+                    if (hayQuedo && Math.Abs(quedo.X - x) <= 2 && Math.Abs(quedo.Y - y) <= 2) break;
+                    Thread.Sleep(10);
+                    hayQuedo = GetCursorPos(out quedo);
+                }
+            }
             bool seMovio = hayAntes && hayQuedo && (quedo.X != antes.X || quedo.Y != antes.Y);
             // Pedir el punto donde ya estaba no es un fallo: no habia nada que mover.
             bool yaEstaba = hayQuedo && Math.Abs(quedo.X - x) <= 2 && Math.Abs(quedo.Y - y) <= 2;
@@ -7455,7 +7486,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // Si Win32 acepto el evento y la flecha no se movio, se prueba por el servidor VNC
             // local: en esta maquina SendInput, SetCursorPos y mouse_event se dan por buenos y
             // no mueven nada, y el servicio VNC si inyecta en la sesion de la consola.
-            if (!seMovio && !yaEstaba)
+            if (!seMovio && !yaEstaba && via != "vnc")
             {
                 string pw = "";
                 try { pw = AsegurarPasswordVnc(); } catch { }
@@ -7602,12 +7633,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     else if (banderas == 0x0010) m &= ~4;
                     else if (banderas == 0x0040) m &= ~2;
                     ev.Add(Vnc.EventoPuntero(x, y, m));
-                    string error = Vnc.MandarEventos(pw, Vnc.PuertoPorDefecto, ev);
+                    string error = Vnc.Sesion.Mandar(pw, Vnc.PuertoPorDefecto, ev);
                     if (error.Length == 0) { mascaraVnc = m; return 0; }
                     vncEntrada = -1;
                     return MandarEntradaPorWin32(banderas, datos);
                 }
-                string errorRueda = Vnc.MandarEventos(pw, Vnc.PuertoPorDefecto, ev);
+                string errorRueda = Vnc.Sesion.Mandar(pw, Vnc.PuertoPorDefecto, ev);
                 if (errorRueda.Length == 0) return 0;
                 vncEntrada = -1;
             }

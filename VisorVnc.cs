@@ -366,16 +366,9 @@ namespace Visor
         {
             ancho = 0; alto = 0;
             if (string.IsNullOrEmpty(password)) return "no hay contrasena del VNC guardada";
-            TcpClient c = null;
-            try
-            {
-                c = Conectar(puerto);
-                Entrar(c, password, out ancho, out alto);
-                PedirPuntero(c.GetStream(), x, y);
-                return "";
-            }
-            catch (Exception e) { return Corto(e); }
-            finally { try { if (c != null) c.Close(); } catch { } }
+            List<byte[]> ev = new List<byte[]>();
+            ev.Add(EventoPuntero(x, y, 0));
+            return Sesion.Mandar(password, puerto, ev);
         }
 
         static string Corto(Exception e)
@@ -564,6 +557,103 @@ namespace Visor
             }
             catch (Exception e) { return Corto(e); }
             finally { try { if (c != null) c.Close(); } catch { } }
+        }
+
+        // La conexion de ENTRADA se queda abierta y se reutiliza.
+        //
+        // Esto era el problema del raton lento: cada movimiento abria una conexion nueva,
+        // hacia el saludo VNC (con su DES) y la cerraba. El saludo tarda mucho mas que el
+        // evento, asi que el cursor iba detras del dedo. Con una sola conexion reutilizada,
+        // un movimiento son 6 bytes y ya.
+        internal static class Sesion
+        {
+            static TcpClient cliente = null;
+            static NetworkStream flujo = null;
+            static string claveUsada = "";
+            static int puertoUsado = 0;
+            static DateTime abierta = DateTime.MinValue;
+            static readonly object candado = new object();
+
+            static void CerrarSinCandado()
+            {
+                try { if (cliente != null) cliente.Close(); } catch { }
+                cliente = null;
+                flujo = null;
+                claveUsada = "";
+                puertoUsado = 0;
+            }
+
+            internal static void Cerrar()
+            {
+                lock (candado) { CerrarSinCandado(); }
+            }
+
+            internal static string Asegurar(string password, int puerto, out NetworkStream salida)
+            {
+                salida = null;
+                lock (candado)
+                {
+                    // Se reabre cada 10 minutos: un servidor VNC puede cerrar una conexion
+                    // ociosa sin avisar, y asi no se descubre a mitad de un arrastre.
+                    if (flujo != null && cliente != null && cliente.Connected
+                        && claveUsada == password && puertoUsado == puerto
+                        && (DateTime.Now - abierta).TotalMinutes < 10)
+                    {
+                        salida = flujo;
+                        return "";
+                    }
+                    CerrarSinCandado();
+                    try
+                    {
+                        cliente = Conectar(puerto);
+                        int ancho, alto;
+                        Entrar(cliente, password, out ancho, out alto);
+                        flujo = cliente.GetStream();
+                        claveUsada = password;
+                        puertoUsado = puerto;
+                        abierta = DateTime.Now;
+                        salida = flujo;
+                        return "";
+                    }
+                    catch (Exception e)
+                    {
+                        CerrarSinCandado();
+                        return Corto(e);
+                    }
+                }
+            }
+
+            // Manda los eventos por la conexion de siempre. Si la conexion se rompio, la
+            // reabre y reintenta UNA vez: un arrastre no puede quedarse a medias.
+            internal static string Mandar(string password, int puerto, List<byte[]> eventos)
+            {
+                if (eventos == null || eventos.Count == 0) return "";
+                if (string.IsNullOrEmpty(password)) return "no hay contrasena del VNC guardada";
+                NetworkStream f;
+                string error = Asegurar(password, puerto, out f);
+                if (error.Length > 0) return error;
+                try
+                {
+                    for (int i = 0; i < eventos.Count; i++) Escribir(f, eventos[i]);
+                    return "";
+                }
+                catch
+                {
+                    lock (candado) { CerrarSinCandado(); }
+                    error = Asegurar(password, puerto, out f);
+                    if (error.Length > 0) return error;
+                    try
+                    {
+                        for (int i = 0; i < eventos.Count; i++) Escribir(f, eventos[i]);
+                        return "";
+                    }
+                    catch (Exception e2)
+                    {
+                        lock (candado) { CerrarSinCandado(); }
+                        return Corto(e2);
+                    }
+                }
+            }
         }
     }
 }
