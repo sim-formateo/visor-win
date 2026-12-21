@@ -825,22 +825,48 @@ jobs:
           # El reinicio se hace por la MISMA tarea que en su maquina ("Visor local"), asi que
           # la prueba cubre tambien ese paso.
           # Un .bat de arranque, para no pelear con las comillas dentro de schtasks.
+          # Con la ruta COMPLETA de node: la tarea programada no hereda el PATH del runner.
+          $nodeExe = (Get-Command node).Source
           $arranque = Join-Path $raiz 'arranque.bat'
-          Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`nnode servidor.mjs"
+          Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`n`"$nodeExe`" servidor.mjs"
           schtasks /Create /TN "Visor local" /TR "`"$arranque`"" /SC ONCE /ST 00:00 /F | Out-Null
           schtasks /Run /TN "Visor local" | Out-Null
           Start-Sleep -Seconds 6
           $antesContesta = $false
           try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop; $antesContesta = $true } catch { $antesContesta = $false }
           Write-Host "el portal viejo contesta: $antesContesta (401 tambien cuenta como que contesta)"
+          if (-not $antesContesta) {
+            Get-Content (Join-Path $raiz 'arranque.bat') -ErrorAction SilentlyContinue
+            throw "el portal viejo no contesta en 127.0.0.1:8799: sin eso la prueba no puede decir nada del reinicio"
+          }
 
           # Los archivos del portal se sirven desde ESTE repo con un servidor local, no del
           # release: asi la prueba no depende de que exista un release con los archivos buenos
           # (el de esta misma version todavia no existe cuando corre la prueba).
           $puertoEstatico = 8899
-          $estatico = Start-Process -FilePath python -ArgumentList @('-m','http.server',$puertoEstatico,'--bind','127.0.0.1','--directory','portal') -PassThru -NoNewWindow
+          $srv = Join-Path $env:RUNNER_TEMP 'estatico.mjs'
+          $codigo = @'
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+const raiz = process.argv[2];
+const puerto = Number(process.argv[3]);
+http.createServer((req, res) => {
+  const n = path.basename(decodeURIComponent(req.url.split('?')[0]));
+  try {
+    const b = fs.readFileSync(path.join(raiz, n));
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    res.end(b);
+  } catch (e) { res.writeHead(404); res.end('no'); }
+}).listen(puerto, '127.0.0.1');
+'@
+          Set-Content -Path $srv -Value $codigo -Encoding UTF8
+          $estatico = Start-Process node -ArgumentList @($srv, 'portal', $puertoEstatico) -PassThru -NoNewWindow
           Start-Sleep -Seconds 3
           $base = "http://127.0.0.1:$puertoEstatico"
+          $prueba = $null
+          try { $prueba = Invoke-WebRequest -Uri "$base/portal.js" -UseBasicParsing -TimeoutSec 10; } catch { throw "el servidor de archivos de la prueba no contesta: $($_.Exception.Message)" }
+          if ($prueba.RawContentLength -ne 819191) { throw "el servidor de archivos sirve $($prueba.RawContentLength) bytes de portal.js, esperaba 819191" }
 
           # Primero, la guarda: con un portal.js que el Visor no conoce, NO tiene que tocarlo.
           $g = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
