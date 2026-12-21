@@ -102,6 +102,9 @@ namespace Visor
             else if (Str(orden, "action") == "actualizar") Actualizar(orden);
             else if (Str(orden, "action") == "prueba") Peticion(orden);
             else if (Str(orden, "action") == "vivo") Vivo(orden);
+            // Dictado del telefono: baja el WAV, lo transcribe y devuelve el texto. No pasa
+            // por el planificador: es solo transcribir y contestar.
+            else if (Str(orden, "action") == "voz") VozDelTelefono(orden);
             else if (Str(orden, "action") == "escucha") Escucha(orden);
             // Prueba del mouse que pide el portal desde la vista en vivo. Solo mide: mueve el
             // puntero por las tres vias y lo deja donde estaba. Antes esta orden caia en Plan

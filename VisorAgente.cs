@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.3")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.3")]
+[assembly: System.Reflection.AssemblyVersion("2.6.4")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.4")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7679,6 +7679,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okD3 = DestinoDeArrastre(true, -1, -1, 0, 0, 700, 300, vp2, out ax, out ay, out como) && ax == 700 && ay == 300 && como.Contains("mismo punto");
             sb.AppendLine((okD3 ? "ok   " : "FALLO") + "  arrastre sin destino ni delta: no falla, aprieta y suelta donde esta: " + ax + "," + ay + " (" + como + ")");
             if (!okD3) fallos++;
+            // La orden de voz del telefono: el cuerpo que se manda y los motivos para no atenderla.
+            string cuerpoVoz = CuerpoDeVozTexto("abc123", "abre word", "");
+            bool okCuerpoVoz = cuerpoVoz.Contains("\"id\":\"abc123\"") && cuerpoVoz.Contains("\"texto\":\"abre word\"")
+                && cuerpoVoz.Contains("\"error\":\"\"") && Json(cuerpoVoz) != null;
+            sb.AppendLine((okCuerpoVoz ? "ok   " : "FALLO") + "  la respuesta de voz lleva id, texto y error: " + cuerpoVoz);
+            if (!okCuerpoVoz) fallos++;
+            bool okMotivosVoz = MotivoDeVozSinAudio("", false).Contains("sin identificador")
+                && MotivoDeVozSinAudio("x", true) == "el Visor esta en pausa"
+                && MotivoDeVozSinAudio("x", false) == "";
+            sb.AppendLine((okMotivosVoz ? "ok   " : "FALLO") + "  la voz sin audio o en pausa contesta con el motivo, no se queda callada");
+            if (!okMotivosVoz) fallos++;
+
             // La auto-actualizacion: solo si es mas nueva, y no dos veces la misma en 6 horas.
             bool okAuto = DebeAutoActualizar("2.6.3", "2.6.2", null)
                 && !DebeAutoActualizar("2.6.2", "2.6.2", null)
