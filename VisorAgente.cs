@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.89")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.89")]
+[assembly: System.Reflection.AssemblyVersion("2.3.90")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.90")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -3805,7 +3805,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             ov.Show();
             for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(20); }
             // El aviso arranca acoplado y chico, y las ocho anclas caen donde deben.
-            bool okChico = !ov.Expandido && ov.Size.Width == 112 && ov.Size.Height == 26;
+            bool okChico = !ov.Expandido && ov.Size.Width == 22 && ov.Size.Height == 22;
             bool okGuardado = Overlay.AnclaDeGuardado("300,500") == "derecha"
                 && Overlay.AnclaDeGuardado("abajo-derecha|1") == "abajo-derecha"
                 && Overlay.AnclaDeGuardado("lo que sea") == "derecha"
@@ -3823,8 +3823,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             Escribir((okGuardado ? "ok   " : "FALLO") + "  el ancla guardada se lee bien: el formato viejo x,y no lo deja pegado abajo");
             // Chico y sin el mouse encima: la ventana existe solo donde esta el circulito.
             bool okPunto = false;
-            try { using (Graphics g = ov.CreateGraphics()) okPunto = ov.Region != null && Math.Round(ov.Region.GetBounds(g).Width) <= 27; } catch { }
+            try { using (Graphics g = ov.CreateGraphics()) okPunto = ov.Region != null && Math.Round(ov.Region.GetBounds(g).Width) <= 23; } catch { }
             Escribir((okPunto ? "ok   " : "FALLO") + "  chico y sin el mouse encima solo existe el circulito del punto (no la palabra)");
+            // Al pasar el mouse se estira para mostrar la palabra, y al salir vuelve al punto.
+            ov.MostrarTexto = true; ov.AplicarAncla();
+            bool okHover = ov.Size.Width == 112 && ov.Size.Height == 26;
+            ov.MostrarTexto = false; ov.AplicarAncla();
+            bool okVuelve = ov.Size.Width == 22 && ov.Size.Height == 22;
+            Escribir((okHover && okVuelve ? "ok   " : "FALLO") + "  al pasar el mouse se estira a 112x26 y al salir vuelve al punto de 22x22");
+            okPunto = okPunto && okHover && okVuelve;
             Escribir((okAnclas ? "ok   " : "FALLO") + "  las ocho anclas caen donde deben (probadas cinco)");
             Escribir((okGrande ? "ok   " : "FALLO") + "  un clic lo expande al tamano grande");
             if (!(okChico && okAnclas && okGrande && okGuardado && okPunto)) return 1;
@@ -7565,7 +7572,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         bool arrastrando = false;
         bool arrastroDeVerdad = false;
         int botonAbajo = 0;
-        bool MostrarTexto = false;
+        internal bool MostrarTexto = false;
         Point inicioArrastre;
         Point desfase;
 
@@ -7639,7 +7646,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Chico: barrita con el punto y el estado. Grande: la pildora de siempre con barras.
         public Size TamanoDeEstado()
         {
-            return Expandido ? new Size(210, 44) : new Size(112, 26);
+            // Chico de verdad: la ventana mide solo el punto. Al pasar el mouse se estira y
+            // aparece la palabra. Antes la ventana seguia midiendo 112 y el resto era un
+            // hueco blanco vacio, que es lo que el vio en su escritorio.
+            if (Expandido) return new Size(210, 44);
+            return MostrarTexto ? new Size(112, 26) : new Size(22, 22);
         }
 
         public static readonly string[] Anclas = new string[] {
@@ -7695,10 +7706,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             try
             {
-                int alto = Height;
-                int ancho = Expandido ? Width : (MostrarTexto ? Width : 26);
                 int redondeo = Expandido ? 21 : 13;
-                using (GraphicsPath p = Redondo(new Rectangle(0, 0, ancho, alto), redondeo)) Region = new Region(p);
+                using (GraphicsPath p = Redondo(new Rectangle(0, 0, Width, Height), redondeo)) Region = new Region(p);
             }
             catch { }
         }
@@ -7706,30 +7715,31 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         protected override void OnMouseEnter(EventArgs e)
         {
             base.OnMouseEnter(e);
-            if (!MostrarTexto) { MostrarTexto = true; AplicarRegion(); Invalidate(); }
+            // Se estira y se vuelve a anclar: asi el borde derecho no se mueve al crecer.
+            if (!MostrarTexto) { MostrarTexto = true; AplicarAncla(); }
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (MostrarTexto) { MostrarTexto = false; AplicarRegion(); Invalidate(); }
+            if (MostrarTexto) { MostrarTexto = false; AplicarAncla(); }
         }
 
         // El punto solo, con el mismo vidrio. Es el estado normal cuando esta acoplado.
         void PintarSoloPunto(Graphics g, Size s)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(0, 0, 26, s.Height);
-            using (GraphicsPath p = Redondo(r, 13))
+            Rectangle r = new Rectangle(0, 0, s.Width, s.Height);
+            using (GraphicsPath p = Redondo(r, s.Width / 2))
             {
                 using (SolidBrush fondo = new SolidBrush(Color.FromArgb(52, 246, 249, 252))) g.FillPath(fondo, p);
                 using (Pen borde = new Pen(Color.FromArgb(150, 255, 255, 255), 1f)) g.DrawPath(borde, p);
             }
-            int cx = 13, cy = s.Height / 2;
-            using (SolidBrush halo = new SolidBrush(Color.FromArgb(40, punto.R, punto.G, punto.B)))
-                g.FillEllipse(halo, new Rectangle(cx - 7, cy - 7, 14, 14));
+            int cx = s.Width / 2, cy = s.Height / 2;
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(46, punto.R, punto.G, punto.B)))
+                g.FillEllipse(halo, new Rectangle(cx - 8, cy - 8, 16, 16));
             using (SolidBrush b = new SolidBrush(punto))
-                g.FillEllipse(b, new Rectangle(cx - 4, cy - 4, 8, 8));
+                g.FillEllipse(b, new Rectangle(cx - 5, cy - 5, 10, 10));
         }
 
         // El ancla mas cercana al punto donde solto: se comparan las ocho y gana la mas cerca.
