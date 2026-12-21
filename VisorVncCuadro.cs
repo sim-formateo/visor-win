@@ -166,12 +166,12 @@ namespace Visor
                             {
                                 g.DrawImageUnscaled(cursor, cx - cursorX, cy - cursorY);
                             }
-                            detalle = "cuadro por vnc " + ancho + "x" + alto + " cursor=" + cx + "," + cy;
+                            detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=si";
                         }
-                        else detalle = "cuadro por vnc " + ancho + "x" + alto + " cursor=?";
+                        else detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=si (sin posicion del cursor)";
                         cursor.Dispose();
                     }
-                    else detalle = "cuadro por vnc " + ancho + "x" + alto + " sin forma de cursor";
+                    else detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=no";
                 }
                 finally { bmp.UnlockBits(datos); }
                 return bmp;

@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.2")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.2")]
+[assembly: System.Reflection.AssemblyVersion("2.8.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.3")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -458,7 +458,26 @@ namespace Visor
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
                 // El VNC local se mira en segundo plano: si no esta, se dice y no pasa nada mas.
-                try { ThreadPool.QueueUserWorkItem(delegate(object o) { InformarVnc(true); try { VncParaLaEntrada(); } catch { } }); } catch { }
+                try
+                {
+                    ThreadPool.QueueUserWorkItem(delegate(object o)
+                    {
+                        InformarVnc(true);
+                        // Esta linea es la que dice, sin adivinar, si los eventos van por RFB:
+                        // es lo primero que hay que mirar en su bitacora.
+                        try
+                        {
+                            bool rfb = VncParaLaEntrada();
+                            string linea = "vnc entrada: por_rfb=" + (rfb ? "si" : "no")
+                                + (rfb ? " (los clics, la rueda y las teclas van por el servidor VNC)"
+                                       : " (los clics, la rueda y las teclas van por SendInput como siempre)");
+                            AnotarConsola(linea);
+                            try { AnotarRemoto(linea); } catch { }
+                        }
+                        catch { }
+                    });
+                }
+                catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
                 if (ArrancaEnBandeja()) Application.Run();
@@ -5129,6 +5148,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     catch (Exception ev) { det = "excepcion: " + Corto(ev.Message); }
                     if (bv != null)
                     {
+                        if (det != detalleCuadroVnc)
+                        {
+                            detalleCuadroVnc = det;
+                            try { AnotarConsola("cuadro: " + det); } catch { }
+                        }
                         using (bv) return AJPEG(bv, out b64);
                     }
                     if (det != detalleCuadroVnc)
