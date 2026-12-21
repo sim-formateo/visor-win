@@ -3937,6 +3937,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && guion.IndexOf("schtasks /Run /TN \"Visor agente\"") < guion.IndexOf("start \"\" \"C:\\Visor\\VisorAgente.exe\""));
             Caso("y si la tarea no esta, queda el arranque directo como respaldo",
                 guion.Contains("if errorlevel 1 start \"\" \"C:\\Visor\\VisorAgente.exe\""));
+            // Office: la celda que pide la orden y la formula de verdad. Sin Office instalado no se
+            // puede escribir, pero si comprobar que el guion hace lo que tiene que hacer.
+            Caso("una orden que empieza con = es formula, y '1+1' sin = no lo es",
+                EsFormula("=1+1") && EsFormula(" =SUMA(1,1)") && !EsFormula("1+1") && !EsFormula(""));
+            Caso("el guion de Office pone la celda que se le pide y usa .Formula para las formulas",
+                GuionOffice.Contains("$destino.Formula = $texto") && GuionOffice.Contains("$hoja.Range($celda)")
+                && GuionOffice.Contains("-celda"));
+
             string detalleReinicio;
             bool porTarea = ReiniciarPorLaTarea(out detalleReinicio);
             // En el runner no existe la tarea: lo que se prueba es que el fallo se dice, no que
