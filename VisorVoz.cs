@@ -56,6 +56,13 @@ namespace Visor
 
         static SpeechRecognitionEngine motorVoz = null;
         static bool pttApretado = false;
+        // El motor tarda de uno a tres segundos en transcribir, y para entonces el boton ya se
+        // solto. Por eso se guarda cuando se solto y una frase cuenta como del boton si llego
+        // poco despues de apretarlo o soltarlo. Antes se miraba el estado en el instante de la
+        // transcripcion, y por eso sus frases salian con ptt=no y se tiraban.
+        static DateTime pttSolto = DateTime.MinValue;
+        static DateTime pttAprieta = DateTime.MinValue;
+        static bool pttPendiente = false;
         static DateTime pttDesde = DateTime.MinValue;
         static DateTime ultimoToque = DateTime.MinValue;
         static DateTime ultimoNivel = DateTime.MinValue;
@@ -629,6 +636,16 @@ namespace Visor
             // La tecla fisica manda: si en este instante Ctrl+Alt+V esta apretado, es una orden
             // para el, aunque la bandera del gancho se haya quedado atras por cualquier motivo.
             bool empujando = pttApretado || TeclasDelAtajoApretadas();
+            // La frase que llega despues de soltar el boton sigue siendo del boton: el motor
+            // transcribe con retraso. Se toma la primera frase dentro de los ocho segundos
+            // siguientes al soltar, y solo esa.
+            if (!empujando && pttPendiente && pttSolto != DateTime.MinValue
+                && (DateTime.Now - pttSolto).TotalSeconds <= 8
+                && (pttSolto - pttAprieta).TotalMilliseconds >= 250)
+            {
+                empujando = true;
+                pttPendiente = false;
+            }
             string orden = DecidirVoz(texto, conf, empujando, EscuchaSiempre, false, out motivo, out ambiente);
             string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
                 + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (empujando ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
@@ -848,9 +865,12 @@ namespace Visor
             // Variantes que el motor devuelve seguido al oir "visor" en espanol. Se aceptan tal
             // cual: exigir una sola letra de diferencia dejaba fuera "viso" y "vison", que es
             // lo que mas sale.
-            string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol" };
-            for (int i = 0; i < variantes.Length; i++)
-                if (primera == variantes[i]) return true;
+            if (PalabraClave == "visor")
+            {
+                string[] variantes = new string[] { "visor", "viso", "bisor", "biso", "vison", "bison", "vizo", "visar", "vision", "bision", "visol" };
+                for (int i = 0; i < variantes.Length; i++)
+                    if (primera == variantes[i]) return true;
+            }
             return Parecida(PalabraClave, primera);
         }
 
@@ -999,6 +1019,8 @@ namespace Visor
                     if (pttApretado) return;
                     pttApretado = true;
                     pttDesde = DateTime.Now;
+                    pttAprieta = DateTime.Now;
+                    pttPendiente = true;
                     AvisoPoner("te escucho");
                     // Que quede en el registro: si aprieta el atajo y no aparece esta linea, el
                     // problema es el gancho del teclado y no el motor.
@@ -1009,6 +1031,8 @@ namespace Visor
                 {
                     if (!pttApretado) return;
                     pttApretado = false;
+                    pttSolto = DateTime.Now;
+                    pttPendiente = true;
                     double ms = (DateTime.Now - pttDesde).TotalMilliseconds;
                     AnotarRemoto("VOZ ptt: soltado a los " + ((int)(ms / 1000)) + " s");
                     bool doble = ms < 350 && ultimoToque != DateTime.MinValue && (DateTime.Now - ultimoToque).TotalMilliseconds < 800;
@@ -1261,6 +1285,22 @@ namespace Visor
             string sinNivelFrase = AtenderFrase("visor abre word", 0.90, 0.00);
             SinEjecutar = sinEjecutarAntes;
             pttApretado = pttAntes;
+            // El boton ya soltado: la frase que llega despues (la transcripcion tarda) tiene
+            // que seguir contando como del boton. Era el defecto que el vio con el dedo.
+            bool pendienteAntes = pttPendiente;
+            DateTime soltoAntes = pttSolto, aprietaAntes = pttAprieta;
+            SinEjecutar = true;
+            pttApretado = false;
+            pttAprieta = DateTime.Now.AddSeconds(-2);
+            pttSolto = DateTime.Now;
+            pttPendiente = true;
+            string trasSoltar = AtenderFrase("abre paint", 0.90, 0.50);
+            pttPendiente = pendienteAntes; pttSolto = soltoAntes; pttAprieta = aprietaAntes;
+            pttApretado = pttAntes;
+            SinEjecutar = sinEjecutarAntes;
+            bool okSoltar = trasSoltar == "abre paint";
+            sb.AppendLine((okSoltar ? "ok   " : "FALLO") + "  la frase que llega despues de soltar el boton sigue siendo del boton: \"" + trasSoltar + "\"");
+            if (!okSoltar) fallos++;
             bool okAtajo = conAtajo == "abre word" && sinAtajo == "" && sinNivelFrase == "";
             sb.AppendLine((okAtajo ? "ok   " : "FALLO") + "  con el atajo apretado la frase se manda sin la palabra (" + conAtajo + "), sin atajo no (" + sinAtajo + "), y sin nivel tampoco (" + sinNivelFrase + ")");
             if (!okAtajo) fallos++;
