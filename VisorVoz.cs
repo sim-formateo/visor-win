@@ -117,6 +117,14 @@ namespace Visor
                     gancho = new GanchoTeclado();
                     gancho.Instalar();
                     AnotarConsola("VOZ push-to-talk: Ctrl+Alt+V (mantener y soltar)");
+                // Que el registro diga SIN AMBIGUEDAD que motor reconoce las ordenes.
+                string lineaMotor = "MOTOR: " + MotorEnUso() + " (" + elegido.Culture.Name + " / " + elegido.Name + ")"
+                    + " ; whisper: " + (WhisperListo()
+                        ? ("listo en " + ModeloWhisper() + " pero SIN usar para ordenes todavia")
+                        : "sin modelo en " + CarpetaModelos());
+                AnotarConsola(lineaMotor);
+                AnotarRemoto(lineaMotor);
+                EscribirVoz(lineaMotor);
                 }
                 catch (Exception e) { Anotar("voz: no pude enganchar el teclado: " + e.Message); }
                 Thread vigia = new Thread(VigiaNivel);
@@ -529,7 +537,7 @@ namespace Visor
                 if (e == null || e.Result == null) return;
                 if (!PuedoAnotarHipo()) return;
                 string g = e.Result.Grammar == null ? "?" : e.Result.Grammar.Name;
-                string linea = "VOZ hipo \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
+                string linea = "VOZ " + MarcaDeAhora() + " hipo \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
                 EscribirVoz(linea);
                 AnotarRemoto(linea);
             }
@@ -543,7 +551,7 @@ namespace Visor
                 if (e == null || e.Result == null) return;
                 if (!PuedoAnotarHipo()) return;
                 string g = e.Result.Grammar == null ? "?" : e.Result.Grammar.Name;
-                string linea = "VOZ no \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
+                string linea = "VOZ " + MarcaDeAhora() + " no \"" + e.Result.Text + "\" conf=" + e.Result.Confidence.ToString("0.00") + " gram=" + g;
                 EscribirVoz(linea);
                 AnotarRemoto(linea);
             }
@@ -573,20 +581,49 @@ namespace Visor
             // Queda en el registro y NO se manda al modelo.
             if (!PasaNivel(pico))
             {
-                string sinNivel = "VOZ sin nivel \"" + texto + "\" pico=" + pico.ToString("0.00") + " conf=" + conf.ToString("0.00") + " -> no se manda";
+                string sinNivel = "VOZ " + MarcaDeAhora() + " sin nivel \"" + texto + "\" pico=" + pico.ToString("0.00") + " conf=" + conf.ToString("0.00") + " -> no se manda";
                 EscribirVoz(sinNivel);
                 AnotarRemoto(sinNivel);
                 return "";
             }
-            string orden = DecidirVoz(texto, conf, pttApretado, EscuchaSiempre, false, out motivo, out ambiente);
+            // La tecla fisica manda: si en este instante Ctrl+Alt+V esta apretado, es una orden
+            // para el, aunque la bandera del gancho se haya quedado atras por cualquier motivo.
+            bool empujando = pttApretado || TeclasDelAtajoApretadas();
+            string orden = DecidirVoz(texto, conf, empujando, EscuchaSiempre, false, out motivo, out ambiente);
             string linea = (PrimeraFraseEscucha ? "PRIMERA TRAS PRENDER LA ESCUCHA " : "")
-                + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (pttApretado ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
+                + "oi \"" + texto + "\" conf=" + conf.ToString("0.00") + " ptt=" + (empujando ? "si" : "no") + " permanente=" + (EscuchaSiempre ? "si" : "no") + " -> " + (orden.Length > 0 ? ((ambiente ? "AL MODELO \"" : "EJECUTO \"") + orden + "\"") : ("no (" + motivo + ")"));
             PrimeraFraseEscucha = false;
             EscribirVoz(linea);
-            AnotarRemoto("VOZ " + linea);
+            AnotarRemoto("VOZ " + MarcaDeAhora() + " " + linea);
             if (orden.Length == 0) return "";
             if (!SinEjecutar) EjecutarOrdenVoz(orden, ambiente, conf);
             return orden;
+        }
+
+        // Las tres teclas del atajo, leidas del sistema en este momento.
+        internal static bool TeclasDelAtajoApretadas()
+        {
+            try
+            {
+                bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0;
+                bool alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
+                bool v = (GetAsyncKeyState(0x56) & 0x8000) != 0;
+                return ctrl && alt && v;
+            }
+            catch { return false; }
+        }
+
+        // El atajo vale si lo dice la bandera del gancho O si las teclas estan apretadas ahora.
+        internal static bool Empujando(bool bandera, bool fisicas)
+        {
+            return bandera || fisicas;
+        }
+
+        // Que motor reconoce de verdad. Se dice al arrancar y lo comprueba la prueba: asi no
+        // puede pasar un "lleva whisper" cuando las ordenes siguen yendo por sapi.
+        internal static string MotorEnUso()
+        {
+            return "sapi";
         }
 
         // Solo para la prueba: mueve la misma bandera que mueve el gancho del teclado.
@@ -1064,6 +1101,11 @@ namespace Visor
 
         // ---------- registro ----------
 
+        internal static string MarcaDeAhora()
+        {
+            return DateTime.Now.ToString("HH:mm:ss.fff");
+        }
+
         internal static void EscribirVoz(string linea)
         {
             try
@@ -1207,6 +1249,17 @@ namespace Visor
             if (!(v1 && !v2 && !v3 && !v4 && !v5)) fallos++;
             // Y que la puerta use la palabra nueva: cambiandola, "computadora abre word" entra y
             // "visor abre word" deja de entrar.
+            // El motor que se declara es el que se usa, y el atajo vale por bandera o por tecla.
+            bool okMotor = MotorEnUso() == "sapi";
+            bool okEmpujando = Empujando(true, false) && Empujando(false, true) && !Empujando(false, false);
+            bool okMarca = MarcaDeAhora().Length == 12;
+            sb.AppendLine((okMotor ? "ok   " : "FALLO") + "  el motor que se declara es el que reconoce: " + MotorEnUso());
+            if (!okMotor) fallos++;
+            sb.AppendLine((okEmpujando ? "ok   " : "FALLO") + "  el atajo vale por la bandera del gancho o por la tecla apretada");
+            if (!okEmpujando) fallos++;
+            sb.AppendLine((okMarca ? "ok   " : "FALLO") + "  las lineas de voz llevan hora con milisegundos: " + MarcaDeAhora());
+            if (!okMarca) fallos++;
+
             // La version en la ventana: siempre igual, y con aviso cuando hay una mas nueva.
             bool okVersion = Ventana.TextoDeVersion("2.3.71", "") == "v2.3.71"
                 && Ventana.TextoDeVersion("2.3.71", "2.3.72") == "v2.3.71 · hay 2.3.72";

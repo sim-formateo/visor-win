@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.71")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.71")]
+[assembly: System.Reflection.AssemblyVersion("2.3.72")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.72")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -6008,7 +6008,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         internal static void AnotarRemoto(string linea)
         {
             if (linea == null || linea.Length == 0) return;
-            linea = Enmascarar(linea);
+            // El id del proceso en cada linea: si algun dia corren dos copias, se ve en el
+            // registro en vez de tener que adivinarlo.
+            linea = Enmascarar(Instancia + " " + linea);
             lock (candadoRemoto)
             {
                 if (colaRemota.Count >= 200)
