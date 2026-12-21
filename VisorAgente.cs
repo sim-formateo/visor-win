@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.4.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.8")]
+[assembly: System.Reflection.AssemblyVersion("2.4.9")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.9")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -36,6 +36,19 @@ namespace Visor
         // Lee visor.config.json, que va junto al ejecutable: {"servidor":"http://127.0.0.1:8787"}.
         // Si no esta o no se entiende, se queda Cloudflare y se dice en el registro: nunca se
         // arranca sin saber a donde le habla.
+        // El servidor tambien puede venir como argumento de la linea de comandos (lo usa la
+        // tarea programada). Se anota de donde salio: si no, el registro diria "por defecto
+        // (Cloudflare)" con una direccion que no es la de por defecto, y eso confunde justo
+        // cuando se esta mirando por que el Visor habla con un servidor y no con otro.
+        internal static void ServidorPorArgumento(string arg)
+        {
+            if (arg == null) return;
+            string a = arg.Trim();
+            if (!a.StartsWith("http")) return;
+            Servidor = a.TrimEnd('/');
+            OrigenDelServidor = "argumento de la linea de comandos";
+        }
+
         // Motivo por el que no se uso el archivo, si no se uso. Va al registro para que no
         // haya que adivinar: si el archivo esta, se leyo, y aun asi el Visor habla con
         // Cloudflare, la linea "servidor:" dice exactamente por que.
@@ -265,7 +278,7 @@ namespace Visor
                     if (args[i] == "--prueba-overlay") overlayPrueba = true;
                     if (args[i] == "--recetas") { recetas = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) idReceta = args[i + 1]; }
                     if (args[i] == "--prueba-actualizar") { pruebaAct = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("--") && !args[i + 1].StartsWith("http")) tagPrueba = args[i + 1]; }
-                    if (args[i].StartsWith("http")) Servidor = args[i].TrimEnd('/');
+                    if (args[i].StartsWith("http")) ServidorPorArgumento(args[i]);
                 }
                 // El servidor tambien puede venir de un archivo junto al ejecutable, para
                 // cambiar de portal (local o Cloudflare) sin compilar otra version. El
@@ -4059,6 +4072,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 File.Delete(cfg);
                 LeerConfigDelServidor();
                 Caso("si el archivo no esta, el registro lo dice con las dos rutas", AvisoConfig.Contains("no hay visor.config.json en"));
+                Servidor = "https://portal.14saa1.workers.dev"; OrigenDelServidor = "por defecto (Cloudflare)";
+                ServidorPorArgumento("https://lp.seas.com.mx/visor/");
+                Caso("un argumento con la direccion del portal la pone y dice de donde salio",
+                    Servidor == "https://lp.seas.com.mx/visor" && OrigenDelServidor.Contains("argumento"));
+                ServidorPorArgumento("abre word");
+                Caso("un argumento que no es una direccion no toca el servidor", Servidor == "https://lp.seas.com.mx/visor");
                 // El orden real de arranque: la configuracion se lee cuando Carpeta puede
                 // estar todavia sin asignar. Antes, con Carpeta en null, Path.Combine lanzaba
                 // ArgumentNullException y el catch vacio se la tragaba: el archivo de junto al
