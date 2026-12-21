@@ -900,7 +900,12 @@ namespace Visor
                                 + (eraAtajo ? " (con el boton)" : "") + " audio=" + ((int)(duro / 1000)) + "s"
                                 + (duro >= MsMaximoDeFrase ? " (por el tope: el micro no calla)" : " (por silencio)")
                                 + " -> transcribiendo");
-                            TranscribirFraseLocal(datos, inicio, finFrase);
+                            // La transcripcion NO se hace en el hilo del micro: whisper tarda de
+                            // 1 a 13 s y mientras tanto el bucle se quedaba sordo, la cola de
+                            // audio crecia y el clic y la voz se sentian muertos. Va en su propio
+                            // hilo, con prioridad baja, y si ya hay una en curso esta frase se
+                            // tira (mejor perder una frase de la tele que atrasar la maquina).
+                            LanzarTranscripcion(datos, inicio, finFrase);
                         }
                     }
                 }
@@ -919,6 +924,28 @@ namespace Visor
             // El bucle lo detecta solo al ver la tecla suelta; aqui no hay nada que forzar.
         }
 
+        // Una sola transcripcion a la vez, y en un hilo de prioridad baja.
+        static int transcripcionEnCurso = 0;
+        static DateTime ultimaTranscripcionAmbiente = DateTime.MinValue;
+
+        internal static void LanzarTranscripcion(byte[] pcm, DateTime capturaIni, DateTime capturaFin)
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref transcripcionEnCurso, 1, 0) != 0)
+            {
+                AnotarRemoto("whisper: ya hay una transcripcion en curso, esta frase se tira (" + pcm.Length + " bytes)");
+                return;
+            }
+            Thread h = new Thread(delegate()
+            {
+                try { TranscribirFraseLocal(pcm, capturaIni, capturaFin); }
+                catch (Exception e) { try { AnotarRemoto("whisper: fallo la transcripcion en su hilo: " + Corto(e.Message)); } catch { } }
+                finally { System.Threading.Interlocked.Exchange(ref transcripcionEnCurso, 0); }
+            });
+            h.IsBackground = true;
+            try { h.Priority = ThreadPriority.BelowNormal; } catch { }
+            h.Start();
+        }
+
         // capturaIni/capturaFin: cuando se capturo el audio, no cuando se transcribio. La
         // decision de si la frase era del boton se toma con esos tiempos (whisper tarda de 1 a
         // 13 s y antes la frase se le escapaba de la ventana).
@@ -935,6 +962,26 @@ namespace Visor
                     EscribirVoz(linea);
                     AnotarRemoto(linea);
                     return;
+                }
+                // Lo que no viene del boton (musica, tele, ruido de la habitacion) tiene que traer
+                // voz de verdad para gastar whisper, y como mucho una frase cada pocos segundos.
+                // Sin esto la maquina pasaba el dia transcribiendo la tele: 87 transcripciones en
+                // 13 minutos, y el clic y la voz se sentian muertos.
+                bool conBoton = pttApretado;
+                if (!conBoton)
+                {
+                    if (pico < 0.15)
+                    {
+                        AnotarRemoto("whisper: pico " + pico.ToString("0.00") + " sin el boton -> no se transcribe (suena a ruido de fondo)");
+                        return;
+                    }
+                    double desdeLaUltima = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
+                    if (desdeLaUltima < 4)
+                    {
+                        AnotarRemoto("whisper: ya se transcribio una frase hace " + ((int)desdeLaUltima) + " s y esta no viene del boton -> se tira");
+                        return;
+                    }
+                    ultimaTranscripcionAmbiente = DateTime.Now;
                 }
                 string wav = Path.Combine(Carpeta, "frase.wav");
                 EscribirWav(wav, pcm, 16000, 1, 16);

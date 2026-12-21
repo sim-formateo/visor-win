@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.98")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.98")]
+[assembly: System.Reflection.AssemblyVersion("2.3.99")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.99")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
