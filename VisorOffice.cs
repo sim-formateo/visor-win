@@ -43,7 +43,15 @@ try {
   $creada = 'no'
   if ($p -eq 'word') {
     $app = Enganchar 'Word.Application'
-    if (-not $app) { $app = New-Object -ComObject Word.Application; $creada = 'si'; $app.Visible = $true }
+    if (-not $app) {
+      # Si hay un Word abierto y no me puedo enganchar, es porque corre sin permisos de
+      # administrador y el Visor corre elevado (UIPI). Se abre uno nuevo, pero se DICE: antes
+      # el registro daba a entender que se habia usado el que ya estaba.
+      $habiaWord = $false
+      try { $habiaWord = ([System.Diagnostics.Process]::GetProcessesByName('WINWORD').Length -gt 0) } catch { }
+      $app = New-Object -ComObject Word.Application; $creada = 'si'; $app.Visible = $true
+      if ($habiaWord) { Write-Output 'AVISO habia un Word abierto y no me pude enganchar a el (corre sin permisos de administrador y el Visor corre elevado); abri uno nuevo' }
+    }
     if (-not $app.Visible) { $app.Visible = $true }
     $doc = $null
     try { if ($app.Documents.Count -gt 0) { $doc = $app.Documents.Item($app.Documents.Count) } } catch { }
@@ -71,6 +79,21 @@ try {
     $doc.Activate()
     $leido = [string]$doc.Content.Text
     $nombre = [string]$doc.Name
+    # Un documento sin nombre es trabajo que se pierde al cerrar. Si el documento es nuevo,
+    # se guarda con un nombre claro en Documentos y se dice donde quedo.
+    try {
+      $rutaDoc = ''
+      try { $rutaDoc = [string]$doc.Path } catch { $rutaDoc = '' }
+      if ($rutaDoc.Trim().Length -eq 0) {
+        $carpeta = [Environment]::GetFolderPath('MyDocuments')
+        if ($carpeta) {
+          $archivo = Join-Path $carpeta ('Visor ' + (Get-Date).ToString('yyyy-MM-dd HHmm') + '.docx')
+          $doc.SaveAs2($archivo)
+          $nombre = [string]$doc.Name
+          Write-Output ('AVISO guarde el documento como ' + $archivo)
+        } else { Write-Output 'AVISO el documento quedo sin nombre (no encontre la carpeta Documentos)' }
+      }
+    } catch { Write-Output ('AVISO el documento quedo sin nombre: ' + $_.Exception.Message) }
   }
   elseif ($p -eq 'excel') {
     # LIBRO NUEVO POR DEFECTO (lo pidio el): hoja nueva y la celda exacta. Solo se usa el Excel

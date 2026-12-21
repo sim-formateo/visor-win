@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.8.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.8.7")]
+[assembly: System.Reflection.AssemblyVersion("2.8.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.8.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -2811,9 +2811,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                             AnotarConsola("no pude capturar la pantalla para la orden " + id + ": " + Corto(eFoto.Message));
                             try { AnotarRemoto("orden " + id + ": no pude capturar la pantalla (" + Corto(eFoto.Message) + "); sigo sin foto"); } catch { }
                         }
-                        if (jf != null) Subir(id, 2, jf);
-                        Paso(id, 1, 2, res, cumplido ? "ok" : "error", false, jf != null ? id + ":2" : null);
-                        Paso(id, 2, 2, cumplido ? "Listo" : "Me detuve", cumplido ? "ok" : "error", true, jf != null ? id + ":2" : null);
+                        bool subio1 = Subir(id, 2, jf);
+                        Paso(id, 1, 2, res, cumplido ? "ok" : "error", false, subio1 ? id + ":2" : null);
+                        Paso(id, 2, 2, cumplido ? "Listo" : "Me detuve", cumplido ? "ok" : "error", true, subio1 ? id + ":2" : null);
                     }
                     else AnotarConsola("OBJETIVO " + res);
                     return;
@@ -2919,8 +2919,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     {
                         string b64f;
                         byte[] jf = Foto(out b64f);
-                        if (jf != null) Subir(id, i + 2, jf);
-                        Paso(id, i + 2, total + 1, "Se detuvo aqui", "error", true, jf != null ? id + ":" + (i + 2) : null);
+                        bool subioF = Subir(id, i + 2, jf);
+                        Paso(id, i + 2, total + 1, "Se detuvo aqui", "error", true, subioF ? id + ":" + (i + 2) : null);
                     }
                     return;
                 }
@@ -4976,8 +4976,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return fallo ? 1 : 0;
         }
 
-        static void Subir(string orden, int n, byte[] jpg)
+        // Devuelve si la captura quedo DE VERDAD en el portal. Antes no devolvia nada y el paso
+        // se mandaba con la referencia a la foto aunque la subida hubiera fallado: el portal
+        // pinta entonces un recuadro con la imagen rota, que es peor que no poner foto.
+        static bool Subir(string orden, int n, byte[] jpg)
         {
+            if (jpg == null || jpg.Length == 0) return false;
             try
             {
                 string url = Servidor + "/a/cap/" + Uri.EscapeDataString(orden) + ":" + n;
@@ -4991,8 +4995,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 req.ContentLength = jpg.Length;
                 using (Stream s = req.GetRequestStream()) s.Write(jpg, 0, jpg.Length);
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { r.Close(); }
+                return true;
             }
-            catch (Exception e) { Anotar("subida de captura fallo: " + e.Message); }
+            catch (Exception e)
+            {
+                string motivo = Corto(e.Message);
+                Anotar("subida de captura fallo: " + motivo);
+                try { AnotarRemoto("captura: no pude subir la del paso " + n + " (" + motivo + "); el paso va sin foto"); } catch { }
+                return false;
+            }
         }
 
         // El preview tiene que enseñar el plan tal como llega: los tres pasos, y cuál lleva
