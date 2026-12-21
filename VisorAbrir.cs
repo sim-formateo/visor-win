@@ -147,6 +147,18 @@ namespace Visor
         // Devolver la linea que va al registro, con el titulo de verdad.
         static string AbrirYEsperar(App a, int ms)
         {
+            // Si ya hay una ventana de ese programa, se usa esa y no se abre otra. Era el caso de
+            // "abre Word y escribe ...": se abria un Word de mas y se escribia en el segundo,
+            // dejando el primero abierto y vacio delante de el.
+            string tituloYa, procesoYa;
+            IntPtr ya = BuscarVentanaDeApp(ExeDeApp(a.nombre), a.nombre, out tituloYa, out procesoYa);
+            if (ya != IntPtr.Zero)
+            {
+                AutomationElement wYa = null;
+                try { wYa = AutomationElement.FromHandle(ya); } catch { }
+                if (wYa != null) ultimaVentana = wYa;
+                return "usé el " + a.nombre + " que ya estaba abierto (\"" + tituloYa + "\"), no abrí otro";
+            }
             Process p = null;
             if (a.aumid) p = Process.Start("explorer.exe", "shell:AppsFolder\\" + a.ruta);
             else p = Process.Start(a.ruta);
@@ -211,6 +223,14 @@ namespace Visor
                     try { linea = AbrirApp("bloc de notas"); }
                     catch (Exception e) { linea = "FALLO " + e.Message; fallos++; }
                     sb.AppendLine("abrir: " + linea);
+
+                    // Con una ventana ya abierta no se abre otra: es el defecto del doble Word.
+                    string segunda = "";
+                    try { segunda = AbrirApp("bloc de notas"); }
+                    catch (Exception e) { segunda = "FALLO " + e.Message; }
+                    bool reuso = segunda.IndexOf("ya estaba abierto") >= 0;
+                    sb.AppendLine((reuso ? "ok    " : "FALLO ") + "con una ventana ya abierta no se abre otra: " + segunda);
+                    if (!reuso) fallos++;
 
                     // La ventana se encontro por proceso y tiene titulo.
                     string titulo, proceso, visto; long esperado;
