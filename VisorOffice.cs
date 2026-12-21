@@ -279,8 +279,28 @@ try {
             IntPtr h = EsperarVentanaDeApp(exe, documento, 15000, out titulo, out proceso, out visto, out esperado);
             if (h == IntPtr.Zero)
                 throw new Exception("escribí en " + programa + " por automatización pero no encuentro su ventana (\"" + documento + "\"). Las ventanas que vi: " + (visto.Length == 0 ? "ninguna" : visto));
-            if (!string.IsNullOrEmpty(documento) && titulo.IndexOf(documento.Replace(".docx", "").Replace(".pptx", "").Replace(".xlsx", "").Trim(), StringComparison.OrdinalIgnoreCase) < 0)
-                throw new Exception("la ventana de " + programa + " dice \"" + titulo + "\" y no nombra el documento \"" + documento + "\": no escribí donde creo");
+            // Word tarda un momento en ponerle nombre al documento nuevo: hasta que lo crea, la
+            // ventana se llama "Word" y no "Documento1". Antes se fallaba a la primera y la orden
+            // compuesta ("abre word y escribe ...") se detenia sin escribir. Se espera, y si no
+            // cambia, se sigue y se dice en el paso.
+            bool enPantallaDeInicio = false;
+            if (!string.IsNullOrEmpty(documento))
+            {
+                string baseDoc = documento.Replace(".docx", "").Replace(".pptx", "").Replace(".xlsx", "").Trim();
+                DateTime hasta = DateTime.Now.AddSeconds(8);
+                while (titulo.IndexOf(baseDoc, StringComparison.OrdinalIgnoreCase) < 0 && DateTime.Now < hasta)
+                {
+                    Thread.Sleep(250);
+                    IntPtr h2 = EsperarVentanaDeApp(exe, documento, 1500, out titulo, out proceso, out visto, out esperado);
+                    if (h2 != IntPtr.Zero) h = h2;
+                }
+                if (titulo.IndexOf(baseDoc, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    enPantallaDeInicio = true;
+                    AnotarRemoto("office: la ventana de " + programa + " sigue diciendo \"" + titulo + "\" y no nombra \"" + documento
+                        + "\"; sigo y lo digo (pantalla de inicio de un documento nuevo)");
+                }
+            }
             if (GetForegroundWindow() != h)
             {
                 TraerAlFrente(h);
@@ -314,6 +334,7 @@ try {
             ContarPalabrasDeLaVentana(h, out palabrasOk);
             return "escribí " + texto.Length + " caracteres en " + programa + " (" + (creada ? "instancia nueva, visible" : "sobre la que ya estaba abierta") +
                 (avisoOffice.Length > 0 ? "; " + avisoOffice : "") +
+                (enPantallaDeInicio ? "; escribí en la pantalla de inicio de " + programa + ", el documento todavía no tenía nombre" : "") +
                 "); leí de vuelta \"" + vistoTexto + "\"; la ventana \"" + titulo + "\"" +
                 (palabrasOk >= 0 ? " marca " + palabrasOk + " palabras" : "") + " (" + ms + " ms)";
         }
