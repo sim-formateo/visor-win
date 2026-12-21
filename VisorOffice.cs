@@ -83,7 +83,7 @@ try {
     $fila = 1
     try { $fila = $hoja.Cells($hoja.Rows.Count, 1).End(-4162).Row + 1 } catch { $fila = 1 }
     if ($fila -lt 1) { $fila = 1 }
-    # La celda que pidio la orden ("en la celda B15"), no donde caiga.
+    # La celda que pidio la orden (por ejemplo B15), no donde caiga.
     $destino = $null
     if ($celda) {
       try { $destino = $hoja.Range($celda) } catch { $destino = $null }
@@ -91,7 +91,7 @@ try {
     }
     if (-not $destino) { $destino = $hoja.Cells.Item($fila, 1) }
     if ($texto) {
-      # Si empieza con = es una FORMULA: se pone en .Formula, no como texto. Antes "1+1" se
+      # Si empieza con = es una FORMULA: se pone en .Formula, no como texto. Antes 1+1 se
       # escribia como texto y la celda decia 1+1 en vez de 2.
       if ($texto.StartsWith('=')) { $destino.Formula = $texto }
       else { $destino.Value2 = $texto }
