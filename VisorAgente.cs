@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.6.4")]
-[assembly: System.Reflection.AssemblyFileVersion("2.6.4")]
+[assembly: System.Reflection.AssemblyVersion("2.6.5")]
+[assembly: System.Reflection.AssemblyFileVersion("2.6.5")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -8901,6 +8901,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             botonBajarVoz.Text = "Bajar el modelo de voz";
             botonBajarVoz.Location = new Point(44, 314);
             botonBajarVoz.Size = new Size(170, 18);
+
+            // La caja para escribir una orden y la lista de tareas programadas existian desde
+            // hace versiones, pero solo se llegaba a ellas por el menu de la bandeja y por eso
+            // no las encontraba ("no veo ninguna opcion para escribir"). Ahora hay un boton a
+            // la vista que abre esa ventana.
+            Button escribir = new Button();
+            escribir.Text = "Escribir / Tareas";
+            escribir.Location = new Point(224, 310);
+            escribir.Size = new Size(220, 24);
+            escribir.FlatStyle = FlatStyle.Flat;
+            escribir.FlatAppearance.BorderSize = 0;
+            escribir.BackColor = Material(TemaClaro);
+            escribir.ForeColor = ColorDeTexto(ColorDeTarjeta(), 7.0);
+            escribir.Font = new Font("Segoe UI Semibold", 9f);
+            escribir.Cursor = Cursors.Hand;
+            using (GraphicsPath re = Overlay.Redondo(new Rectangle(0, 0, escribir.Width, escribir.Height), 8)) escribir.Region = new Region(re);
+            escribir.Click += new EventHandler(delegate(object o, EventArgs e) { Programa.AbrirTareas(); });
+            Controls.Add(escribir);
             botonBajarVoz.Font = new Font("Segoe UI", 8f);
             botonBajarVoz.FlatStyle = FlatStyle.Flat;
             botonBajarVoz.FlatAppearance.BorderSize = 1;

@@ -3,7 +3,7 @@
 //
 // Contrato cerrado con el portal:
 //   orden: { "id": "<orden>", "action": "voz", "audio": "<id del audio>" }
-//   bajada: GET /api/voz/audio?id=<id>            (WAV RIFF, PCM 16 bits, mono, 16 kHz)
+//   bajada: GET /a/voz/audio?id=<id>            (WAV RIFF, PCM 16 bits, mono, 16 kHz)
 //   subida: POST /a/voztexto  { "id", "texto", "error" }
 // El temporal se borra siempre, salga bien o mal.
 using System;
@@ -51,7 +51,7 @@ namespace Visor
             error = "";
             try
             {
-                string url = Servidor + "/api/voz/audio?id=" + Uri.EscapeDataString(id == null ? "" : id);
+                string url = Servidor + "/a/voz/audio?id=" + Uri.EscapeDataString(id == null ? "" : id);
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 PonerToken(req);
                 req.Method = "GET";
