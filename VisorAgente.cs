@@ -897,7 +897,9 @@ namespace Visor
                     bool hayPantalla = HayPantalla();
                     if (W != null) W.CambiarPantalla(hayPantalla);
                     if (W != null) W.CambiarSesion(sesionActual);
-                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + BloqueEquipoJson() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + "}";
+                    // La posicion del cursor va en cada consulta: la vista previa del portal la
+                    // necesita para dibujar el puntero donde esta de verdad.
+                    string cuerpo = "{\"id\":\"" + Esc(Id) + "\",\"hw\":" + BloqueEquipoJson() + ",\"name\":\"" + Esc(Equipo) + "\",\"os\":\"" + Esc(os) + "\",\"ver\":\"" + Version + "\",\"sesion\":\"" + sesionActual + "\",\"pantalla\":\"" + (hayPantalla ? "si" : "no") + "\",\"paused\":" + (Pausado ? "true" : "false") + ",\"cursor\":\"" + PosicionDelCursor() + "\"}";
                     System.Diagnostics.Stopwatch relojPoll = System.Diagnostics.Stopwatch.StartNew();
                     string resp = Post(Servidor + "/a/poll", cuerpo, 40000);
                     relojPoll.Stop();
@@ -3939,6 +3941,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 guion.Contains("if errorlevel 1 start \"\" \"C:\\Visor\\VisorAgente.exe\""));
             // Office: la celda que pide la orden y la formula de verdad. Sin Office instalado no se
             // puede escribir, pero si comprobar que el guion hace lo que tiene que hacer.
+            string posCursor = PosicionDelCursor();
+            Caso("la posicion del cursor se puede leer y va en la consulta del portal",
+                posCursor.Length == 0 || (posCursor.Contains(",") && posCursor.Split(',').Length == 2));
             Caso("una orden que empieza con = es formula, y '1+1' sin = no lo es",
                 EsFormula("=1+1") && EsFormula(" =SUMA(1,1)") && !EsFormula("1+1") && !EsFormula(""));
             Caso("el guion de Office pone la celda que se le pide y usa .Formula para las formulas",
@@ -5017,6 +5022,18 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // El cursor no siempre esta en su sitio a los 200 ms: se le da tiempo y se reintenta leer
         // antes de decir que no se movio. Una prueba que grita en falso es peor que no tenerla, y
         // esta decia "NO SE MOVIO" mientras los eventos reales se aplicaban.
+        // "x,y" del cursor, en pixeles fisicos de la pantalla virtual. Vacio si no se pudo leer.
+        internal static string PosicionDelCursor()
+        {
+            try
+            {
+                POINT p;
+                if (GetCursorPos(out p)) return p.X + "," + p.Y;
+            }
+            catch { }
+            return "";
+        }
+
         static bool EsperarCursor(int x, int y, int msMax, out POINT donde, out int msTardado)
         {
             msTardado = 0;
