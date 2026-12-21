@@ -708,7 +708,11 @@ var VIVO={sala:null,seq:0,timer:null,maquina:null,presion:false,ultimoMover:0,ul
 // donde quedo el cursor) sigue disponible, pero ya no es el de fabrica: hacia que tocara
 // y el clic cayera en otro lado.
 VIVO.ctrl=true;VIVO.toque='directo';
-try{if(localStorage.getItem('visor-toque')==='touchpad')VIVO.toque='touchpad'}catch(e){}
+// Aqui se leia localStorage['visor-toque'] y, si decia touchpad, la vista arrancaba en ese modo
+// para siempre: nada en el portal escribia ni borraba esa llave, asi que un telefono que la
+// tenia guardada de una version vieja seguia tocando donde estaba el puntero y no donde ponia
+// el dedo. Ahora la vista SIEMPRE arranca en absoluto. El modo touchpad sigue en el codigo,
+// pero solo se activa si algo lo pone a proposito; hoy nada lo hace.
 function vv(id){return document.getElementById(id)}
 function vivoEstado(t){var e=vv('vvEst');if(e)e.textContent=t}
 // El boton se ilumina y se hunde en el mismo instante del toque, no cuando vuelve la
@@ -6450,7 +6454,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.9";
+const PORTAL_VER = "2.7.10";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,
