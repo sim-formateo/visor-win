@@ -660,9 +660,11 @@ namespace Visor
 
         // Que motor reconoce de verdad. Se dice al arrancar y lo comprueba la prueba: asi no
         // puede pasar un "lleva whisper" cuando las ordenes siguen yendo por sapi.
+        internal static string motorActual = "sapi";
+
         internal static string MotorEnUso()
         {
-            return "sapi";
+            return motorActual;
         }
 
         // Solo para la prueba: mueve la misma bandera que mueve el gancho del teclado.
