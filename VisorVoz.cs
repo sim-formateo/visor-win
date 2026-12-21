@@ -1715,10 +1715,13 @@ namespace Visor
             if (!okWav) fallos++;
 
             // La palabra tambien entra si el motor oye algo a una letra ("vison", "bisor").
+            // La palabra ya se acepta en cualquiera de las tres primeras (el la dice donde cae).
+            // Si cae al final no queda orden: solo abre la ventana, y eso se comprueba aqui.
             bool okParecida = Parecida("visor", "vison") && Parecida("visor", "bisor")
                 && !Parecida("visor", "gato") && !Parecida("uno", "dos")
                 && EmpiezaConPalabra("vison abre word") && EmpiezaConPalabra("visor abre word")
-                && !EmpiezaConPalabra("abre word visor");
+                && EmpiezaConPalabra("abre word visor") && SinPalabra("abre word visor") == ""
+                && !EmpiezaConPalabra("abre word excel");
             sb.AppendLine((okParecida ? "ok   " : "FALLO") + "  la palabra cuenta aunque el motor oiga una letra distinta");
             if (!okParecida) fallos++;
 
