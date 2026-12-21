@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.3.88")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.88")]
+[assembly: System.Reflection.AssemblyVersion("2.3.89")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.89")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1313,13 +1313,53 @@ namespace Visor
             return r != 0 ? r : (r2 != 0 ? r2 : r3);
         }
 
+        // La pantalla en pixeles FISICOS. SystemInformation.VirtualScreen viene en pixeles
+        // logicos cuando Windows escala (125%, 150%), y calcular la fraccion 0..65535 con esos
+        // numeros es lo que hacia que el cursor cayera en otro lado: SendInput con VIRTUALDESK
+        // siempre habla de pixeles fisicos. GetSystemMetrics los da fisicos para este proceso.
+        internal static Rectangle PantallaFisica()
+        {
+            try
+            {
+                int x = GetSystemMetrics(76), y = GetSystemMetrics(77);   // SM_X/YVIRTUALSCREEN
+                int w = GetSystemMetrics(78), h = GetSystemMetrics(79);   // SM_CX/CYVIRTUALSCREEN
+                if (w > 0 && h > 0) return new Rectangle(x, y, w, h);
+            }
+            catch { }
+            return SystemInformation.VirtualScreen;
+        }
+
+        // Fraccion 0..1 de la pantalla a pixel, con el rectangulo que se le de.
+        internal static int FraccionAPixel(double f, int origen, int tamano)
+        {
+            if (f < 0) f = 0;
+            if (f > 1) f = 1;
+            return origen + (int)Math.Round(f * Math.Max(0, tamano - 1));
+        }
+
+        // Pixel a la coordenada absoluta de SendInput (0..65535), con el mismo rectangulo.
+        internal static int AbsolutoDeSendInput(int pixel, int origen, int tamano)
+        {
+            long v = (long)(pixel - origen) * 65535L / Math.Max(1, tamano - 1);
+            if (v < 0) v = 0;
+            if (v > 65535) v = 65535;
+            return (int)v;
+        }
+
+        // El DPI de la pantalla, para poder decirlo en el registro.
+        internal static int DpiDeLaPantalla()
+        {
+            try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return (int)Math.Round(g.DpiX); }
+            catch { return 0; }
+        }
+
         static int Raton(uint banderas, int x, int y)
         {
-            Rectangle v = SystemInformation.VirtualScreen;
+            Rectangle v = PantallaFisica();
             ENTRADA e = new ENTRADA();
             e.type = 0;
-            e.mi.dx = (int)((x - v.Left) * 65535L / Math.Max(1, v.Width));
-            e.mi.dy = (int)((y - v.Top) * 65535L / Math.Max(1, v.Height));
+            e.mi.dx = AbsolutoDeSendInput(x, v.Left, v.Width);
+            e.mi.dy = AbsolutoDeSendInput(y, v.Top, v.Height);
             e.mi.dwFlags = banderas;
             return MandarEntrada(new ENTRADA[] { e });
         }
@@ -3736,6 +3776,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 RecorteDelCursor() == "" || RecorteDelCursor().Split(',').Length == 4);
             Caso("un punto imposible no cuenta como que el cursor esta ahi", !CursorEn(-99999, -99999));
 
+            // La conversion de coordenadas, que es donde el cursor caia en otro lado.
+            int cx = FraccionAPixel(0.5, 0, 1920);
+            int cy = FraccionAPixel(0.5, 0, 1080);
+            int ax = AbsolutoDeSendInput(cx, 0, 1920);
+            int volvio = (int)Math.Round(ax * 1919.0 / 65535.0);
+            Caso("el centro de una pantalla de 1920x1080 se pide en 960,540 y vuelve a 960",
+                cx == 960 && cy == 540 && Math.Abs(volvio - 960) <= 1);
+            Caso("con escalado al 125% (1920 fisicos, 1536 logicos) se usa el fisico: 960 y no 768",
+                FraccionAPixel(0.5, 0, 1920) == 960 && FraccionAPixel(0.5, 0, 1536) == 768);
+            Caso("con escalado al 150% (1920 fisicos, 1280 logicos) se usa el fisico: 960 y no 640",
+                FraccionAPixel(0.5, 0, 1920) == 960 && FraccionAPixel(0.5, 0, 1280) == 640);
+            Caso("la pantalla fisica nunca es menor que la logica",
+                PantallaFisica().Width >= SystemInformation.VirtualScreen.Width);
+            Escribir("pantalla de este runner: fisica=" + PantallaFisica() + " logica=" + SystemInformation.VirtualScreen + " dpi=" + DpiDeLaPantalla());
+
             Escribir(fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos));
             try { File.AppendAllText(Path.Combine(Carpeta, "prueba-entrada.txt"), (fallos == 0 ? "ENTRADA OK" : ("ENTRADA FALLO " + fallos)) + Environment.NewLine); } catch { }
             return fallos == 0 ? 0 : 1;
@@ -4625,7 +4680,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             POINT antes;
             bool hayAntes = GetCursorPos(out antes);
-            Rectangle v = SystemInformation.VirtualScreen;
+            Rectangle v = PantallaFisica();
             int objetivoX = v.Left + v.Width / 2;
             int objetivoY = v.Top + v.Height / 2;
             int codigo;
@@ -4662,6 +4717,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 + (hayAntes ? (" antes=" + antes.X + "," + antes.Y) : " antes=?")
                 + (hayQuedo ? (" quedo=" + quedo.X + "," + quedo.Y) : " quedo=?")
                 + " -> " + (cayo ? "SE MOVIO y cayo donde se pidio" : (movio ? "SE MOVIO pero cayo en otro lado" : "NO SE MOVIO"))
+                + " pantalla: fisica=" + v.Left + "," + v.Top + " " + v.Width + "x" + v.Height
+                + " logica=" + SystemInformation.VirtualScreen.Width + "x" + SystemInformation.VirtualScreen.Height
+                + " dpi=" + DpiDeLaPantalla()
+                + " pedido_absoluto=" + AbsolutoDeSendInput(objetivoX, v.Left, v.Width) + "," + AbsolutoDeSendInput(objetivoY, v.Top, v.Height)
                 + (cayo ? "" : (" causas: " + pasos + extra
                     + " sendinput_codigo=" + codigo + " win32=" + ultimoErrorEntrada
                     + " elevado=" + (ProcesoElevado() ? "si" : "no")
@@ -6480,9 +6539,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int px = 0, py = 0;
             if (hay)
             {
-                Rectangle v = SystemInformation.VirtualScreen;
-                px = v.Left + (int)Math.Round(nx * v.Width);
-                py = v.Top + (int)Math.Round(ny * v.Height);
+                Rectangle v = PantallaFisica();
+                px = FraccionAPixel(nx, v.Left, v.Width);
+                py = FraccionAPixel(ny, v.Top, v.Height);
                 if (px < v.Left) px = v.Left;
                 if (py < v.Top) py = v.Top;
                 if (px > v.Right - 1) px = v.Right - 1;
