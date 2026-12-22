@@ -855,7 +855,13 @@ jobs:
           if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-subir.txt" }
           "### Subir archivos" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
-          if ($p.ExitCode -ne 0) { throw "la prueba de subir archivos fallo (codigo $($p.ExitCode))" }
+          if ($p.ExitCode -ne 0) {
+            # Cada linea del fallo va como anotacion: asi se puede leer QUE comprobacion fallo
+            # desde la API, sin depender de poder abrir el log del paso.
+            $lineas = if (Test-Path $f) { Get-Content $f } else { @('no se escribio prueba-subir.txt') }
+            $lineas | Select-Object -First 12 | ForEach-Object { Write-Host ("::error::" + $_) }
+            throw "la prueba de subir archivos fallo (codigo $($p.ExitCode))"
+          }
 
       - name: Probar la actualizacion del portal DE PUNTA A PUNTA (portal de verdad)
         # No bloquea el release: en el runner esta prueba depende de cosas que no controlo
