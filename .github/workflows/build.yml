@@ -823,17 +823,27 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de botones fallo (codigo $($p.ExitCode))" }
 
-      # Deja los resultados de las pruebas como artefacto descargable: asi, cuando una prueba
-      # se pone roja, se puede leer QUE comprobacion fallo sin pedirle nada a nadie.
+      # Los resultados de las pruebas quedan como artefacto: asi, cuando una se pone roja, se
+      # puede leer QUE comprobacion fallo. Primero se juntan (unas van a %TEMP% y otras a
+      # %LOCALAPPDATA%\Visor) y luego se sube la carpeta.
+      - name: Juntar los resultados de las pruebas
+        if: always()
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'resultados'
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          Get-ChildItem -Path $env:TEMP -Filter 'prueba-*.txt' -ErrorAction SilentlyContinue | Copy-Item -Destination $dest -Force
+          $vis = Join-Path $env:LOCALAPPDATA 'Visor'
+          if (Test-Path $vis) { Get-ChildItem -Path $vis -Filter 'prueba-*.txt' -ErrorAction SilentlyContinue | Copy-Item -Destination $dest -Force }
+          Get-ChildItem -Path $dest -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("resultado: " + $_.Name + " (" + $_.Length + " bytes)") }
+
       - name: Guardar los resultados de las pruebas
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pruebas
-          path: |
-            ${{ runner.temp }}/prueba-*.txt
-            ${{ env.LOCALAPPDATA }}/Visor/prueba-*.txt
-          if-no-files-found: ignore
+          name: resultados-pruebas
+          path: ${{ runner.temp }}/resultados
+          if-no-files-found: warn
 
       - name: Probar subir archivos al portal
         timeout-minutes: 5
@@ -904,10 +914,9 @@ jobs:
             if ($texto.Length -gt 0) { $texto | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
 
             $sha = (Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower()
-            if ($sha -ne 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "portal.js quedo con $sha" }
+            if ($sha -ne '3ff3d50cf98cb502cdefdcca831ada38d6a6cfdfc9add954fc057f4a57890c92') { throw "portal.js quedo con $sha" }
             if (!(Test-Path (Join-Path $raiz 'portal.js.bak'))) { throw "no quedo respaldo portal.js.bak" }
-            if ($texto -notmatch 'portal actualizado: 2.7.11') { throw "la linea no dice 'portal actualizado: 2.7.11': $($texto -replace '\r?\n',' | ')" }
-            if ($texto -notmatch 'version servida confirmada') { throw "no confirmo la version servida" }
+            if ($texto -notmatch 'portal 2.7.14 confirmado por /api/version') { throw "la linea no dice 'portal 2.7.14 confirmado por /api/version': $($texto -replace '\r?\n',' | ')" }
             if ($p.ExitCode -ne 0) { throw "la prueba salio con codigo $($p.ExitCode)" }
             Write-Host "PRUEBA DEL PORTAL: OK"
           }
