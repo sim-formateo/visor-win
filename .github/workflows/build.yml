@@ -398,7 +398,11 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "con un documento que ya tiene texto, el tecleo no se corta: podria escribir encima" }
 
+      # Depende del runner (si hay escritorio de verdad para capturar): no bloquea hasta que
+      # haya dos corridas verdes seguidas. Lo que decide si el boton es el derecho es la prueba
+      # de botones, que no toca la pantalla.
       - name: Medir los cuadros por segundo de la vista en vivo
+        continue-on-error: true
         timeout-minutes: 4
         shell: pwsh
         run: |
@@ -806,6 +810,18 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Probar que boton se aprieta en cada gesto
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:TEMP 'prueba-botones.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-botones' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-botones.txt" }
+          "### Botones" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba de botones fallo (codigo $($p.ExitCode))" }
 
       - name: Probar subir archivos al portal
         timeout-minutes: 5

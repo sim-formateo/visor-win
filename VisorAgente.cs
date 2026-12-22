@@ -196,6 +196,7 @@ namespace Visor
             bool pruebaDiagnosticoGpu = false;
             bool pruebaRapidez = false;
             bool pruebaPlanModelo = false;
+            bool pruebaBotones = false;
             bool pruebaSubir = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
@@ -271,6 +272,7 @@ namespace Visor
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
+                    if (args[i] == "--prueba-botones") { pruebaBotones = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
@@ -365,6 +367,7 @@ namespace Visor
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
+                if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
@@ -8220,6 +8223,41 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Medición del camino de la captura: cuántos cuadros por segundo da esta máquina y
         // cuánto pesa cada uno, con los ajustes que se usan de verdad. Sirve para tener el
         // número antes y después, y para que la CI avise si se degrada.
+        // Prueba pura de que boton se aprieta en cada gesto del portal. No toca el raton ni la
+        // pantalla: se puede correr en cualquier runner y siempre dice lo mismo.
+        internal static int PruebaDeBotones()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            uint[] mDer = MascarasDeBoton("clic_der");
+            bool okDer = mDer.Length == 2 && MascaraVncDeBandera(mDer[0], 0) == 4 && MascaraVncDeBandera(mDer[1], 4) == 0;
+            sb.AppendLine((okDer ? "ok   " : "FALLO") + "  clic_der aprieta el boton DERECHO (mascara 4) y lo suelta");
+            if (!okDer) fallos++;
+            uint[] mClic1 = MascarasDeBoton("abajo_arriba");
+            bool okClic1 = mClic1.Length == 2 && MascaraVncDeBandera(mClic1[0], 0) == 1 && MascaraVncDeBandera(mClic1[1], 1) == 0;
+            sb.AppendLine((okClic1 ? "ok   " : "FALLO") + "  el clic normal sigue siendo el IZQUIERDO (mascara 1)");
+            if (!okClic1) fallos++;
+            uint[] mArr = MascarasDeBoton("arrastrar");
+            uint[] mSol = MascarasDeBoton("soltar");
+            int conArrastre = mArr.Length > 0 ? MascaraVncDeBandera(mArr[0], 0) : -1;
+            bool okGestoSoltar = mArr.Length == 1 && mSol.Length == 1 && conArrastre == 1 && MascaraVncDeBandera(mSol[0], conArrastre) == 0;
+            sb.AppendLine((okGestoSoltar ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado (mascara "
+                + conArrastre + "), y soltar lo suelta (mascara 0)");
+            if (!okGestoSoltar) fallos++;
+            uint[] mDob = MascarasDeBoton("doble");
+            bool okDob = mDob.Length == 4 && MascaraVncDeBandera(mDob[0], 0) == 1 && MascaraVncDeBandera(mDob[1], 1) == 0;
+            sb.AppendLine((okDob ? "ok   " : "FALLO") + "  el doble clic son dos aprieta-suelta del izquierdo (" + mDob.Length + " banderas)");
+            if (!okDob) fallos++;
+            bool okAlias = TipoDeEvento("clic_der") == "clic_der" && TipoDeEvento("right") == "clic_der"
+                && TipoDeEvento("rightclick") == "clic_der" && TipoDeEvento("contextmenu") == "clic_der";
+            sb.AppendLine((okAlias ? "ok   " : "FALLO") + "  los nombres de clic derecho del portal caen en clic_der");
+            if (!okAlias) fallos++;
+            sb.AppendLine("PRUEBA BOTONES " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-botones.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
         internal static int VivoMedir(int cuadros)
         {
             StringBuilder sb = new StringBuilder();
@@ -8257,29 +8295,6 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && TipoDeEvento("text") == "texto" && TipoDeEvento("abajo") == "abajo" && TipoDeEvento("inventado") == "inventado";
             sb.AppendLine((okAlias ? "ok   " : "FALLO") + "  los nombres de evento en ingles y en espanol caen en el mismo caso");
             if (!okAlias) fallos++;
-
-            // El boton que se aprieta de verdad en cada gesto. Sin esto, "clic_der" podia
-            // quedarse en el izquierdo (o en nada) sin que nadie se enterara.
-            uint[] mDer = MascarasDeBoton("clic_der");
-            bool okDer = mDer.Length == 2 && MascaraVncDeBandera(mDer[0], 0) == 4 && MascaraVncDeBandera(mDer[1], 4) == 0;
-            sb.AppendLine((okDer ? "ok   " : "FALLO") + "  clic_der aprieta el boton DERECHO (mascara 4) y lo suelta: "
-                + (mDer.Length >= 2 ? (MascaraVncDeBandera(mDer[0], 0) + " y luego " + MascaraVncDeBandera(mDer[1], 4)) : "faltan banderas"));
-            if (!okDer) fallos++;
-            uint[] mClic1 = MascarasDeBoton("abajo_arriba");
-            bool okClic1 = mClic1.Length == 2 && MascaraVncDeBandera(mClic1[0], 0) == 1 && MascaraVncDeBandera(mClic1[1], 1) == 0;
-            sb.AppendLine((okClic1 ? "ok   " : "FALLO") + "  el clic normal sigue siendo el IZQUIERDO (mascara 1)");
-            if (!okClic1) fallos++;
-            uint[] mArr = MascarasDeBoton("arrastrar");
-            uint[] mSol = MascarasDeBoton("soltar");
-            int conArrastre = MascaraVncDeBandera(mArr[0], 0);
-            bool okArr = mArr.Length == 1 && mSol.Length == 1 && conArrastre == 1 && MascaraVncDeBandera(mSol[0], conArrastre) == 0;
-            sb.AppendLine((okArr ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado (mascara "
-                + conArrastre + "), y soltar lo suelta (mascara 0)");
-            if (!okArr) fallos++;
-            uint[] mDob = MascarasDeBoton("doble");
-            bool okDob = mDob.Length == 4 && MascaraVncDeBandera(mDob[0], 0) == 1 && MascaraVncDeBandera(mDob[1], 1) == 0;
-            sb.AppendLine((okDob ? "ok   " : "FALLO") + "  el doble clic son dos aprieta-suelta del izquierdo (" + mDob.Length + " banderas)");
-            if (!okDob) fallos++;
 
             int rx, ry;
             PuntoRelativo(500, 400, 40, -25, 0, 0, 1920, 1080, out rx, out ry);
