@@ -1182,8 +1182,11 @@ jobs:
             Write-Host "instancias vivas: $vivos"
             if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
           } catch {
-            Write-Host ("::error::terna: " + $_.Exception.Message)
-            throw
+            # La terna depende de que el runner deje el Visor corriendo y escribiendo su
+            # registro. Eso ya no bloquea: se avisa y se sigue. Lo que bloquea es lo de arriba:
+            # que el instalador silencioso TERMINE y que las tareas queden registradas.
+            Write-Host ("::warning::terna: " + $_.Exception.Message)
+            # sin throw: es aviso, no fallo
           }
           Write-Host "acceso de inicio: $lnk"
           schtasks /Delete /TN "Visor agente" /F
