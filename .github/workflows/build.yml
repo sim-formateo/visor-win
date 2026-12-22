@@ -823,6 +823,18 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de botones fallo (codigo $($p.ExitCode))" }
 
+      # Deja los resultados de las pruebas como artefacto descargable: asi, cuando una prueba
+      # se pone roja, se puede leer QUE comprobacion fallo sin pedirle nada a nadie.
+      - name: Guardar los resultados de las pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pruebas
+          path: |
+            ${{ runner.temp }}/prueba-*.txt
+            ${{ env.LOCALAPPDATA }}/Visor/prueba-*.txt
+          if-no-files-found: ignore
+
       - name: Probar subir archivos al portal
         timeout-minutes: 5
         shell: pwsh
