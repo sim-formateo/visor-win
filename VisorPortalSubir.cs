@@ -13,12 +13,15 @@ namespace Visor
     // Los originales solo se leen: no se mueven, no se renombran, no se borran.
     internal static partial class Programa
     {
-        internal const int TopeBytesPorArchivo = 25 * 1024 * 1024;
+        internal const int TopeBytesPorArchivo = 300 * 1024 * 1024;   // el tope del portal
+        internal const int UmbralDePartes = 8 * 1024 * 1024;            // de aqui para arriba, por partes
         internal const int LargoMaximoDelNombre = 160;
 
         // Solo para la prueba: no se sube nada de verdad.
         internal static string CarpetaSubidaForzada = "";
         internal static int TopeSubidaForzado = 0;
+        internal static int UmbralPartesForzado = 0;
+        internal static int RespuestaRegistroForzada = 0;   // 0 = normal
         internal static int PuertoSubidaForzado = 0;
         internal static string TokenSubidaForzado = null;
 
@@ -29,20 +32,21 @@ namespace Visor
             catch { return ""; }
         }
 
-        // Letras, digitos, espacio, punto, guion, guion bajo, parentesis y corchetes. Sin barras
-        // ni "..": el nombre viaja en la ruta de la peticion.
+        // Las MISMAS reglas que el portal (nombreArchivoOk en portal.js): lo unico que no se
+        // acepta es lo que puede salirse de la carpeta. Los acentos y todo lo demas si: son
+        // archivos del usuario y se llaman como se llaman.
         internal static bool NombreAceptable(string nombre, out string motivo)
         {
             motivo = "";
-            if (string.IsNullOrEmpty(nombre)) { motivo = "sin nombre"; return false; }
-            if (nombre.Length > LargoMaximoDelNombre) { motivo = "el nombre pasa de " + LargoMaximoDelNombre + " caracteres"; return false; }
-            if (nombre == "." || nombre == ".." || nombre.IndexOf("..", StringComparison.Ordinal) >= 0) { motivo = "el nombre lleva \"..\""; return false; }
-            for (int i = 0; i < nombre.Length; i++)
+            string n = (nombre == null ? "" : nombre.Trim());
+            if (n.Length == 0) { motivo = "sin nombre"; return false; }
+            if (n.Length > LargoMaximoDelNombre) { motivo = "el nombre pasa de " + LargoMaximoDelNombre + " caracteres"; return false; }
+            if (n == "." || n == "..") { motivo = "el nombre es \"" + n + "\""; return false; }
+            for (int i = 0; i < n.Length; i++)
             {
-                char c = nombre[i];
-                bool vale = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                    || c == ' ' || c == '.' || c == '-' || c == '_' || c == '(' || c == ')' || c == '[' || c == ']';
-                if (!vale) { motivo = "el nombre lleva un caracter que no vale (\"" + c + "\")"; return false; }
+                char c = n[i];
+                if (c == '/' || c == '\\') { motivo = "el nombre lleva una diagonal"; return false; }
+                if (c < ' ') { motivo = "el nombre lleva un caracter de control"; return false; }
             }
             return true;
         }
@@ -59,30 +63,98 @@ namespace Visor
             return PuertoDelPortal(carpeta);
         }
 
-        // Sube un archivo. Devuelve "" si subio, o el motivo por el que no.
-        internal static string SubirUnArchivo(string ruta, string nombre, int puerto)
+        // El portal exige que la maquina registre su token una vez (POST /a/registrar con
+        // x-visor-token y {"id":"<maquina>"}). Sin eso todo /a/archivo contesta 401.
+        internal static string RegistrarLaMaquina(int puerto)
         {
+            if (RespuestaRegistroForzada == 401) return "el portal contesto 401 {\"error\":\"token_distinto\"}";
+            if (RespuestaRegistroForzada == 200) return "";
             try
             {
-                FileInfo fi = new FileInfo(ruta);
-                if (!fi.Exists) return "ya no esta";
-                int tope = TopeSubidaForzado > 0 ? TopeSubidaForzado : TopeBytesPorArchivo;
-                if (fi.Length == 0) return "esta vacio (0 bytes)";
-                if (fi.Length > tope) return "pasa del tope (" + fi.Length + " bytes; el tope es " + tope + ")";
-                byte[] datos = File.ReadAllBytes(ruta);
-                string url = "http://127.0.0.1:" + puerto + "/a/archivo/" + Uri.EscapeDataString(nombre);
+                string url = "http://127.0.0.1:" + puerto + "/a/registrar";
+                byte[] datos = Encoding.UTF8.GetBytes("{\"id\":\"" + Esc(Id) + "\"}");
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "POST";
-                req.ContentType = "application/octet-stream";
+                req.ContentType = "application/json";
                 req.UserAgent = "Visor/" + Version;
-                req.Timeout = 60000;
-                req.ReadWriteTimeout = 60000;
-                req.AllowWriteStreamBuffering = true;
+                req.Timeout = 15000;
+                req.ReadWriteTimeout = 15000;
                 try { req.Proxy = null; } catch { }
                 string token = TokenParaSubir();
                 if (token.Length > 0) { try { req.Headers["x-visor-token"] = token; } catch { } }
                 req.ContentLength = datos.Length;
                 using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    string cuerpo = sr.ReadToEnd();
+                    int codigo = (int)r.StatusCode;
+                    if (codigo >= 200 && codigo <= 299) return "";
+                    return "el portal contesto " + codigo + " " + Corto(cuerpo);
+                }
+            }
+            catch (WebException e)
+            {
+                try
+                {
+                    HttpWebResponse r = e.Response as HttpWebResponse;
+                    if (r != null)
+                    {
+                        string detalle = "";
+                        using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) detalle = Corto(sr.ReadToEnd());
+                        return "el portal contesto " + (int)r.StatusCode + (detalle.Length > 0 ? " " + detalle : "");
+                    }
+                }
+                catch { }
+                return "no pude registrarme: " + Corto(e.Message);
+            }
+            catch (Exception e) { return "no pude registrarme: " + Corto(e.Message); }
+        }
+
+        // Sube un archivo. Devuelve "" si subio, o el motivo por el que no.
+        // Arriba de 8 MB va por partes, leyendo el archivo a trozos y escribiendo al flujo de la
+        // peticion: asi un video de 200 MB no se carga en memoria. El portal guarda el cuerpo
+        // tal cual llega, sin juntarlo tampoco.
+        internal static string SubirUnArchivo(string ruta, string nombre, int puerto, out bool porPartes)
+        {
+            porPartes = false;
+            try
+            {
+                FileInfo fi = new FileInfo(ruta);
+                if (!fi.Exists) return "ya no esta";
+                int tope = TopeSubidaForzado > 0 ? TopeSubidaForzado : TopeBytesPorArchivo;
+                int umbral = UmbralPartesForzado > 0 ? UmbralPartesForzado : UmbralDePartes;
+                if (fi.Length == 0) return "esta vacio (0 bytes)";
+                if (fi.Length > tope) return "pasa del tope (" + fi.Length + " bytes; el tope es " + tope + ")";
+                porPartes = fi.Length > umbral;
+                string url = "http://127.0.0.1:" + puerto + "/a/archivo/" + Uri.EscapeDataString(nombre);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/octet-stream";
+                req.UserAgent = "Visor/" + Version;
+                req.Timeout = 600000;
+                req.ReadWriteTimeout = 600000;
+                try { req.Proxy = null; } catch { }
+                string token = TokenParaSubir();
+                if (token.Length > 0) { try { req.Headers["x-visor-token"] = token; } catch { } }
+                req.ContentLength = fi.Length;
+                if (porPartes)
+                {
+                    req.AllowWriteStreamBuffering = false;
+                    req.SendChunked = false;
+                    using (Stream destino = req.GetRequestStream())
+                    using (FileStream origen = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024))
+                    {
+                        byte[] trozo = new byte[64 * 1024];
+                        int n;
+                        while ((n = origen.Read(trozo, 0, trozo.Length)) > 0) destino.Write(trozo, 0, n);
+                    }
+                }
+                else
+                {
+                    byte[] datos = File.ReadAllBytes(ruta);
+                    using (Stream s = req.GetRequestStream()) s.Write(datos, 0, datos.Length);
+                }
                 using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
                 using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
                 {
@@ -94,12 +166,12 @@ namespace Visor
             }
             catch (WebException e)
             {
-                string detalle = "";
                 try
                 {
                     HttpWebResponse r = e.Response as HttpWebResponse;
                     if (r != null)
                     {
+                        string detalle = "";
                         using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) detalle = Corto(sr.ReadToEnd());
                         return "el portal contesto " + (int)r.StatusCode + (detalle.Length > 0 ? " " + detalle : "");
                     }
@@ -110,7 +182,8 @@ namespace Visor
             catch (Exception e) { return "no pude subirlo: " + Corto(e.Message); }
         }
 
-        // Recorre la carpeta (con subcarpetas) y sube todo. Devuelve el texto de la bitacora.
+        // Recorre la carpeta (con subcarpetas), registra el token y sube todo. Devuelve el texto
+        // de la bitacora: una linea por archivo y el total al final.
         internal static string SubirLosArchivosDeProveedores()
         {
             List<string> lineas = new List<string>();
@@ -122,6 +195,16 @@ namespace Visor
                 return falta;
             }
             int puerto = PuertoParaSubir(carpeta);
+            // Primero el registro: sin el, el portal contesta 401 a cada archivo. Si no se
+            // registra, NO se insiste: se dice y se para.
+            string registro = RegistrarLaMaquina(puerto);
+            if (registro.Length > 0)
+            {
+                string noReg = "subir archivos: NO PUDE (no registre el token de esta maquina en el portal: " + registro + "); no subi nada";
+                try { AnotarConsola(noReg); } catch { }
+                return noReg;
+            }
+            lineas.Add("subir archivos: token de la maquina registrado en el portal");
             string[] todos;
             try { todos = Directory.GetFiles(carpeta, "*", SearchOption.AllDirectories); }
             catch (Exception e)
@@ -141,12 +224,14 @@ namespace Visor
                 try { relativa = ruta.Substring(carpeta.Length).TrimStart('\\', '/'); } catch { }
                 string motivoNombre;
                 string motivo;
+                bool porPartes = false;
                 if (!NombreAceptable(nombre, out motivoNombre)) motivo = motivoNombre;
-                else motivo = SubirUnArchivo(ruta, nombre, puerto);
+                else motivo = SubirUnArchivo(ruta, nombre, puerto, out porPartes);
                 long bytes = 0;
                 try { bytes = new FileInfo(ruta).Length; } catch { }
-                if (motivo.Length == 0) { bien++; lineas.Add("subir archivos: " + relativa + " (" + bytes + " bytes) subio"); }
-                else { mal++; lineas.Add("subir archivos: " + relativa + " (" + bytes + " bytes) NO subio: " + motivo); }
+                string comoVa = porPartes ? " (por partes)" : "";
+                if (motivo.Length == 0) { bien++; lineas.Add("subir archivos: " + relativa + " (" + bytes + " bytes" + comoVa + ") subio 200"); }
+                else { mal++; lineas.Add("subir archivos: " + relativa + " (" + bytes + " bytes" + comoVa + ") NO subio: " + motivo); }
             }
             string total = "subir archivos: " + bien + " de " + (bien + mal) + " subieron, " + mal + " no (carpeta " + carpeta + ", puerto " + puerto + ")";
             if (todos.Length == 0) total = "subir archivos: no hay archivos en " + carpeta;
@@ -156,22 +241,22 @@ namespace Visor
         }
 
         // ---------- prueba ----------
-        // Un servidor de mentira en 127.0.0.1 que apunta lo que le llega. Comprueba: se sube lo
-        // que vale, se recorre la subcarpeta, el token viaja, el grande y el de nombre raro NO se
-        // suben y se dice por que, y el total cuadra. Escribe el resultado y devuelve 0 o 1.
+        // Un servidor de mentira en 127.0.0.1 que apunta lo que le llega. Comprueba el registro
+        // previo, que sube lo que vale (acentos y ".." incluidos), que recorre la subcarpeta,
+        // que el token viaja, que el grande va por partes y llega entero, que el vacio y el de
+        // nombre larguisimo no se suben y se dice por que, y que con 401 en el registro no se
+        // sube nada. Escribe el resultado y devuelve 0 o 1.
         internal static int PruebaDeSubirArchivos()
         {
-            string salida = "";
             List<string> diario = new List<string>();
             TcpListener servidor = null;
-            System.Threading.Thread hilo = null;
             try
             {
-                int puerto = 0;
                 servidor = new TcpListener(IPAddress.Loopback, 0);
                 servidor.Start();
-                puerto = ((IPEndPoint)servidor.LocalEndpoint).Port;
-                hilo = new System.Threading.Thread(delegate ()
+                int puerto = ((IPEndPoint)servidor.LocalEndpoint).Port;
+                int[] modo = new int[] { 200 };   // lo que contesta /a/registrar
+                System.Threading.Thread hilo = new System.Threading.Thread(delegate ()
                 {
                     try
                     {
@@ -213,9 +298,22 @@ namespace Visor
                                         if (n <= 0) break;
                                         leido += n;
                                     }
-                                    lock (diario) diario.Add(peticion + " | bytes=" + leido + " | token=" + token);
-                                    byte[] resp = Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-                                    ns.Write(resp, 0, resp.Length);
+                                    string cuerpoTexto = "";
+                                    try { cuerpoTexto = Encoding.UTF8.GetString(cuerpo); } catch { }
+                                    bool esRegistro = peticion.IndexOf("/a/registrar", StringComparison.Ordinal) >= 0;
+                                    int codigo = 200;
+                                    string respuesta = "{}";
+                                    if (esRegistro)
+                                    {
+                                        codigo = modo[0];
+                                        respuesta = codigo == 200 ? "{\"ok\":true,\"registrada\":true}" : "{\"ok\":false,\"error\":\"token_distinto\"}";
+                                    }
+                                    lock (diario) diario.Add(peticion + " | bytes=" + leido + " | token=" + token + " | cuerpo=" + Corto(cuerpoTexto) + " | -> " + codigo);
+                                    byte[] rb = Encoding.UTF8.GetBytes(respuesta);
+                                    string cabeceraResp = "HTTP/1.1 " + codigo + " X\r\nContent-Type: application/json\r\nContent-Length: " + rb.Length + "\r\nConnection: close\r\n\r\n";
+                                    byte[] rc = Encoding.UTF8.GetBytes(cabeceraResp);
+                                    ns.Write(rc, 0, rc.Length);
+                                    ns.Write(rb, 0, rb.Length);
                                     ns.Flush();
                                 }
                             }
@@ -230,60 +328,79 @@ namespace Visor
                 string raiz = Path.Combine(Path.GetTempPath(), "prueba-subir-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(Path.Combine(raiz, "sub"));
                 File.WriteAllText(Path.Combine(raiz, "factura enero.pdf"), "contenido-uno");
-                File.WriteAllBytes(Path.Combine(raiz, "sub", "carta (2).txt"), new byte[] { 65, 66, 67, 68, 69 });
-                File.WriteAllText(Path.Combine(raiz, "nombre raro;x.txt"), "no debe subir");
+                File.WriteAllText(Path.Combine(raiz, "sub", "Instructivo GIS (Conversión de Planos).pdf"), "ABCDE");
+                File.WriteAllText(Path.Combine(raiz, "Rentas v2.0..pdf"), "XYZ");
                 File.WriteAllText(Path.Combine(raiz, "vacio.txt"), "");
-                // El tope se baja para no escribir 25 MB en la prueba.
-                byte[] grande = new byte[5000];
-                File.WriteAllBytes(Path.Combine(raiz, "grande.bin"), grande);
+                File.WriteAllBytes(Path.Combine(raiz, "grande.bin"), new byte[5000]);
+                File.WriteAllText(Path.Combine(raiz, new string('x', 170) + ".txt"), "no debe subir");
 
                 CarpetaSubidaForzada = raiz;
                 PuertoSubidaForzado = puerto;
                 TokenSubidaForzado = "token-de-prueba";
-                TopeSubidaForzado = 4000;
+                TopeSubidaForzado = 0;
+                UmbralPartesForzado = 1000;
+                RespuestaRegistroForzada = 0;
                 string texto = SubirLosArchivosDeProveedores();
+                System.Threading.Thread.Sleep(400);
+                List<string> visto;
+                lock (diario) visto = new List<string>(diario);
+                string junto = string.Join("\n", visto.ToArray());
+                int subidas = 0;
+                for (int i = 0; i < visto.Count; i++) if (visto[i].IndexOf("/a/archivo/", StringComparison.Ordinal) >= 0) subidas++;
+
+                // Ahora el caso 401: el portal no acepta el token y no se sube NADA.
+                lock (diario) diario.Clear();
+                modo[0] = 401;
+                string texto401 = SubirLosArchivosDeProveedores();
+                System.Threading.Thread.Sleep(300);
+                List<string> visto401;
+                lock (diario) visto401 = new List<string>(diario);
+                int subidas401 = 0;
+                for (int i = 0; i < visto401.Count; i++) if (visto401[i].IndexOf("/a/archivo/", StringComparison.Ordinal) >= 0) subidas401++;
+
                 CarpetaSubidaForzada = "";
                 PuertoSubidaForzado = 0;
                 TokenSubidaForzado = null;
                 TopeSubidaForzado = 0;
-
-                System.Threading.Thread.Sleep(300);
-                List<string> visto;
-                lock (diario) visto = new List<string>(diario);
+                UmbralPartesForzado = 0;
+                RespuestaRegistroForzada = 0;
 
                 List<string> fallos = new List<string>();
-                if (visto.Count != 2) fallos.Add("esperaba 2 subidas y hubo " + visto.Count + ": " + string.Join(" / ", visto.ToArray()));
-                string junto = string.Join("\n", visto.ToArray());
-                if (junto.IndexOf("factura%20enero.pdf", StringComparison.Ordinal) < 0) fallos.Add("no subio el archivo bueno de la raiz");
-                if (junto.IndexOf("carta%20(2).txt", StringComparison.Ordinal) < 0) fallos.Add("no recorrio la subcarpeta");
-                if (junto.IndexOf("bytes=13", StringComparison.Ordinal) < 0) fallos.Add("los bytes del archivo bueno no cuadran");
-                if (junto.IndexOf("bytes=5", StringComparison.Ordinal) < 0) fallos.Add("los bytes del archivo de la subcarpeta no cuadran");
+                if (junto.IndexOf("/a/registrar", StringComparison.Ordinal) < 0) fallos.Add("no registro el token antes de subir");
                 if (junto.IndexOf("token=token-de-prueba", StringComparison.Ordinal) < 0) fallos.Add("no mando el token x-visor-token");
-                if (junto.IndexOf("raro", StringComparison.OrdinalIgnoreCase) >= 0) fallos.Add("subio un archivo con nombre que no vale");
-                if (junto.IndexOf("grande", StringComparison.OrdinalIgnoreCase) >= 0) fallos.Add("subio un archivo que pasa del tope");
-                if (texto.IndexOf("nombre raro;x.txt", StringComparison.Ordinal) < 0) fallos.Add("no nombro el archivo rechazado");
-                if (texto.IndexOf("caracter que no vale", StringComparison.Ordinal) < 0) fallos.Add("no dijo por que rechazo el nombre");
-                if (texto.IndexOf("pasa del tope", StringComparison.Ordinal) < 0) fallos.Add("no dijo por que rechazo el grande");
+                if (junto.IndexOf("\"id\":\"", StringComparison.Ordinal) < 0) fallos.Add("el registro no lleva el id de la maquina");
+                if (subidas != 4) fallos.Add("esperaba 4 subidas y hubo " + subidas + ": " + junto);
+                if (junto.IndexOf("factura%20enero.pdf", StringComparison.Ordinal) < 0) fallos.Add("no subio el archivo bueno de la raiz");
+                if (junto.IndexOf("Instructivo%20GIS%20(Conversi", StringComparison.Ordinal) < 0) fallos.Add("no subio el nombre con acento y parentesis");
+                if (junto.IndexOf("Rentas%20v2.0..pdf", StringComparison.Ordinal) < 0) fallos.Add("no subio el nombre con dos puntos");
+                if (junto.IndexOf("bytes=5000", StringComparison.Ordinal) < 0) fallos.Add("el archivo grande no llego entero por partes");
+                if (junto.IndexOf("bytes=13", StringComparison.Ordinal) < 0) fallos.Add("los bytes del archivo bueno no cuadran");
+                if (texto.IndexOf("grande.bin (5000 bytes (por partes)) subio 200", StringComparison.Ordinal) < 0) fallos.Add("no dijo que el grande fue por partes");
+                if (texto.IndexOf("pasa de 160 caracteres", StringComparison.Ordinal) < 0) fallos.Add("no dijo por que rechazo el nombre larguisimo");
                 if (texto.IndexOf("esta vacio", StringComparison.Ordinal) < 0) fallos.Add("no dijo que el vacio no se sube");
-                if (texto.IndexOf("2 de 5 subieron, 3 no", StringComparison.Ordinal) < 0) fallos.Add("el total no cuadra");
+                if (texto.IndexOf("4 de 6 subieron, 2 no", StringComparison.Ordinal) < 0) fallos.Add("el total no cuadra");
+                if (subidas401 != 0) fallos.Add("con 401 en el registro subio " + subidas401 + " archivos; no tenia que subir ninguno");
+                if (texto401.IndexOf("no registre el token de esta maquina", StringComparison.Ordinal) < 0) fallos.Add("con 401 no lo dijo con esas palabras");
+                string[] nombres = new string[] { "Instructivo GIS (Conversión de Planos).pdf", "Rentas v2.0..pdf", "a/b.pdf", "..", "." };
+                bool[] esperado = new bool[] { true, true, false, false, false };
+                for (int i = 0; i < nombres.Length; i++)
+                {
+                    string m;
+                    bool vale = NombreAceptable(nombres[i], out m);
+                    if (vale != esperado[i]) fallos.Add("las reglas de nombre fallan con \"" + nombres[i] + "\" (dijo " + vale + ")");
+                }
                 try { Directory.Delete(raiz, true); } catch { }
 
-                salida = string.Join("\n", fallos.ToArray());
-                if (fallos.Count > 0)
-                {
-                    salida = "FALLO la prueba de subir archivos:\n" + salida + "\n--- bitacora ---\n" + texto + "\n--- peticiones ---\n" + junto;
-                }
-                else
-                {
-                    salida = "subir archivos: la prueba paso\n" + texto;
-                }
+                string salida;
+                if (fallos.Count > 0) salida = "FALLO la prueba de subir archivos:\n" + string.Join("\n", fallos.ToArray()) + "\n--- bitacora ---\n" + texto + "\n--- con 401 ---\n" + texto401 + "\n--- peticiones ---\n" + junto;
+                else salida = "subir archivos: la prueba paso\n" + texto;
                 Console.Write(salida);
                 try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-subir.txt"), salida); } catch { }
                 return fallos.Count == 0 ? 0 : 1;
             }
             catch (Exception e)
             {
-                salida = "FALLO la prueba de subir archivos: " + Corto(e.ToString());
+                string salida = "FALLO la prueba de subir archivos: " + Corto(e.ToString());
                 try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-subir.txt"), salida); } catch { }
                 return 1;
             }
@@ -293,6 +410,8 @@ namespace Visor
                 PuertoSubidaForzado = 0;
                 TokenSubidaForzado = null;
                 TopeSubidaForzado = 0;
+                UmbralPartesForzado = 0;
+                RespuestaRegistroForzada = 0;
                 try { if (servidor != null) servidor.Stop(); } catch { }
             }
         }

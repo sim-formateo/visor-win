@@ -2269,17 +2269,20 @@ async function maquinaPorToken(req, env) {
 __name(maquinaPorToken, "maquinaPorToken");
 // Nombre de archivo que se acepta: sin rutas, sin caracteres de control y sin "..".
 function nombreArchivoOk(n) {
+  // Lo unico que no se acepta es lo que puede salirse de la carpeta: diagonales, el nombre
+  // exacto ".." y los caracteres de control. Los acentos y todo lo demas si: son archivos del
+  // usuario y se llaman como se llaman ("Instructivo GIS (Conversion de Planos).pdf").
   const s = String(n == null ? "" : n).trim();
-  if (!s || s.length > 160 || s === "." || s === "..")
+  if (!s || s.length > 160)
+    return "";
+  if (s === "." || s === "..")
     return "";
   if (/[\/\\\u0000-\u001f]/.test(s))
-    return "";
-  if (!/^[\p{L}\p{N} ._()\[\]-]+$/u.test(s))
     return "";
   return s;
 }
 __name(nombreArchivoOk, "nombreArchivoOk");
-var TOPE_ARCHIVO = 25 * 1024 * 1024;
+var TOPE_ARCHIVO = 300 * 1024 * 1024;
 function tipoArchivo(n) {
   const e = String(n).toLowerCase().split(".").pop();
   const m = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", csv: "text/csv; charset=utf-8", json: "application/json", zip: "application/zip", xml: "application/xml", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls: "application/vnd.ms-excel", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword", eml: "message/rfc822" };
@@ -3018,6 +3021,37 @@ async function rutasAgente(p, req, env) {
     await ordenGuardarPaso(env, id, paso, paso.status);
     return json({ ok: true });
   }
+  // ---- registro del token de la maquina ----
+  // POST /a/registrar con x-visor-token y {id:"pc-..."} en el cuerpo. Alta en el primer uso,
+  // una sola vez por maquina: guarda el hash del token que la maquina ya trae, sin que nadie
+  // tenga que copiar un secreto a mano. Si ya hay fila, exige que el token coincida.
+  if (p === "/a/registrar" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const mqR = String(b.id || b.maquina || "").slice(0, 64);
+    const tokR = String(req.headers.get("x-visor-token") || "");
+    if (!mqR || !tokR)
+      return json({ ok: false, error: "faltan datos" }, 400);
+    const shaR = await sha256hex(tokR);
+    try {
+      await asegurar(env.BUZON);
+      await env.BUZON.prepare("CREATE TABLE IF NOT EXISTS maquina_token (maquina TEXT PRIMARY KEY, sha TEXT NOT NULL, creado INTEGER NOT NULL)").run();
+      try {
+        await env.BUZON.prepare("ALTER TABLE maquina_token ADD COLUMN confirmado INTEGER NOT NULL DEFAULT 0").run();
+      } catch (e) {
+      }
+      const yaR = await env.BUZON.prepare("SELECT sha FROM maquina_token WHERE maquina=?1").bind(mqR).first();
+      if (yaR) {
+        if (String(yaR.sha) === shaR)
+          return json({ ok: true, registrada: false, maquina: mqR, nota: "ya estaba con este mismo token" });
+        return json({ ok: false, error: "token_distinto", maquina: mqR }, 401);
+      }
+      await env.BUZON.prepare("INSERT INTO maquina_token (maquina, sha, creado, confirmado) VALUES (?1, ?2, ?3, 1)").bind(mqR, shaR, Date.now()).run();
+    } catch (e) {
+      return json({ ok: false, error: "no pude registrar: " + String(e && e.message || e).slice(0, 140) }, 500);
+    }
+    try { await logAgregar(env, mqR, "token de máquina registrado: " + mqR, Date.now()); } catch (e) {}
+    return json({ ok: true, registrada: true, maquina: mqR });
+  }
   // ---- archivos que sube la maquina (carpeta Docu del usuario) ----
   // POST /a/archivo/<nombre> con el token de la maquina: guarda el cuerpo tal cual.
   if (p.startsWith("/a/archivo/") && req.method === "POST") {
@@ -3030,18 +3064,27 @@ async function rutasAgente(p, req, env) {
     try { nombre = nombreArchivoOk(decodeURIComponent(p.slice("/a/archivo/".length))); } catch (e) { nombre = ""; }
     if (!nombre)
       return json({ ok: false, error: "nombre no valido" }, 400);
-    let buf = null;
-    try { buf = await req.arrayBuffer(); } catch (e) { buf = null; }
-    if (!buf || !buf.byteLength)
-      return json({ ok: false, error: "archivo vacio" }, 400);
-    if (buf.byteLength > TOPE_ARCHIVO)
-      return json({ ok: false, error: "muy grande", tope: TOPE_ARCHIVO }, 413);
     let guardados = 0;
     try {
-      guardados = await env.ARCHIVOS.guardar(nombre, buf);
+      if (typeof env.ARCHIVOS.guardarFlujo === "function" && req.body) {
+        // Por partes, directo a disco: un video de 200 MB no se carga en memoria.
+        guardados = await env.ARCHIVOS.guardarFlujo(nombre, req.body);
+      } else {
+        const buf = await req.arrayBuffer();
+        if (!buf || !buf.byteLength)
+          return json({ ok: false, error: "archivo vacio" }, 400);
+        if (buf.byteLength > TOPE_ARCHIVO)
+          return json({ ok: false, error: "muy grande", tope: TOPE_ARCHIVO }, 413);
+        guardados = await env.ARCHIVOS.guardar(nombre, buf);
+      }
     } catch (e) {
-      return json({ ok: false, error: "no pude guardar: " + String(e && e.message || e).slice(0, 160) }, 500);
+      const msg = String(e && e.message || e).slice(0, 160);
+      if (/muy grande/i.test(msg))
+        return json({ ok: false, error: "muy grande", tope: TOPE_ARCHIVO }, 413);
+      return json({ ok: false, error: "no pude guardar: " + msg }, 500);
     }
+    if (!guardados)
+      return json({ ok: false, error: "archivo vacio" }, 400);
     try { await logAgregar(env, mqA, "archivo recibido: " + nombre + " (" + guardados + " bytes)", Date.now()); } catch (e) {}
     return json({ ok: true, bytes: guardados, nombre });
   }
@@ -6605,7 +6648,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.12";
+const PORTAL_VER = "2.7.13";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,

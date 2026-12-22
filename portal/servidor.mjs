@@ -6,6 +6,7 @@
 // Puerto y clave se leen de config.json.
 
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -99,6 +100,34 @@ class ArchivosLocal {
     const b = Buffer.from(bytes);
     fs.writeFileSync(this._ruta(nombre), b);
     return b.length;
+  }
+  async guardarFlujo(nombre, flujo) {
+    const ruta = this._ruta(nombre);
+    const tmp = ruta + '.parcial';
+    const salida = fs.createWriteStream(tmp);
+    const lector = flujo.getReader();
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await lector.read();
+        if (done) break;
+        const trozo = Buffer.from(value);
+        total += trozo.length;
+        if (total > 300 * 1024 * 1024) {
+          const e = new Error('muy grande');
+          e.muyGrande = true;
+          throw e;
+        }
+        if (!salida.write(trozo)) await new Promise((r) => salida.once('drain', r));
+      }
+      await new Promise((res, rej) => salida.end((err) => (err ? rej(err) : res())));
+      fs.renameSync(tmp, ruta);
+      return total;
+    } catch (e) {
+      try { salida.destroy(); } catch (x) {}
+      try { fs.unlinkSync(tmp); } catch (x) {}
+      throw e;
+    }
   }
   async leer(nombre) {
     try {
@@ -201,9 +230,19 @@ const vnc = modPortal.vnc;
 const servidor = http.createServer(async (req, res) => {
   const inicio = process.hrtime.bigint();
   try {
-    const partes = [];
-    for await (const trozo of req) partes.push(trozo);
-    const cuerpo = partes.length ? Buffer.concat(partes) : undefined;
+    // Las subidas de archivos van por flujo, sin juntar el cuerpo en memoria: hay archivos de
+    // cientos de MB que se mandan por partes directo a disco. Todo lo demas se junta como antes.
+    const esSubida = req.method === 'POST' && /^\/a\/archivo\//.test(String(req.url || ''));
+    let cuerpo;
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      cuerpo = undefined;
+    } else if (esSubida) {
+      cuerpo = Readable.toWeb(req);
+    } else {
+      const partes = [];
+      for await (const trozo of req) partes.push(trozo);
+      cuerpo = partes.length ? Buffer.concat(partes) : undefined;
+    }
     const url = 'http://' + (req.headers.host || ('127.0.0.1:' + cfg.puerto)) + req.url;
     const peticion = new Request(url, {
       method: req.method,
