@@ -332,7 +332,8 @@ namespace Visor
                 File.WriteAllText(Path.Combine(raiz, "Rentas v2.0..pdf"), "XYZ");
                 File.WriteAllText(Path.Combine(raiz, "vacio.txt"), "");
                 File.WriteAllBytes(Path.Combine(raiz, "grande.bin"), new byte[5000]);
-                File.WriteAllText(Path.Combine(raiz, new string('x', 170) + ".txt"), "no debe subir");
+                // Un nombre larguisimo NO se crea en disco: en Windows la ruta completa pasa de
+                // 260 y da PathTooLongException. La regla se comprueba en la tabla de abajo.
 
                 CarpetaSubidaForzada = raiz;
                 PuertoSubidaForzado = puerto;
@@ -380,13 +381,12 @@ namespace Visor
                 if (junto.IndexOf("bytes=5000", StringComparison.Ordinal) < 0) fallos.Add("el archivo grande no llego entero por partes");
                 if (junto.IndexOf("bytes=13", StringComparison.Ordinal) < 0) fallos.Add("los bytes del archivo bueno no cuadran");
                 if (texto.IndexOf("grande.bin (5000 bytes (por partes)) subio 200", StringComparison.Ordinal) < 0) fallos.Add("no dijo que el grande fue por partes");
-                if (texto.IndexOf("pasa de 160 caracteres", StringComparison.Ordinal) < 0) fallos.Add("no dijo por que rechazo el nombre larguisimo");
                 if (texto.IndexOf("esta vacio", StringComparison.Ordinal) < 0) fallos.Add("no dijo que el vacio no se sube");
-                if (texto.IndexOf("4 de 6 subieron, 2 no", StringComparison.Ordinal) < 0) fallos.Add("el total no cuadra");
+                if (texto.IndexOf("4 de 5 subieron, 1 no", StringComparison.Ordinal) < 0) fallos.Add("el total no cuadra");
                 if (subidas401 != 0) fallos.Add("con 401 en el registro subio " + subidas401 + " archivos; no tenia que subir ninguno");
                 if (texto401.IndexOf("no registre el token de esta maquina", StringComparison.Ordinal) < 0) fallos.Add("con 401 no lo dijo con esas palabras");
-                string[] nombres = new string[] { "Instructivo GIS (Conversión de Planos).pdf", "Rentas v2.0..pdf", "a/b.pdf", "..", "." };
-                bool[] esperado = new bool[] { true, true, false, false, false };
+                string[] nombres = new string[] { "Instructivo GIS (Conversión de Planos).pdf", "Rentas v2.0..pdf", "a/b.pdf", "..", ".", new string('x', 161) + ".txt" };
+                bool[] esperado = new bool[] { true, true, false, false, false, false };
                 for (int i = 0; i < nombres.Length; i++)
                 {
                     string m;
