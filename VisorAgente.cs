@@ -8222,19 +8222,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     DeltaAPixeles(dx, dy, vv.Width, vv.Height, out pdx, out pdy);
                     int nx2, ny2;
                     PuntoRelativo(actual.X, actual.Y, pdx, pdy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
-                    string pasosRel;
+                    string pasosRel = "pedi " + nx2 + "," + ny2 + " por el camino rapido (sin esperar)";
                     codigo = MoverRapido(nx2, ny2);
                     string viaRel = "vnc-rapido";
                     POINT despues;
                     bool seMovio = GetCursorPos(out despues) && (despues.X != actual.X || despues.Y != actual.Y);
                     if (!seMovio && pdx == 0 && pdy == 0) seMovio = true;   // no habia nada que mover
+                    // No se espera a que el cursor llegue: la linea dice lo que se pidio y donde
+                    // estaba el cursor al soltar, sin retrasar el dedo.
                     detalle = "de " + actual.X + "," + actual.Y + " a " + nx2 + "," + ny2
                         + " dx=" + dx + " dy=" + dy + " -> " + pdx + "," + pdy + " px"
-                        + (seMovio
-                            ? (viaRel != "" && viaRel != "sendinput" ? (" (se movio con " + viaRel + ": " + pasosRel + ")") : "")
-                            : (pdx == 0 && pdy == 0
-                                ? " (el desplazamiento no llego a un pixel: dx=" + dx + " dy=" + dy + " son 0 px)"
-                                : TextoDeMovimiento(false, viaRel, pasosRel, CausaDeNoMovimiento())));
+                        + " (" + pasosRel + (codigo == 0 ? "" : "; codigo " + codigo) + ")";
                 }
                 else codigo = -1;
             }
