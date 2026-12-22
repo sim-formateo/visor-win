@@ -14,5 +14,8 @@
       "database_name": "buzon",
       "database_id": "825ff9fd-008f-4995-9672-57f8b0c2e216"
     }
-  ]
+  ],
+  "ai": {
+    "binding": "AI"
+  }
 }
