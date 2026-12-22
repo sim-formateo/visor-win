@@ -7735,8 +7735,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 catch { }
             }
-            try { if (SetCursorPos(x, y)) return 0; } catch { }
-            return -1;
+            // Sin VNC no hay camino rapido fiable: se usa el de siempre, con sus comprobaciones.
+            // En su maquina el VNC esta y este camino no se toma.
+            int cod; string pasos;
+            MoverComprobado(x, y, out cod, out pasos);
+            return cod;
         }
 
         internal static int MoverConDetalle(int x, int y, ref string detalle)
