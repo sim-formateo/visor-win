@@ -24,8 +24,8 @@ namespace Visor
     static partial class Programa
     {
         // La version del portal que trae este Visor, y los hashes de sus dos archivos.
-        internal const string VersionPortalEsperada = "2.7.13";
-        internal const string ShaPortalJs = "f8fbdfdcdcc2e7bbca61a82dd7e6f76eb6b518c809716260b73ed3ecfe4c518e";
+        internal const string VersionPortalEsperada = "2.7.14";
+        internal const string ShaPortalJs = "3ff3d50cf98cb502cdefdcca831ada38d6a6cfdfc9add954fc057f4a57890c92";
         // Las versiones del portal que este Visor CONOCE como mas viejas. Solo desde una de
         // estas se actualiza: si en disco hay otra cosa (por ejemplo una 2.7.10 mas nueva que
         // este Visor), no se toca, para no bajarle el portal a nadie.
@@ -34,7 +34,8 @@ namespace Visor
             "b71fb7054c338ab2e37ac0fb73e83b384454ff68666b0452558a134b92801cee",  // 2.7.9
             "5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92",  // 2.7.10
             "e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a",  // 2.7.11
-            "e3200c01fc09355c8e29439f62ffe0a0b917b347fd7c9e1d9f203851a8d1a4d7"   // 2.7.12
+            "e3200c01fc09355c8e29439f62ffe0a0b917b347fd7c9e1d9f203851a8d1a4d7",  // 2.7.12
+            "f8fbdfdcdcc2e7bbca61a82dd7e6f76eb6b518c809716260b73ed3ecfe4c518e"   // 2.7.13
         };
         internal const string ShaServidorMjs = "e08137b76cd8a2f7b80803aaa2609b9841913ec385043aefa6dc6a6a38ce6e33";
         internal const string CarpetaPortalPorDefecto = @"C:\BLUE\public\Visor\Portal Visor";
@@ -212,44 +213,82 @@ namespace Visor
             catch { return "pid " + pid; }
         }
 
-        // La version que el portal esta SIRVIENDO, leida de su propia pagina. "Contesta" no es
-        // criterio: hoy contestaba el proceso viejo y se dio por bueno.
+        // La version que el portal esta SIRVIENDO. Desde el portal 2.7.14 se pregunta a
+        // GET /api/version, que contesta sin sesion y sin token: {"portal":"2.7.14",...}.
+        // Antes se leia "/" y se buscaba una etiqueta; "/" es la pantalla de acceso y no la trae,
+        // asi que la bitacora escribia "NO PUDE" con el portal perfectamente bien. Si /api/version
+        // no existe (portal viejo, 404), se usa /api/motor con el token de la maquina. Solo si
+        // ninguna de las dos contesta se dice "no pude comprobar la version del portal".
         internal static string VersionServida(int puerto, out string detalle)
         {
             detalle = "";
-            string[] rutas = new string[] { "/", "/visor/" };
-            for (int r = 0; r < rutas.Length; r++)
+            // 1) /api/version: la verdad.
+            try
             {
-                try
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + puerto + "/api/version");
+                req.Method = "GET";
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                req.UserAgent = "Visor/" + Version;
+                try { req.Proxy = null; } catch { }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                 {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + puerto + rutas[r]);
-                    req.Method = "GET";
-                    req.Timeout = 5000;
-                    req.ReadWriteTimeout = 5000;
-                    req.UserAgent = "Visor/" + Version;
-                    try { req.Proxy = null; } catch { }
-                    try { req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; } catch { }
-                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                    using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    string cuerpo = sr.ReadToEnd();
+                    string v = CampoDeJson(cuerpo, "portal");
+                    if (v.Length > 0)
                     {
-                        string html = sr.ReadToEnd();
-                        detalle = rutas[r] + " contesto " + (int)resp.StatusCode + " (" + html.Length + " bytes)";
-                        if (html.IndexOf(VersionPortalEsperada, StringComparison.Ordinal) >= 0) return VersionPortalEsperada;
-                        // Cualquier otra version con forma x.y.z, para poder decir QUE sirve.
-                        System.Text.RegularExpressions.MatchCollection ms =
-                            System.Text.RegularExpressions.Regex.Matches(html, @"\b\d+\.\d+\.\d+\b");
-                        for (int i = 0; i < ms.Count; i++)
-                        {
-                            string v = ms[i].Value;
-                            if (v == Version) continue;
-                            return v;
-                        }
-                        return "";
+                        detalle = "/api/version dijo portal " + v;
+                        return v;
                     }
+                    detalle = "/api/version contesto " + (int)resp.StatusCode + " sin campo portal (" + cuerpo.Length + " bytes)";
                 }
-                catch (Exception e) { detalle = rutas[r] + ": " + Corto(e.Message); }
             }
+            catch (Exception e) { detalle = "/api/version: " + Corto(e.Message); }
+            // 2) /api/motor con el token (portales anteriores a 2.7.14).
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + puerto + "/api/motor");
+                req.Method = "GET";
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                req.UserAgent = "Visor/" + Version;
+                try { req.Proxy = null; } catch { }
+                try { if (TokenMaquina.Length > 0) req.Headers["x-visor-token"] = TokenMaquina; } catch { }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string cuerpo = sr.ReadToEnd();
+                    string v = CampoDeJson(cuerpo, "version");
+                    if (v.Length == 0) v = CampoDeJson(cuerpo, "portal");
+                    if (v.Length > 0) { detalle = detalle + "; /api/motor dijo " + v; return v; }
+                    detalle = detalle + "; /api/motor contesto " + (int)resp.StatusCode + " sin version (" + cuerpo.Length + " bytes)";
+                }
+            }
+            catch (Exception e) { detalle = detalle + "; /api/motor: " + Corto(e.Message); }
+            detalle = detalle + "; no pude comprobar la version del portal";
             return "";
+        }
+
+        // Un campo de texto de un JSON pequeño, sin traer un lector entero.
+        internal static string CampoDeJson(string cuerpo, string campo)
+        {
+            if (string.IsNullOrEmpty(cuerpo)) return "";
+            string marca = "\"" + campo + "\":";
+            int i = cuerpo.IndexOf(marca, StringComparison.Ordinal);
+            if (i < 0) return "";
+            int j = i + marca.Length;
+            while (j < cuerpo.Length && (cuerpo[j] == ' ' || cuerpo[j] == '\t')) j++;
+            if (j >= cuerpo.Length) return "";
+            if (cuerpo[j] == '"')
+            {
+                int fin = cuerpo.IndexOf('"', j + 1);
+                if (fin < 0) return "";
+                return cuerpo.Substring(j + 1, fin - j - 1).Trim();
+            }
+            int k = j;
+            while (k < cuerpo.Length && (char.IsDigit(cuerpo[k]) || cuerpo[k] == '.' || cuerpo[k] == '-')) k++;
+            return cuerpo.Substring(j, k - j).Trim();
         }
 
         // Mata SOLO el node que corre servidor.mjs: hay otros node en la maquina.
@@ -458,7 +497,7 @@ namespace Visor
             try { servidor = Sha256De(Path.Combine(carpeta, "servidor.mjs")); } catch { }
             bool bien = string.Equals(despues, ShaPortalJs, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(servidor, ShaServidorMjs, StringComparison.OrdinalIgnoreCase)
-                && linea.StartsWith("portal actualizado");
+                && (linea.StartsWith("portal actualizado") || linea.IndexOf("confirmado por /api/version", StringComparison.Ordinal) >= 0);
             sb.AppendLine("prueba del portal: " + (bien ? "OK" : "FALLO")
                 + " (portal.js " + (despues.Length > 0 ? despues : "?") + ", servidor.mjs " + (servidor.Length > 0 ? servidor : "?") + ")");
             Console.Write(sb.ToString());
@@ -645,8 +684,8 @@ namespace Visor
             }
             if (archivosBien && servida == VersionPortalEsperada)
             {
-                return "portal actualizado: " + VersionPortalEsperada
-                    + " (version servida confirmada en la pagina; " + ArranqueDelQueEscucha(puertoPortal) + ")";
+                return "portal " + VersionPortalEsperada + " confirmado por /api/version"
+                    + " (actualizado y sirviendo; " + ArranqueDelQueEscucha(puertoPortal) + ")";
             }
             if (archivosBien)
             {

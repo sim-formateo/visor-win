@@ -2168,6 +2168,81 @@ async function ordenGuardarPaso(env, id, paso, estado2) {
   await env.BUZON.prepare("UPDATE orden SET pasos=?1, estado=?2 WHERE id=?3").bind(JSON.stringify(paso), String(estado2 || "running"), id).run();
 }
 __name(ordenGuardarPaso, "ordenGuardarPaso");
+
+// --- 2.7.14: una sola vista viva por maquina y una sola orden vivo en cola ---
+// El bucle de "Ver pantalla" salio de aqui: cada clic abria sala nueva y orden nueva, la
+// maquina se quedaba con varias y reintentaba la prueba de movimiento sin parar. Ahora, si
+// ya hay una sala viva de esa maquina (latido de los ultimos 15 s), se devuelve esa misma y
+// no se crea nada. Si la sala esta vieja, se cierra y se abre una limpia.
+async function vivoSalaViva(env, maquina, ahora) {
+  await asegurarVivo(env.BUZON);
+  const f = await env.BUZON.prepare("SELECT sala, latido, creada, ver FROM vivo_sala WHERE maquina=?1 AND cerrada=0 ORDER BY creada DESC LIMIT 1").bind(String(maquina)).first();
+  if (!f)
+    return null;
+  const late = Number(f.latido || 0);
+  if (!late || Number(ahora) - late > 15000)
+    return null;
+  return f;
+}
+__name(vivoSalaViva, "vivoSalaViva");
+async function vivoOrdenDeSala(env, maquina, sala) {
+  await asegurar(env.BUZON);
+  const r = await env.BUZON.prepare("SELECT id, json FROM orden WHERE agente=?1 AND estado IN ('queued','running') ORDER BY creado DESC LIMIT 20").bind(String(maquina)).all();
+  for (const f of r.results || []) {
+    try {
+      const j = JSON.parse(f.json || "{}");
+      if (String(j.action || "") === "vivo" && String(j.sala || "") === String(sala))
+        return f.id;
+    } catch (e) {
+    }
+  }
+  return null;
+}
+__name(vivoOrdenDeSala, "vivoOrdenDeSala");
+async function vivoCerrarPorOrden(env, id, motivo) {
+  try {
+    const f = await env.BUZON.prepare("SELECT json FROM orden WHERE id=?1").bind(String(id)).first();
+    if (!f)
+      return null;
+    let j = {};
+    try {
+      j = JSON.parse(f.json || "{}");
+    } catch (e) {
+    }
+    if (String(j.action || "") !== "vivo" || !j.sala)
+      return null;
+    await asegurarVivo(env.BUZON);
+    await env.BUZON.prepare("UPDATE vivo_sala SET cerrada=1 WHERE sala=?1").bind(String(j.sala)).run();
+    try {
+      await env.BUZON.prepare("INSERT INTO vivo_fin (sala, maquina, t, motivo, cuadros, fps, kb, ancho, calidad) VALUES (?1,?2,?3,?4,0,0,0,0,0) ON CONFLICT(sala) DO UPDATE SET t=?3, motivo=?4").bind(String(j.sala), String(j.agent || ""), Date.now(), String(motivo)).run();
+    } catch (e) {
+    }
+    return String(j.sala);
+  } catch (e) {
+    return null;
+  }
+}
+__name(vivoCerrarPorOrden, "vivoCerrarPorOrden");
+async function vivoUnicoEnCola(env, agente) {
+  await asegurar(env.BUZON);
+  const r = await env.BUZON.prepare("SELECT id, json FROM orden WHERE agente=?1 AND estado='queued' ORDER BY creado").bind(String(agente)).all();
+  const vivas = (r.results || []).filter((f) => {
+    try {
+      return String(JSON.parse(f.json || "{}").action || "") === "vivo";
+    } catch (e) {
+      return false;
+    }
+  });
+  for (let i = 1; i < vivas.length; i++) {
+    try {
+      await env.BUZON.prepare("UPDATE orden SET estado='cancelada' WHERE id=?1").bind(vivas[i].id).run();
+    } catch (e) {
+    }
+  }
+  return vivas.length;
+}
+__name(vivoUnicoEnCola, "vivoUnicoEnCola");
+
 async function ordenTomar(env, agente) {
   await asegurar(env.BUZON);
   const f = await env.BUZON.prepare(
@@ -2367,6 +2442,10 @@ async function rutasAgente(p, req, env) {
         console.log("CUOTA_D1_FALLO /a/poll " + String(e && e.message || e).slice(0, 160));
       } catch (x) {
       }
+    }
+    try {
+      await vivoUnicoEnCola(env, id);
+    } catch (e) {
     }
     let ord = null;
     try {
@@ -6648,7 +6727,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.13";
+const PORTAL_VER = "2.7.14";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,
@@ -7298,8 +7377,9 @@ async function manejarAgenda(req, env, auth) {
   if (p === "/api/orden/no" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.id || "").slice(0, 60);
+    const salaCerrada = await vivoCerrarPorOrden(env, id, "cancelada");
     await env.BUZON.prepare("UPDATE orden SET estado='cancelada' WHERE id=?1").bind(id).run();
-    return json({ ok: true, estado: "cancelada" });
+    return json({ ok: true, estado: "cancelada", sala: salaCerrada });
   }
   if (p === "/api/orden/cambiar" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
@@ -7327,8 +7407,9 @@ async function manejarAgenda(req, env, auth) {
     if (!id)
       return json({ ok: false, error: "sin id" }, 400);
     await asegurar(env.BUZON);
+    const salaCerrada = await vivoCerrarPorOrden(env, id, "borrada");
     await env.BUZON.prepare("DELETE FROM orden WHERE id=?1").bind(id).run();
-    return json({ ok: true });
+    return json({ ok: true, sala: salaCerrada });
   }
   if (p === "/api/recetas" && req.method === "GET") {
     await asegurar(env.BUZON);
@@ -7597,6 +7678,18 @@ __name(permisoAgente, "permisoAgente");
 
 async function agendaAgente(req, env) {
   const u = new URL(req.url);
+  if (u.pathname === "/api/version" || u.pathname === "/version") {
+    const mqV = String(u.searchParams.get("maquina") || "").slice(0, 60);
+    let verMaq = null;
+    if (mqV) {
+      try {
+        const mV = await maquinaLeer(env, mqV);
+        verMaq = mV && mV.ver ? String(mV.ver) : null;
+      } catch (e) {
+      }
+    }
+    return json({ ok: true, portal: PORTAL_VER, maquina: mqV || null, ver: verMaq });
+  }
   if (u.pathname === "/a/bitacora") {
     if (req.method !== "POST")
       return json({ error: "solo POST" }, 405);
@@ -8108,6 +8201,11 @@ var worker2_default = {
         return json({ soportado: false, version: ver, minimo: "2.2.0" });
       await asegurarVivo(env.BUZON);
       const now = Date.now();
+      const viva = await vivoSalaViva(env, ag, now);
+      if (viva) {
+        const oidVivo = await vivoOrdenDeSala(env, ag, viva.sala);
+        return json({ soportado: true, sala: viva.sala, orden: oidVivo, reusada: true, version: ver, ancho: 0, calidad: 0, fps: 0 });
+      }
       await env.BUZON.prepare("UPDATE vivo_sala SET cerrada=1 WHERE maquina=?1 AND cerrada=0").bind(ag).run();
       const sala = "v" + now.toString(36) + Math.random().toString(36).slice(2, 7);
       await env.BUZON.prepare("INSERT INTO vivo_sala (sala, maquina, creada, latido, cerrada, ver) VALUES (?1, ?2, ?3, ?4, 0, ?5)").bind(sala, ag, now, now, ver).run();

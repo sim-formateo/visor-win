@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.8")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.8")]
+[assembly: System.Reflection.AssemblyVersion("2.9.9")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.9")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1229,8 +1229,17 @@ namespace Visor
                         try { siOcr = Convert.ToBoolean(pideOcr); } catch { }
                         if (siOcr) OcrAviso();
                     }
-                    object o;
-                    if (d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>)
+                    object o = null;
+                    bool hayOrden = d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>;
+                    if (!hayOrden && VivoAbierto())
+                    {
+                        // El portal ya no tiene la orden vivo: la cancelaron o la borraron. Se
+                        // cierra la sesion y no se vuelve a pedir nada por cuenta propia.
+                        AnotarConsola("vivo: el portal ya no tiene la orden (order vacio); cierro la sesion y no reintento");
+                        try { AnotarRemoto("vivo: el portal ya no tiene la orden; sesion cerrada, no se reintenta"); } catch { }
+                        vivoPararPorPortal = true;
+                    }
+                    if (hayOrden)
                     {
                         Dictionary<string, object> orden = (Dictionary<string, object>)o;
                         object fOrden;
@@ -2494,6 +2503,10 @@ namespace Visor
 
 static int vivoSeqPlan = 0;
 static string vivoSalaPlan = null;
+// El sondeo la pone cuando el portal ya no tiene la orden vivo (cancelada o borrada): la sesion
+// se cierra y NO se reintenta. Antes se seguia reintentando y la vista en vivo se quedo en bucle
+// moviendo el cursor del dueno.
+internal static volatile bool vivoPararPorPortal = false;
 
 // Un cuadro de la pantalla a la sala de la orden. Si la orden no trae sala, no hace nada.
 static void CuadroPlan()
@@ -8746,6 +8759,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         {
             string id = Str(orden, "id");
             string sala = Str(orden, "sala");
+            // Una sola sala y una sola orden: si ya hay una sesion vivo abierta en esta misma
+            // sala (el portal contesta "reusada": true y devuelve la misma), no se abre otra.
+            if (VivoAbierto() && sala.Length > 0 && string.Equals(sala, vivoSalaPlan, StringComparison.Ordinal))
+            {
+                AnotarConsola("vivo: ya hay una sesion abierta en la sala " + sala + " (reusada); no abro otra");
+                try { AnotarRemoto("vivo: sesion reusada por el portal en la sala " + sala + "; no abro otra"); } catch { }
+                return;
+            }
+            vivoPararPorPortal = false;
             int hasta = Num(orden, "hasta", 900);
             int ancho = Num(orden, "ancho", 1280);
             int fps = Num(orden, "fps", 12);
@@ -8777,7 +8799,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // portal porque su maquina no se puede leer desde fuera, y sin esto el clic
             // muerto se diagnostica a ciegas.
             AnotarConsola("vivo: " + DiagnosticoDeSesion());
-            AnotarConsola("vivo: " + PruebaDeMovimiento());
+            // La prueba de movimiento se corria sola en cada sesion y en cada reintento: 199
+            // lineas moviendo el cursor del dueno en 20 minutos. Ahora solo si una orden la pide
+            // (verbo prueba_movimiento).
+            AnotarConsola("vivo: no corro la prueba de movimiento (solo si una orden la pide)");
             ultimoAvisoMovimiento = 0;
             ultimoResumenMovimiento = Environment.TickCount;
             movimientosAplicados = 0;
@@ -8867,7 +8892,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             oyente.IsBackground = true;
             oyente.Start();
 
-            while (DateTime.Now < fin)
+            while (DateTime.Now < fin && !vivoPararPorPortal)
             {
                 if (Pausado || parar) break;
                 long tCuadro = Environment.TickCount;
