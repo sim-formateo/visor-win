@@ -1,5 +1,5 @@
 #define MyAppName "Visor"
-#define MyAppVersion "2.9.12"
+#define MyAppVersion "2.9.13"
 
 [Setup]
 AppName={#MyAppName}
@@ -46,7 +46,10 @@ Filename: "{app}\VisorAgente.exe"; Parameters: "--limpiar"; Flags: runhidden wai
 ; runascurrentuser: con "postinstall" a secas, Inno lo arranca como el usuario original, o
 ; sea SIN permisos altos, y el mouse se queda muerto hasta que el usuario corre el instalador
 ; otra vez. Con runascurrentuser arranca con las credenciales del instalador (elevadas).
-Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall skipifsilent runascurrentuser
+; Sin skipifsilent: en una instalacion silenciosa (la de la actualizacion automatica) el
+; instalador tambien tiene que arrancar el Visor. Con skipifsilent nadie lo arrancaba y la
+; version nueva se quedaba instalada sin correr hasta el proximo inicio de sesion.
+Filename: "{app}\VisorAgente.exe"; Flags: nowait postinstall runascurrentuser
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/IM VisorAgente.exe /F"; Flags: runhidden; RunOnceId: "proceso"

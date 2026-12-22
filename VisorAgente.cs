@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.12")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.12")]
+[assembly: System.Reflection.AssemblyVersion("2.9.13")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.13")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -821,6 +821,22 @@ namespace Visor
                 }
                 catch (Exception e) { Escribir("LIMPIEZA no se pudo borrar " + accesos[i] + ": " + e.Message); }
             }
+            // El instalador corre esto SIEMPRE, tambien en silencio, y con el binario NUEVO. Se
+            // cierran las copias viejas del agente que hayan quedado vivas: si no, la instancia
+            // nueva se encuentra el mutex tomado y se cierra sola, y el Visor se queda con el
+            // proceso viejo hasta el proximo inicio de sesion.
+            try
+            {
+                int yo = System.Diagnostics.Process.GetCurrentProcess().Id;
+                int cerrados = 0;
+                foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcessesByName("VisorAgente"))
+                {
+                    if (p.Id == yo) continue;
+                    try { p.Kill(); p.WaitForExit(5000); cerrados++; } catch { }
+                }
+                Escribir("LIMPIEZA copias anteriores del agente cerradas: " + cerrados);
+            }
+            catch (Exception e) { Escribir("LIMPIEZA no se pudo cerrar el agente viejo: " + e.Message); }
             Escribir("LIMPIEZA fin");
         }
 
