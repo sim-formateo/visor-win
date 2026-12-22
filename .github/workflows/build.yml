@@ -1090,7 +1090,10 @@ jobs:
         run: |
           $exe = (Get-ChildItem "dist/VisorSetup-*.exe" | Select-Object -First 1).FullName
           Write-Host "instalando $exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          # Sin -Wait: desde que el instalador arranca el Visor tambien en silencio, -Wait se
+          # queda esperando al agente (que no termina nunca) y el paso se colgaba 8 minutos.
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          if (-not $p.WaitForExit(240000)) { throw "el instalador no termino en 4 minutos" }
           Write-Host "codigo del instalador: $($p.ExitCode)"
           $r = Join-Path $env:LOCALAPPDATA 'Visor\resultado.txt'
           if (Test-Path $r) { Get-Content $r } else { throw "el instalador no escribio resultado.txt" }
