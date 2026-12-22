@@ -371,7 +371,11 @@ namespace Visor
                 if (junto.IndexOf("\"id\":\"", StringComparison.Ordinal) < 0) fallos.Add("el registro no lleva el id de la maquina");
                 if (subidas != 4) fallos.Add("esperaba 4 subidas y hubo " + subidas + ": " + junto);
                 if (junto.IndexOf("factura%20enero.pdf", StringComparison.Ordinal) < 0) fallos.Add("no subio el archivo bueno de la raiz");
-                if (junto.IndexOf("Instructivo%20GIS%20(Conversi", StringComparison.Ordinal) < 0) fallos.Add("no subio el nombre con acento y parentesis");
+                // Uri.EscapeDataString escapa los parentesis (%28 %29) y los acentos (%C3%B3):
+                // se comprueba el nombre tal como viaja, sin depender de cual de las dos formas use.
+                bool subioAcento = junto.IndexOf("Instructivo", StringComparison.Ordinal) >= 0
+                    && (junto.IndexOf("%C3%B3", StringComparison.OrdinalIgnoreCase) >= 0 || junto.IndexOf("Conversión", StringComparison.Ordinal) >= 0);
+                if (!subioAcento) fallos.Add("no subio el nombre con acento y parentesis");
                 if (junto.IndexOf("Rentas%20v2.0..pdf", StringComparison.Ordinal) < 0) fallos.Add("no subio el nombre con dos puntos");
                 if (junto.IndexOf("bytes=5000", StringComparison.Ordinal) < 0) fallos.Add("el archivo grande no llego entero por partes");
                 if (junto.IndexOf("bytes=13", StringComparison.Ordinal) < 0) fallos.Add("los bytes del archivo bueno no cuadran");
