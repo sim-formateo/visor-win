@@ -2104,7 +2104,9 @@ function versionAlMenos(a, b) {
 }
 async function maquinaTodas(env) {
   await asegurar(env.BUZON);
-  const r = await env.BUZON.prepare("SELECT id, json, visto FROM maquina").all();
+  // Solo las que latieron dentro de la ventana que el portal conserva (7 dias): asi la
+  // consulta usa el indice maquina_visto y no lee la tabla entera (eran 300 filas).
+  const r = await env.BUZON.prepare("SELECT id, json, visto FROM maquina WHERE visto > ?1 ORDER BY visto DESC").bind(Date.now() - VENTANA_MAQUINA).all();
   const out = {};
   for (const f of r.results || []) {
     try {
@@ -3547,8 +3549,16 @@ async function vivoLatido(env, sala) {
 
 async function vivoAbiertas(env) {
   await asegurarVivo(env.BUZON);
+  // El panel pide el estado cada 10 s y cada pantalla abierta lo repite; la vista en vivo
+  // suma sus propias peticiones. La lista de salas abiertas se guarda 2 s para no leerla
+  // varias veces por segundo sin que cambie nada.
+  const c = globalThis.__vivoAbiertasCache;
+  if (c && Date.now() - c.t < 2e3)
+    return c.v;
   const r = await env.BUZON.prepare("SELECT s.sala, s.maquina, s.creada, s.latido, s.ver, (SELECT MAX(t) FROM vivo_cuadro c WHERE c.sala=s.sala) AS ultimo FROM vivo_sala s WHERE s.cerrada=0 AND s.latido > ?1").bind(Date.now() - 6e4).all();
-  return r.results || [];
+  const v = r.results || [];
+  globalThis.__vivoAbiertasCache = { t: Date.now(), v };
+  return v;
 }
 
 // neurona.js — la neurona de visión del Visor. Módulo aparte: no toca el resto del worker.
@@ -6761,7 +6771,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.15";
+const PORTAL_VER = "2.7.16";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,
@@ -7931,6 +7941,10 @@ var worker2_default = {
       // sola vez por ventana. Con 5 s el estado sigue fresco y se lee mucho menos.
       const ahoraEstado = Date.now();
       const ventanaEstado = 30e3;
+      // La bitacora se pide solo de las maquinas que estan latiendo (y como mucho de 5):
+      // pedirla de cada fila de `maquina` eran 300 consultas por refresco del panel, y de
+      // las apagadas no se muestra nada.
+      let pedidasLog = 0;
       if (globalThis.__estadoCache && ahoraEstado - globalThis.__estadoCache.t < ventanaEstado) {
         return new Response(globalThis.__estadoCache.cuerpo, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
       }
@@ -7944,7 +7958,10 @@ var worker2_default = {
         const ultimo = Math.max(Number(a.last || 0), Number((globalThis.__vistoVisor || {})[a.id] || 0));
         let lg = [];
         try {
-          lg = await logLeer(env, a.id, 2);
+          if (now - ultimo < 18e4 && pedidasLog < 5) {
+            pedidasLog++;
+            lg = await logLeer(env, a.id, 2);
+          }
         } catch (e) {
         }
         agents.push({ ...a, last: ultimo, online: now - ultimo < 18e4, log: lg });
