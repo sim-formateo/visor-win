@@ -15,6 +15,7 @@ on:
       - "VisorVncCuadro.cs"
       - "VisorVncInstalar.cs"
       - "VisorPortalLocal.cs"
+      - "VisorPortalSubir.cs"
       - "portal/**"
       - "VisorVentana.cs"
       - "VisorCamara.cs"
@@ -98,7 +99,7 @@ jobs:
           $salida = & $csc /nologo /target:winexe /optimize+ /win32icon:visor.ico /out:VisorAgente.exe `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
             /r:System.Web.Extensions.dll /r:System.Management.dll `
-            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorVozTelefono.cs VisorTareas.cs VisorVnc.cs VisorVncCuadro.cs VisorVncInstalar.cs VisorPortalLocal.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs VisorConocimiento.cs 2>&1 | Out-String
+            /r:"$sp" /r:"$wb" /r:"$uia" /r:"$uiat" /r:"$pc" /r:"$sx" /win32manifest:app.manifest VisorAgente.cs VisorVoz.cs VisorVozTelefono.cs VisorTareas.cs VisorVnc.cs VisorVncCuadro.cs VisorVncInstalar.cs VisorPortalLocal.cs VisorPortalSubir.cs VisorVentana.cs VisorCamara.cs VisorOcr.cs VisorFondo.cs VisorAbrir.cs VisorOffice.cs VisorCierre.cs VisorEquipo.cs VisorOllama.cs VisorInstalar.cs VisorGpu.cs VisorPlan.cs VisorBucle.cs VisorAprende.cs VisorWhisper.cs VisorConocimiento.cs 2>&1 | Out-String
           Write-Host $salida
           if ($LASTEXITCODE -ne 0) {
             try {
@@ -805,6 +806,18 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Probar subir archivos al portal
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:TEMP 'prueba-subir.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-subir' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-subir.txt" }
+          "### Subir archivos" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba de subir archivos fallo (codigo $($p.ExitCode))" }
 
       - name: Probar la actualizacion del portal DE PUNTA A PUNTA (portal de verdad)
         # No bloquea el release: en el runner esta prueba depende de cosas que no controlo

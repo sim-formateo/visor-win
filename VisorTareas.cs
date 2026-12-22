@@ -226,7 +226,7 @@ namespace Visor
                 // la lista y el registro decia "ORDEN accion desconocida: plan" en cada orden,
                 // aunque el planificador la ejecutaba igual. Eso mandaba a buscar un fallo que
                 // no existia.
-                if (a == "plan" || a == "orden" || a == "objetivo" || a == "instalar_vnc" || a == "actualizar_portal" || a == "reiniciar_portal") return true;
+                if (a == "plan" || a == "orden" || a == "objetivo" || a == "instalar_vnc" || a == "actualizar_portal" || a == "reiniciar_portal" || a == "subir_archivos") return true;
                 if (EsAccionDeTarea(a)) return true;
                 try { if (AccionDeVoz(a)) return true; } catch { }
                 return false;

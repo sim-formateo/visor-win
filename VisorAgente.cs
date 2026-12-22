@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.6")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.6")]
+[assembly: System.Reflection.AssemblyVersion("2.9.7")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.7")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -196,6 +196,7 @@ namespace Visor
             bool pruebaDiagnosticoGpu = false;
             bool pruebaRapidez = false;
             bool pruebaPlanModelo = false;
+            bool pruebaSubir = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
@@ -270,6 +271,7 @@ namespace Visor
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
+                    if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
                         // Prueba de punta a punta del camino de actualizacion del portal:
@@ -363,6 +365,7 @@ namespace Visor
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
+                if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
                 if (pruebaAprender) { Environment.Exit(PruebaAprender()); return; }

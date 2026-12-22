@@ -128,6 +128,13 @@ namespace Visor
                 try { Programa.AnotarConsola(lineaReinicio); } catch { }
                 try { Programa.AnotarRemoto(lineaReinicio); } catch { }
             }
+            // Subir al portal los archivos de la carpeta de proveedores. Una linea por archivo
+            // en la bitacora, con sus bytes y si subio o por que no, y el total al final.
+            else if (Str(orden, "action") == "subir_archivos")
+            {
+                string lineaSubida = Programa.SubirLosArchivosDeProveedores();
+                try { Programa.AnotarRemoto(lineaSubida); } catch { }
+            }
             else if (Str(orden, "action") == "actualizar_portal")
             {
                 string lineaPortal = Programa.ActualizarPortalLocal(false);
