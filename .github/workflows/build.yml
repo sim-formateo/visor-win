@@ -866,7 +866,9 @@ jobs:
           $base = "http://127.0.0.1:$puertoEstatico"
           $prueba = $null
           try { $prueba = Invoke-WebRequest -Uri "$base/portal.js" -UseBasicParsing -TimeoutSec 10; } catch { throw "el servidor de archivos de la prueba no contesta: $($_.Exception.Message)" }
-          if ($prueba.RawContentLength -ne 819191) { throw "el servidor de archivos sirve $($prueba.RawContentLength) bytes de portal.js, esperaba 819191" }
+          $bytesServidos = $prueba.Content.Length
+          Write-Host "el servidor de archivos sirve $bytesServidos bytes de portal.js"
+          if ($bytesServidos -ne 819191) { throw "el servidor de archivos sirve $bytesServidos bytes de portal.js, esperaba 819191" }
 
           # Primero, la guarda: con un portal.js que el Visor no conoce, NO tiene que tocarlo.
           $g = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
