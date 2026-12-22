@@ -6,6 +6,10 @@
     {
       "binding": "VISOR",
       "id": "eec3520fef434a4380561429ff7b460c"
+    },
+    {
+      "binding": "MANUALES",
+      "id": "8e5cc79c18e249f4a7a6d98241f95902"
     }
   ],
   "d1_databases": [
