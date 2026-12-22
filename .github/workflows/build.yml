@@ -820,7 +820,13 @@ jobs:
         run: |
           $usos = @(Select-String -Path *.cs -Pattern 'PruebaDeMovimiento\(\)')
           foreach ($u in $usos) { Write-Host ("$($u.Filename):$($u.LineNumber) " + $u.Line.Trim()) }
-          $malos = @($usos | Where-Object { $_.Filename -eq 'VisorAgente.cs' -and $_.Line.Trim() -notmatch '^string pm = PruebaDeMovimiento' })
+          # Vale la definicion del metodo y la llamada de la prueba de la vista en vivo. Cualquier
+          # otra llamada en VisorAgente.cs es una que le mueve el cursor al dueno sin pedirla.
+          $malos = @($usos | Where-Object {
+            $_.Filename -eq 'VisorAgente.cs' -and
+            $_.Line -notmatch 'internal static string PruebaDeMovimiento' -and
+            $_.Line.Trim() -notmatch '^string pm = PruebaDeMovimiento'
+          })
           if ($malos.Count -gt 0) {
             foreach ($m in $malos) { Write-Host ("::error::llamada a PruebaDeMovimiento() en " + $m.Filename + ":" + $m.LineNumber + " " + $m.Line.Trim()) }
             throw "alguien vuelve a llamar PruebaDeMovimiento() fuera de la orden explicita: le mueve el cursor al dueno"
