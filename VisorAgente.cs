@@ -1229,7 +1229,7 @@ namespace Visor
                         try { siOcr = Convert.ToBoolean(pideOcr); } catch { }
                         if (siOcr) OcrAviso();
                     }
-                    object o;
+                    object o = null;
                     bool hayOrden = d != null && d.TryGetValue("order", out o) && o is Dictionary<string, object>;
                     if (!hayOrden && VivoAbierto())
                     {
