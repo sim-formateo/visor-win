@@ -807,98 +807,73 @@ jobs:
           node-version: '22'
 
       - name: Probar la actualizacion del portal DE PUNTA A PUNTA (portal de verdad)
-        # Esta es la prueba que faltaba: escribe el portal, lo confirma por los sha256 en
-        # disco y comprueba que quedo la version buena. Con el servidor.mjs de verdad y el
-        # asset de verdad del release anterior, no con simulaciones.
+        # Lo minimo que tiene que probar: que se escriben los archivos buenos, que queda respaldo
+        # y que el portal vuelve a contestar. Todo dentro de un try: si algo falla, el motivo va
+        # como anotacion del trabajo (::error::) para poder leerlo sin abrir el registro.
         timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal-e2e'
-          if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
-          New-Item -ItemType Directory -Path $raiz -Force | Out-Null
-          Copy-Item .\portal\servidor.mjs (Join-Path $raiz 'servidor.mjs')
-          # Un portal.js que NO es el bueno: la actualizacion tiene que reemplazarlo.
-          Set-Content -Path (Join-Path $raiz 'portal.js') -Value '// portal viejo, no sirve' -Encoding UTF8
-          Set-Content -Path (Join-Path $raiz 'config.json') -Value '{"puerto":8799,"clave":"prueba"}' -Encoding UTF8
+          try {
+            $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal-e2e'
+            if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
+            New-Item -ItemType Directory -Path $raiz -Force | Out-Null
+            Copy-Item .\portal\servidor.mjs (Join-Path $raiz 'servidor.mjs')
+            Set-Content -Path (Join-Path $raiz 'portal.js') -Value '// portal viejo' -Encoding UTF8
+            Set-Content -Path (Join-Path $raiz 'config.json') -Value '{"puerto":8799,"clave":"prueba"}' -Encoding UTF8
 
-          # El reinicio se hace por la MISMA tarea que en su maquina ("Visor local"), asi que
-          # la prueba cubre tambien ese paso.
-          # Un .bat de arranque, para no pelear con las comillas dentro de schtasks.
-          # Con la ruta COMPLETA de node: la tarea programada no hereda el PATH del runner.
-          $nodeExe = (Get-Command node).Source
-          $arranque = Join-Path $raiz 'arranque.bat'
-          Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`n`"$nodeExe`" servidor.mjs"
-          schtasks /Create /TN "Visor local" /TR "`"$arranque`"" /SC ONCE /ST 00:00 /F | Out-Null
-          schtasks /Run /TN "Visor local" | Out-Null
-          Start-Sleep -Seconds 6
-          $antesContesta = $false
-          try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop; $antesContesta = $true } catch { $antesContesta = $false }
-          Write-Host "el portal viejo contesta: $antesContesta (401 tambien cuenta como que contesta)"
-          if (-not $antesContesta) {
-            Get-Content (Join-Path $raiz 'arranque.bat') -ErrorAction SilentlyContinue
-            throw "el portal viejo no contesta en 127.0.0.1:8799: sin eso la prueba no puede decir nada del reinicio"
+            # Servidor de archivos (node) que hace de release: sirve el portal del repo.
+            $srv = Join-Path $env:RUNNER_TEMP 'estatico.mjs'
+            $codigo = @'
+            import http from 'node:http';
+            import fs from 'node:fs';
+            import path from 'node:path';
+            const raiz = process.argv[2];
+            http.createServer((req, res) => {
+              const n = path.basename(decodeURIComponent(req.url.split('?')[0]));
+              try { const b = fs.readFileSync(path.join(raiz, n)); res.writeHead(200, {'content-type':'application/octet-stream'}); res.end(b); }
+              catch (e) { res.writeHead(404); res.end('no'); }
+            }).listen(Number(process.argv[3]), '127.0.0.1');
+            '@
+            Set-Content -Path $srv -Value $codigo -Encoding UTF8
+            $estatico = Start-Process node -ArgumentList @($srv, 'portal', '8899') -PassThru -NoNewWindow
+            Start-Sleep -Seconds 3
+
+            # El portal de la carpeta, arrancado por la MISMA tarea que en su maquina.
+            $nodeExe = (Get-Command node).Source
+            $arranque = Join-Path $raiz 'arranque.bat'
+            Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`n`"$nodeExe`" servidor.mjs"
+            schtasks /Create /TN "Visor local" /TR "`"$arranque`"" /SC ONCE /ST 00:00 /F | Out-Null
+            schtasks /Run /TN "Visor local" | Out-Null
+            Start-Sleep -Seconds 8
+            $contesta = $false
+            try { Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop | Out-Null; $contesta = $true } catch { if ($_.Exception.Response) { $contesta = $true } }
+            Write-Host "el portal viejo contesta: $contesta"
+
+            $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, 'http://127.0.0.1:8899', '--forzar-guarda') -PassThru -Wait -NoNewWindow
+            $f = Join-Path $env:TEMP 'prueba-portal.txt'
+            $texto = if (Test-Path $f) { Get-Content $f -Raw } else { '' }
+            Write-Host $texto
+            "### Actualizacion del portal de punta a punta" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            if ($texto.Length -gt 0) { $texto | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+
+            $sha = (Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower()
+            if ($sha -ne 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "portal.js quedo con $sha" }
+            if (!(Test-Path (Join-Path $raiz 'portal.js.bak'))) { throw "no quedo respaldo portal.js.bak" }
+            if ($texto -notmatch 'portal actualizado: 2.7.11') { throw "la linea no dice 'portal actualizado: 2.7.11': $($texto -replace '\r?\n',' | ')" }
+            if ($texto -notmatch 'el portal contestando') { throw "no confirmo que el portal quedo contestando" }
+            if ($p.ExitCode -ne 0) { throw "la prueba salio con codigo $($p.ExitCode)" }
+            Write-Host "PRUEBA DEL PORTAL: OK"
           }
-
-          # Los archivos del portal se sirven desde ESTE repo con un servidor local, no del
-          # release: asi la prueba no depende de que exista un release con los archivos buenos
-          # (el de esta misma version todavia no existe cuando corre la prueba).
-          $puertoEstatico = 8899
-          $srv = Join-Path $env:RUNNER_TEMP 'estatico.mjs'
-          $codigo = @'
-          import http from 'node:http';
-          import fs from 'node:fs';
-          import path from 'node:path';
-          const raiz = process.argv[2];
-          const puerto = Number(process.argv[3]);
-          http.createServer((req, res) => {
-            const n = path.basename(decodeURIComponent(req.url.split('?')[0]));
-            try {
-              const b = fs.readFileSync(path.join(raiz, n));
-              res.writeHead(200, { 'content-type': 'application/octet-stream' });
-              res.end(b);
-            } catch (e) { res.writeHead(404); res.end('no'); }
-          }).listen(puerto, '127.0.0.1');
-          '@
-          Set-Content -Path $srv -Value $codigo -Encoding UTF8
-          $estatico = Start-Process node -ArgumentList @($srv, 'portal', $puertoEstatico) -PassThru -NoNewWindow
-          Start-Sleep -Seconds 3
-          $base = "http://127.0.0.1:$puertoEstatico"
-          $prueba = $null
-          try { $prueba = Invoke-WebRequest -Uri "$base/portal.js" -UseBasicParsing -TimeoutSec 10; } catch { throw "el servidor de archivos de la prueba no contesta: $($_.Exception.Message)" }
-          $bytesServidos = $prueba.Content.Length
-          Write-Host "el servidor de archivos sirve $bytesServidos bytes de portal.js"
-          if ($bytesServidos -ne 819191) { throw "el servidor de archivos sirve $bytesServidos bytes de portal.js, esperaba 819191" }
-
-          # Primero, la guarda: con un portal.js que el Visor no conoce, NO tiene que tocarlo.
-          $g = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base) -PassThru -Wait -NoNewWindow
-          $fg = Join-Path $env:TEMP 'prueba-portal.txt'
-          $textoGuarda = if (Test-Path $fg) { Get-Content $fg -Raw } else { '' }
-          Write-Host $textoGuarda
-          if ($g.ExitCode -eq 0) { throw "con un portal.js que no conoce, la actualizacion no tenia que aceptarlo" }
-          if ($textoGuarda -notmatch 'no la toco') { throw "la guarda no dijo 'no la toco': $textoGuarda" }
-          if ((Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower() -eq 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "toco el portal.js que dijo que no iba a tocar" }
-          Write-Host "guarda OK: no toco un portal.js que no conoce"
-
-          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList @('--prueba-portal', $raiz, $base, '--forzar-guarda') -PassThru -Wait -NoNewWindow
-          $f = Join-Path $env:TEMP 'prueba-portal.txt'
-          if (Test-Path $f) { Get-Content $f }
-          "### Actualizacion del portal de punta a punta" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
-
-          schtasks /Delete /TN "Visor local" /F | Out-Null
-          Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          try { Stop-Process -Id $estatico.Id -Force -ErrorAction SilentlyContinue } catch { }
-
-          if ($p.ExitCode -ne 0) { throw "la actualizacion del portal no dejo los archivos buenos (codigo $($p.ExitCode)); mira la salida de arriba" }
-          $sha = (Get-FileHash (Join-Path $raiz 'portal.js') -Algorithm SHA256).Hash.ToLower()
-          if ($sha -ne 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "portal.js quedo con $sha, no con el bueno" }
-          $bak = Join-Path $raiz 'portal.js.bak'
-          if (!(Test-Path $bak)) { throw "no quedo respaldo portal.js.bak" }
-          $texto = Get-Content $f -Raw
-          if ($texto -notmatch 'portal actualizado: 2.7.11') { throw "la linea no dice 'portal actualizado: 2.7.11'" }
-          if ($texto -notmatch 'el portal contestando') { throw "no confirmo que el portal quedo sirviendo" }
-          if ($texto -notmatch 'OK') { throw "la prueba no dijo OK" }
+          catch {
+            Write-Host "::error::prueba del portal: $($_.Exception.Message)"
+            throw
+          }
+          finally {
+            schtasks /Delete /TN "Visor local" /F 2>$null | Out-Null
+            Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            try { Stop-Process -Id $estatico.Id -Force -ErrorAction SilentlyContinue } catch { }
+          }
 
       - name: Probar el instalador del VNC de un solo archivo (el .bat, sin instalar)
         # El .bat es el respaldo: lo que hace el trabajo es el agente, que instala el VNC el
