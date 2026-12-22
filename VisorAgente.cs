@@ -8272,10 +8272,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             uint[] mArr = MascarasDeBoton("arrastrar");
             uint[] mSol = MascarasDeBoton("soltar");
             int conArrastre = MascaraVncDeBandera(mArr[0], 0);
-            bool okArr = mArr.Length == 1 && mSol.Length == 1 && conArrastre == 1 && MascaraVncDeBandera(mSol[0], conArrastre) == 0;
-            sb.AppendLine((okArr ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado (mascara "
+            bool okGestoSoltar = mArr.Length == 1 && mSol.Length == 1 && conArrastre == 1 && MascaraVncDeBandera(mSol[0], conArrastre) == 0;
+            sb.AppendLine((okGestoSoltar ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado (mascara "
                 + conArrastre + "), y soltar lo suelta (mascara 0)");
-            if (!okArr) fallos++;
+            if (!okGestoSoltar) fallos++;
             uint[] mDob = MascarasDeBoton("doble");
             bool okDob = mDob.Length == 4 && MascaraVncDeBandera(mDob[0], 0) == 1 && MascaraVncDeBandera(mDob[1], 1) == 0;
             sb.AppendLine((okDob ? "ok   " : "FALLO") + "  el doble clic son dos aprieta-suelta del izquierdo (" + mDob.Length + " banderas)");
