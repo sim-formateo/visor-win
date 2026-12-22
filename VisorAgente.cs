@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.11")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.11")]
+[assembly: System.Reflection.AssemblyVersion("2.9.12")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.12")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -477,7 +477,7 @@ namespace Visor
                 // arrancar, en segundo plano para no retrasar la ventana.
                 try { ThreadPool.QueueUserWorkItem(delegate(object o) { PublicarModelos(); }); } catch (Exception e) { Anotar("modelos: no pude anunciarlos: " + e.Message); }
                 // Si hay una version mas nueva publicada, la ventana lo dice en su linea de estado.
-                try { ThreadPool.QueueUserWorkItem(delegate(object o) { RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
+                try { ThreadPool.QueueUserWorkItem(delegate(object o) { ConfirmarIntentoSiYaCorre(); RevisarVersionNueva(); AutoActualizarSiHayNueva(); }); } catch { }
                 // Y cada 15 minutos, no solo al arrancar: si hay version nueva del Visor o el
                 // portal se quedo atras, se aplica solo. Depender del arranque era depender de
                 // que el reiniciara, y eso es justo lo que no quiere.
@@ -618,6 +618,10 @@ namespace Visor
         // toque nada. Dos topes, para que no se convierta en un bucle: la misma version no se
         // intenta dos veces en seis horas (si la instalacion falla, no se repite cada arranque)
         // y no se hace si ya hay una orden en curso o una vista en vivo abierta.
+        // La marca del intento lleva TRES lineas: version, cuando, y "pendiente" o "hecho".
+        // "hecho" solo se escribe cuando la version nueva ya esta corriendo y confirmada. Antes
+        // se escribia al empezar, asi que un intento que instalaba pero no reiniciaba dejaba la
+        // version nueva sin correr y bloqueaba el reintento seis horas.
         internal static bool DebeAutoActualizar(string nueva, string corre, string[] marca)
         {
             if (nueva == null || nueva.Length == 0) return false;
@@ -625,9 +629,52 @@ namespace Visor
             if (marca != null && marca.Length >= 2 && marca[0] != null && marca[0].Trim() == nueva)
             {
                 DateTime cuandon;
-                if (DateTime.TryParse(marca[1], out cuandon) && (DateTime.Now - cuandon).TotalHours < 6) return false;
+                bool hayFecha = DateTime.TryParse(marca[1], out cuandon);
+                string estado = marca.Length >= 3 && marca[2] != null ? marca[2].Trim().ToLowerInvariant() : "hecho";
+                if (estado == "pendiente")
+                {
+                    // Pendiente: se reintenta, pero no en cada vuelta (cada 10 minutos).
+                    if (hayFecha && (DateTime.Now - cuandon).TotalMinutes < 10) return false;
+                    return true;
+                }
+                if (hayFecha && (DateTime.Now - cuandon).TotalHours < 6) return false;
             }
             return true;
+        }
+
+        // Escribe la marca del intento: "pendiente" antes de instalar, "hecho" solo cuando la
+        // version nueva ya corre (se comprueba al arrancar, comparando con la version propia).
+        internal static void EscribirMarcaDeIntento(string version, string estado)
+        {
+            try
+            {
+                string marcaF = Path.Combine(Carpeta, "actualizacion-intento.txt");
+                File.WriteAllText(marcaF, (version == null ? "" : version) + Environment.NewLine
+                    + DateTime.Now.ToString("s") + Environment.NewLine + estado + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // Al arrancar: si la marca dice que se intento la version que YA estamos corriendo, el
+        // intento esta hecho de verdad. Es la unica forma de confirmarlo: si el proceso nuevo no
+        // arranca, esta linea no se ejecuta y la marca sigue pendiente.
+        internal static void ConfirmarIntentoSiYaCorre()
+        {
+            try
+            {
+                string marcaF = Path.Combine(Carpeta, "actualizacion-intento.txt");
+                if (!File.Exists(marcaF)) return;
+                string[] marca = File.ReadAllLines(marcaF);
+                if (marca.Length < 1) return;
+                string v = marca[0] == null ? "" : marca[0].Trim();
+                if (v.Length == 0) return;
+                if (Comparar(Version, v) < 0) return;
+                string estado = marca.Length >= 3 && marca[2] != null ? marca[2].Trim().ToLowerInvariant() : "";
+                if (estado == "hecho") return;
+                File.WriteAllText(marcaF, v + Environment.NewLine + DateTime.Now.ToString("s") + Environment.NewLine + "hecho" + Environment.NewLine);
+                AnotarConsola("actualizacion: la v" + v + " ya corre; el intento queda confirmado");
+            }
+            catch { }
         }
 
         internal static void AutoActualizarSiHayNueva()
@@ -658,7 +705,7 @@ namespace Visor
                     {
                         // Un respiro para que la ventana y el primer latido salgan antes.
                         Thread.Sleep(15000);
-                        try { File.WriteAllText(marcaF, nueva + Environment.NewLine + DateTime.Now.ToString("s") + Environment.NewLine); } catch { }
+                        EscribirMarcaDeIntento(nueva, "pendiente");
                         string detalle, instalador;
                         string res = ActualizarAhora(true, nueva, out detalle, out instalador);
                         AnotarConsola("actualizacion automatica: " + res + " | " + detalle);
@@ -4036,7 +4083,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 File.WriteAllText(Path.Combine(dir, "pendiente.txt"), r.version);
                 string volver = Path.Combine(dir, "volver.cmd");
-                File.WriteAllText(volver, ScriptDeVuelta(exe, respaldo));
+                File.WriteAllText(volver, ScriptDeVuelta(exe, respaldo, System.Diagnostics.Process.GetCurrentProcess().Id));
                 try
                 {
                     System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + volver + "\"");
@@ -4058,17 +4105,57 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Vuelve a arrancar el Visor: primero por la TAREA (que es la que tiene /RL HIGHEST y
+        // deja el mouse funcionando), y si la tarea no esta, el exe directo.
+        internal static bool RelanzarElVisor(string exe)
+        {
+            try
+            {
+                System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo("schtasks.exe", "/Run /TN \"Visor agente\"");
+                si.UseShellExecute = false;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                si.CreateNoWindow = true;
+                using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(si))
+                {
+                    p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
+                    p.WaitForExit(15000);
+                    if (p.ExitCode == 0) return true;
+                }
+            }
+            catch { }
+            try
+            {
+                System.Diagnostics.ProcessStartInfo si2 = new System.Diagnostics.ProcessStartInfo(exe);
+                si2.UseShellExecute = true;
+                System.Diagnostics.Process.Start(si2);
+                return true;
+            }
+            catch (Exception e) { Anotar("no pude arrancar el Visor de nuevo: " + e.Message); return false; }
+        }
+
         // El script que vuelve a levantar el agente despues de la actualizacion. Arranca por la
         // TAREA programada, que es la que tiene /RL HIGHEST: cuando el reinicio salia de un
         // "start" directo, el proceso volvia sin permisos altos y el mouse dejaba de funcionar
         // hasta que el corria el instalador a mano. Si la tarea no esta, se lanza el exe y queda
         // anotado que fue sin ella.
+        // El script que vuelve a levantar el agente. Se espera a que MUERA ESTE proceso (por su
+        // PID): antes se miraba si habia "algun" VisorAgente.exe corriendo y, como el viejo
+        // seguia vivo, el script se iba sin arrancar nada y la version nueva no corria.
         internal static string ScriptDeVuelta(string exe, string respaldo)
         {
+            return ScriptDeVuelta(exe, respaldo, 0);
+        }
+
+        internal static string ScriptDeVuelta(string exe, string respaldo, int pid)
+        {
+            string espera = pid > 0
+                ? ":espera\r\n" +
+                  "tasklist /fi \"pid eq " + pid + "\" | find /i \"VisorAgente\" >nul\r\n" +
+                  "if not errorlevel 1 ( timeout /t 2 /nobreak >nul & goto espera )\r\n"
+                : "timeout /t 25 /nobreak >nul\r\n";
             return "@echo off\r\n" +
-                "timeout /t 25 /nobreak >nul\r\n" +
-                "tasklist /fi \"imagename eq VisorAgente.exe\" | find /i \"VisorAgente.exe\" >nul\r\n" +
-                "if not errorlevel 1 exit /b 0\r\n" +
+                espera +
                 "schtasks /Run /TN \"Visor agente\" >nul 2>&1\r\n" +
                 "if errorlevel 1 start \"\" \"" + exe + "\"\r\n" +
                 "timeout /t 95 /nobreak >nul\r\n" +
@@ -4138,8 +4225,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
                 psi.UseShellExecute = true;
                 psi.Verb = "runas";
-                System.Diagnostics.Process.Start(psi);
-                Thread.Sleep(1500);
+                System.Diagnostics.Process inst = System.Diagnostics.Process.Start(psi);
+                // Se espera a que el instalador termine y se vuelve a arrancar el Visor aqui
+                // mismo: con /SILENT el instalador no lo arranca solo (su entrada [Run] lleva
+                // skipifsilent). Sin esto, la version nueva quedaba instalada y sin correr hasta
+                // el proximo inicio de sesion, y la marca de 6 horas impedia reintentarlo.
+                try { if (inst != null) inst.WaitForExit(300000); } catch { }
+                string codigo = "?";
+                try { if (inst != null) codigo = inst.ExitCode.ToString(); } catch { }
+                AnotarConsola("actualizacion: el instalador termino (codigo " + codigo + "); arranco el Visor otra vez");
+                string exePropio = Application.ExecutablePath;
+                bool arrancado = RelanzarElVisor(exePropio);
+                if (arrancado) AnotarConsola("actualizacion: Visor arrancado de nuevo desde " + exePropio);
+                else
+                {
+                    // No se pudo arrancar: el intento queda PENDIENTE para el siguiente sondeo.
+                    AnotarConsola("actualizacion: el Visor NO arranco despues de instalar; el intento queda pendiente");
+                    EscribirMarcaDeIntento(VersionNueva, "pendiente");
+                }
             }
             catch (Exception e)
             {
@@ -4471,6 +4574,14 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && guion.IndexOf("schtasks /Run /TN \"Visor agente\"") < guion.IndexOf("start \"\" \"C:\\Visor\\VisorAgente.exe\""));
             Caso("y si la tarea no esta, queda el arranque directo como respaldo",
                 guion.Contains("if errorlevel 1 start \"\" \"C:\\Visor\\VisorAgente.exe\""));
+            // El script tiene que esperar a que MUERA ESTE proceso (por PID), no a que "no haya
+            // ningun VisorAgente.exe": con la condicion vieja, el proceso viejo seguia vivo, el
+            // script se iba sin arrancar nada y la version nueva no corria.
+            string guionPid = ScriptDeVuelta("C:\\Visor\\VisorAgente.exe", "C:\\Visor\\respaldo.exe", 4242);
+            Caso("el reinicio espera a que muera el proceso viejo, por su PID",
+                guionPid.Contains("tasklist /fi \"pid eq 4242\"") && guionPid.Contains(":espera") && guionPid.Contains("goto espera"));
+            Caso("y no se conforma con que haya cualquier VisorAgente.exe corriendo",
+                guionPid.IndexOf("pid eq 4242") < guionPid.IndexOf("schtasks /Run"));
             // Office: la celda que pide la orden y la formula de verdad. Sin Office instalado no se
             // puede escribir, pero si comprobar que el guion hace lo que tiene que hacer.
             // El servidor se puede cambiar con un archivo, sin compilar otra version.
@@ -8709,6 +8820,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && !DebeAutoActualizar("", "2.6.2", null)
                 && !DebeAutoActualizar("2.6.3", "2.6.2", new string[] { "2.6.3", DateTime.Now.AddMinutes(-10).ToString("s") })
                 && DebeAutoActualizar("2.6.3", "2.6.2", new string[] { "2.6.3", DateTime.Now.AddHours(-8).ToString("s") });
+            // La marca del intento: "hecho" bloquea seis horas, "pendiente" se reintenta (sin
+            // martillar: diez minutos). Antes se marcaba hecho al empezar y un intento que
+            // instalaba sin reiniciar dejaba la version nueva sin correr medio dia.
+            bool okMarcaHecho = !DebeAutoActualizar("2.9.12", "2.9.11", new string[] { "2.9.12", DateTime.Now.AddMinutes(-5).ToString("s"), "hecho" });
+            bool okMarcaPendiente = DebeAutoActualizar("2.9.12", "2.9.11", new string[] { "2.9.12", DateTime.Now.AddMinutes(-15).ToString("s"), "pendiente" });
+            bool okMarcaPendienteReciente = !DebeAutoActualizar("2.9.12", "2.9.11", new string[] { "2.9.12", DateTime.Now.AddMinutes(-2).ToString("s"), "pendiente" });
+            bool okMarcaViejaHecha = DebeAutoActualizar("2.9.12", "2.9.11", new string[] { "2.9.12", DateTime.Now.AddHours(-7).ToString("s"), "hecho" });
+            bool okMarcaOtraVersion = DebeAutoActualizar("2.9.13", "2.9.11", new string[] { "2.9.12", DateTime.Now.AddMinutes(-5).ToString("s"), "hecho" });
+            sb.AppendLine((okMarcaHecho && okMarcaPendiente && okMarcaPendienteReciente && okMarcaViejaHecha && okMarcaOtraVersion ? "ok   " : "FALLO")
+                + "  la marca del intento: hecho bloquea 6 h, pendiente se reintenta a los 10 min"
+                + " (hecho=" + okMarcaHecho + " pendiente=" + okMarcaPendiente + " pendienteReciente=" + okMarcaPendienteReciente
+                + " viejaHecha=" + okMarcaViejaHecha + " otraVersion=" + okMarcaOtraVersion + ")");
+            if (!(okMarcaHecho && okMarcaPendiente && okMarcaPendienteReciente && okMarcaViejaHecha && okMarcaOtraVersion)) fallos++;
             sb.AppendLine((okAuto ? "ok   " : "FALLO") + "  la auto-actualizacion solo actua con una version mas nueva y no repite la misma en 6 horas");
             if (!okAuto) fallos++;
 
