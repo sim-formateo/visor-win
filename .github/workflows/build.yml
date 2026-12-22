@@ -807,15 +807,17 @@ jobs:
           node-version: '22'
 
       - name: Probar la actualizacion del portal DE PUNTA A PUNTA (portal de verdad)
-        # Lo minimo que tiene que probar: que se escriben los archivos buenos, que queda respaldo
-        # y que el portal vuelve a contestar. Todo dentro de un try: si algo falla, el motivo va
-        # como anotacion del trabajo (::error::) para poder leerlo sin abrir el registro.
+        # Lo que prueba: que se escriben los archivos buenos, que queda respaldo y que el portal
+        # vuelve a contestar. Sin schtasks: el runner no es una maquina de escritorio y la tarea
+        # programada es fragil ahi. El producto intenta la tarea y, si no esta, arranca node a
+        # mano; eso es justo lo que se prueba aqui. El motivo de un fallo va como anotacion.
         timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal-e2e'
+          $estatico = $null
           try {
-            $raiz = Join-Path $env:RUNNER_TEMP 'prueba-portal-e2e'
             if (Test-Path $raiz) { Remove-Item $raiz -Recurse -Force }
             New-Item -ItemType Directory -Path $raiz -Force | Out-Null
             Copy-Item .\portal\servidor.mjs (Join-Path $raiz 'servidor.mjs')
@@ -839,12 +841,10 @@ jobs:
             $estatico = Start-Process node -ArgumentList @($srv, 'portal', '8899') -PassThru -NoNewWindow
             Start-Sleep -Seconds 3
 
-            # El portal de la carpeta, arrancado por la MISMA tarea que en su maquina.
+            # El portal viejo se levanta a mano (nada de tareas): lo que se prueba es el codigo
+            # de actualizacion, no la infraestructura del runner.
             $nodeExe = (Get-Command node).Source
-            $arranque = Join-Path $raiz 'arranque.bat'
-            Set-Content -Path $arranque -Encoding ASCII -Value "@echo off`r`ncd /d `"%~dp0`"`r`n`"$nodeExe`" servidor.mjs"
-            schtasks /Create /TN "Visor local" /TR "`"$arranque`"" /SC ONCE /ST 00:00 /F | Out-Null
-            schtasks /Run /TN "Visor local" | Out-Null
+            $viejo = Start-Process $nodeExe -ArgumentList 'servidor.mjs' -WorkingDirectory $raiz -PassThru -NoNewWindow
             Start-Sleep -Seconds 8
             $contesta = $false
             try { Invoke-WebRequest -Uri 'http://127.0.0.1:8799/api/motor' -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop | Out-Null; $contesta = $true } catch { if ($_.Exception.Response) { $contesta = $true } }
@@ -867,12 +867,12 @@ jobs:
           }
           catch {
             Write-Host "::error::prueba del portal: $($_.Exception.Message)"
-            throw
+            exit 1
           }
           finally {
-            schtasks /Delete /TN "Visor local" /F 2>$null | Out-Null
-            Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            try { Stop-Process -Id $estatico.Id -Force -ErrorAction SilentlyContinue } catch { }
+            $ErrorActionPreference = 'Continue'
+            try { Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+            try { if ($estatico -ne $null) { Stop-Process -Id $estatico.Id -Force -ErrorAction SilentlyContinue } } catch { }
           }
 
       - name: Probar el instalador del VNC de un solo archivo (el .bat, sin instalar)
