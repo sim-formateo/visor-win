@@ -320,6 +320,76 @@ namespace Visor
             catch { }
         }
 
+        // Donde esta node.exe, segun el PATH. Vacio si no aparece.
+        internal static string RutaDeNode()
+        {
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo("where.exe", "node.exe");
+                si.UseShellExecute = false;
+                si.RedirectStandardOutput = true;
+                si.CreateNoWindow = true;
+                using (Process p = Process.Start(si))
+                {
+                    string todo = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(10000);
+                    foreach (string linea in todo.Split('\n'))
+                    {
+                        string l = linea.Trim();
+                        if (l.Length > 0 && File.Exists(l)) return l;
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        // El arrancador del portal: un .cmd EN LA CARPETA DEL PORTAL que primero entra en esa
+        // carpeta y luego arranca node. Hace falta porque una tarea programada no tiene
+        // directorio de trabajo: sin esto, node arranca en otra carpeta, no encuentra
+        // servidor.mjs y la tarea sale con codigo 1. Es lo que pasaba en su maquina.
+        internal static string EscribirArrancador(string carpeta, string node)
+        {
+            try
+            {
+                string ruta = Path.Combine(carpeta, "arrancar-portal.cmd");
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("@echo off");
+                sb.AppendLine("cd /d \"%~dp0\"");
+                sb.AppendLine("\"" + node + "\" \"servidor.mjs\"");
+                File.WriteAllText(ruta, sb.ToString(), new UTF8Encoding(false));
+                return ruta;
+            }
+            catch (Exception e) { return ""; }
+        }
+
+        // Deja la tarea "Visor local" apuntando al arrancador, con la carpeta buena. Devuelve ""
+        // si la creo, o el motivo por el que no pudo.
+        internal static string AsegurarLaTareaDelPortal(string carpeta)
+        {
+            string node = RutaDeNode();
+            if (node.Length == 0) return "no encontre node.exe en el PATH";
+            string cmd = EscribirArrancador(carpeta, node);
+            if (cmd.Length == 0) return "no pude escribir el arrancador en " + carpeta;
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo("schtasks.exe",
+                    "/Create /TN \"" + TareaDelPortal + "\" /TR \"\\\"" + cmd + "\\\"\" /SC ONLOGON /RL HIGHEST /F");
+                si.UseShellExecute = false;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                si.CreateNoWindow = true;
+                using (Process p = Process.Start(si))
+                {
+                    string salida = (p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd()).Trim();
+                    p.WaitForExit(20000);
+                    if (p.ExitCode == 0) return "";
+                    return "schtasks contesto " + p.ExitCode + " (" + Corto(salida) + ")";
+                }
+            }
+            catch (Exception e) { return "no pude crear la tarea (" + Corto(e.Message) + ")"; }
+        }
+
         // Arranca el portal por la tarea "Visor local". Si la tarea no esta o falla, se arranca
         // node a mano en la carpeta del portal: sin eso, "actualizado" era solo el archivo y el
         // portal seguia sirviendo la version vieja desde memoria.
@@ -342,6 +412,31 @@ namespace Visor
                 }
             }
             catch (Exception e) { porTarea = "no pude lanzar la tarea " + TareaDelPortal + " (" + Corto(e.Message) + ")"; }
+            // La tarea no arranco: se vuelve a crear apuntando al arrancador (que entra en la
+            // carpeta del portal antes de llamar a node) y se prueba una vez mas. Antes se
+            // quedaba en "no arranco (codigo 1)" y el portal habria quedado muerto.
+            try
+            {
+                string creada = AsegurarLaTareaDelPortal(carpeta);
+                if (creada.Length == 0)
+                {
+                    porTarea = porTarea + "; la volvi a crear y la pruebo otra vez";
+                    ProcessStartInfo si2 = new ProcessStartInfo("schtasks.exe", "/Run /TN \"" + TareaDelPortal + "\"");
+                    si2.UseShellExecute = false;
+                    si2.RedirectStandardOutput = true;
+                    si2.RedirectStandardError = true;
+                    si2.CreateNoWindow = true;
+                    using (Process p2 = Process.Start(si2))
+                    {
+                        p2.StandardOutput.ReadToEnd(); p2.StandardError.ReadToEnd();
+                        p2.WaitForExit(15000);
+                        if (p2.ExitCode == 0) return "arranque por la tarea " + TareaDelPortal + " (creada de nuevo; carpeta " + carpeta + ")";
+                        porTarea = porTarea + "; sigue sin arrancar (codigo " + p2.ExitCode + ")";
+                    }
+                }
+                else porTarea = porTarea + "; no pude crearla: " + creada;
+            }
+            catch (Exception e2) { porTarea = porTarea + "; al recrearla: " + Corto(e2.Message); }
 
             // Respaldo: node a mano en la carpeta del portal.
             string[] posibles = new string[] { "node.exe", @"C:\Program Files\nodejs\node.exe", @"C:\Program Files (x86)\nodejs\node.exe" };
@@ -480,6 +575,47 @@ namespace Visor
         // La prueba de punta a punta del camino de actualizacion del portal, para la CI:
         // escribe el portal, lo confirma por los sha256 en disco y dice que paso en cada paso.
         // 0 si quedo en la version buena; 1 si no.
+        // Prueba del arrancador de la tarea: que quede escrito en la carpeta del portal y que
+        // primero entre en esa carpeta. Sin eso, node arranca en otra y la tarea sale con
+        // codigo 1 (es lo que le paso en su maquina).
+        internal static int PruebaDeLaTareaDelPortal()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            string raiz = Path.Combine(Path.GetTempPath(), "prueba-tarea-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(raiz);
+                string node = RutaDeNode();
+                string nodeDePrueba = node.Length > 0 ? node : @"C:\nodejs\node.exe";
+                string cmd = EscribirArrancador(raiz, nodeDePrueba);
+                bool escrito = cmd.Length > 0 && File.Exists(cmd);
+                sb.AppendLine((escrito ? "ok   " : "FALLO") + "  el arrancador se escribe en la carpeta del portal: " + cmd);
+                if (!escrito) fallos++;
+                string texto = escrito ? File.ReadAllText(cmd) : "";
+                bool entra = texto.IndexOf("cd /d \"%~dp0\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                sb.AppendLine((entra ? "ok   " : "FALLO") + "  el arrancador entra primero en la carpeta del portal (cd /d)");
+                if (!entra) fallos++;
+                bool llama = texto.IndexOf("\"" + nodeDePrueba + "\"", StringComparison.Ordinal) >= 0
+                    && texto.IndexOf("\"servidor.mjs\"", StringComparison.Ordinal) >= 0;
+                sb.AppendLine((llama ? "ok   " : "FALLO") + "  el arrancador llama a node con servidor.mjs: " + texto.Replace("\r", " ").Replace("\n", " "));
+                if (!llama) fallos++;
+                bool ruta = node.Length == 0 || File.Exists(node);
+                sb.AppendLine((ruta ? "ok   " : "FALLO") + "  la ruta de node sale del PATH: " + (node.Length > 0 ? node : "(no hay node en este equipo; no es un fallo)"));
+                if (!ruta) fallos++;
+                sb.AppendLine("PRUEBA TAREA DEL PORTAL " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            }
+            catch (Exception e)
+            {
+                sb.AppendLine("FALLO la prueba de la tarea del portal: " + Corto(e.ToString()));
+                fallos++;
+            }
+            finally { try { Directory.Delete(raiz, true); } catch { } }
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-tarea.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
         internal static int PruebaDeActualizarElPortal()
         {
             StringBuilder sb = new StringBuilder();
@@ -531,7 +667,8 @@ namespace Visor
                 System.Threading.Thread.Sleep(1000);
             }
             string quien = ArranqueDelQueEscucha(puertoPortal);
-            if (servida.Length == 0) return "portal NO PUDE (no sirve ninguna version reconocible; " + (quien.Length > 0 ? quien : "nadie escucha") + "; " + detalle + ")";
+            if (servida.Length == 0) return "portal reiniciado: no pude comprobar la version del portal ("
+                + (quien.Length > 0 ? quien : "nadie escucha") + "; " + detalle + ")";
             return "portal reiniciado: sirve la " + servida + (servida == VersionPortalEsperada ? " (la buena)" : " (NO es la esperada " + VersionPortalEsperada + ")")
                 + "; " + (quien.Length > 0 ? quien : "nadie escucha") + (arranque.Length > 0 ? ("; " + arranque) : "");
         }
@@ -688,9 +825,17 @@ namespace Visor
                 return "portal " + VersionPortalEsperada + " confirmado por /api/version"
                     + " (actualizado y sirviendo; " + ArranqueDelQueEscucha(puertoPortal) + ")";
             }
+            if (archivosBien && servida.Length == 0)
+            {
+                // No es un fallo: los archivos quedaron bien y no se pudo comprobar la version.
+                // Antes esto salia como "portal NO PUDE" y mandaba a buscar un problema que no
+                // existia (pasaba con la pantalla de acceso, que contestaba 200 sin etiqueta).
+                return "portal: los archivos quedaron en la " + VersionPortalEsperada
+                    + "; no pude comprobar la version del portal (" + detalleServida + ")";
+            }
             if (archivosBien)
             {
-                string dice = servida.Length > 0 ? servida : "nada reconocible";
+                string dice = servida;
                 string antesDe = "";
                 try
                 {

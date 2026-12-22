@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.10")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.10")]
+[assembly: System.Reflection.AssemblyVersion("2.9.11")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.11")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -196,6 +196,7 @@ namespace Visor
             bool pruebaDiagnosticoGpu = false;
             bool pruebaRapidez = false;
             bool pruebaPlanModelo = false;
+            bool pruebaTarea = false;
             bool pruebaBotones = false;
             bool pruebaSubir = false;
             bool pruebaToken = false;
@@ -272,6 +273,7 @@ namespace Visor
                     if (args[i] == "--prueba-hoja-no-blanca") { pruebaHojaNoBlanca = true; }
                     if (args[i] == "--prueba-bucle") { pruebaBucle = true; }
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
+                    if (args[i] == "--prueba-tarea") { pruebaTarea = true; }
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
@@ -367,6 +369,7 @@ namespace Visor
                 if (pruebaHojaNoBlanca) { Environment.Exit(PruebaHojaNoBlanca()); return; }
                 if (pruebaBucle) { Environment.Exit(PruebaBucle()); return; }
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
+                if (pruebaTarea) { Environment.Exit(PruebaDeLaTareaDelPortal()); return; }
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
@@ -3653,12 +3656,42 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return r;
         }
 
+        // Las etiquetas que hay que probar para una version. El nombre del asset da "2.9.9" y
+        // la etiqueta del release es "v2.9.9": pedir /releases/tags/2.9.9 contesta 404 y la
+        // actualizacion se daba por fallida aunque el binario ya estuviera instalado. Se prueban
+        // las dos formas, empezando por la que trae la "v".
+        internal static string[] TagsAConsultar(string tag)
+        {
+            if (string.IsNullOrEmpty(tag)) return new string[] { "" };
+            string t = tag.Trim();
+            if (t.StartsWith("v") || t.StartsWith("V")) t = t.Substring(1);
+            return new string[] { "v" + t, t };
+        }
+
         static Release BuscarRelease(string tag)
         {
-            string u = string.IsNullOrEmpty(tag)
-                ? "https://api.github.com/repos/sim-formateo/visor-win/releases/latest"
-                : "https://api.github.com/repos/sim-formateo/visor-win/releases/tags/" + Uri.EscapeDataString(tag);
-            string txt = GetTexto(u, 20000);
+            string txt = "";
+            string u = "";
+            if (string.IsNullOrEmpty(tag))
+            {
+                u = "https://api.github.com/repos/sim-formateo/visor-win/releases/latest";
+                txt = GetTexto(u, 20000);
+            }
+            else
+            {
+                // Se prueban las dos etiquetas; solo si NINGUNA existe se lanza el error, y con
+                // el detalle de las dos para que la bitacora diga que se intento.
+                string[] candidatas = TagsAConsultar(tag);
+                string ultimo = "";
+                for (int i = 0; i < candidatas.Length; i++)
+                {
+                    u = "https://api.github.com/repos/sim-formateo/visor-win/releases/tags/" + Uri.EscapeDataString(candidatas[i]);
+                    try { txt = GetTexto(u, 20000); ultimo = ""; break; }
+                    catch (Exception e) { ultimo = e.Message; txt = ""; }
+                }
+                if (txt.Length == 0)
+                    throw new Exception("no encontre el release " + string.Join(" ni ", candidatas) + ": " + ultimo);
+            }
             Dictionary<string, object> d = Json(txt);
             if (d == null) throw new Exception("respuesta ilegible de GitHub");
             if (string.IsNullOrEmpty(tag))
@@ -8301,6 +8334,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && cierre.Contains("\"ancho\":1024") && cierre.Contains("\"calidad\":50");
             sb.AppendLine((okCierre ? "ok   " : "FALLO") + "  el cierre de la sala lleva sala, motivo, cuadros, fps, kb, ancho y calidad: " + cierre);
             if (!okCierre) fallos++;
+
+            string[] tg1 = TagsAConsultar("2.9.9");
+            bool okTg1 = tg1.Length == 2 && tg1[0] == "v2.9.9" && tg1[1] == "2.9.9";
+            sb.AppendLine((okTg1 ? "ok   " : "FALLO") + "  el release se busca con v y sin v: " + string.Join(" y ", tg1));
+            if (!okTg1) fallos++;
+            string[] tg2 = TagsAConsultar("v2.9.9");
+            bool okTg2 = tg2.Length == 2 && tg2[0] == "v2.9.9" && tg2[1] == "2.9.9";
+            sb.AppendLine((okTg2 ? "ok   " : "FALLO") + "  con la v puesta no se duplica: " + string.Join(" y ", tg2));
+            if (!okTg2) fallos++;
 
             bool okAlias = TipoDeEvento("click") == "abajo_arriba" && TipoDeEvento("down") == "abajo" && TipoDeEvento("up") == "arriba"
                 && TipoDeEvento("double") == "doble" && TipoDeEvento("drag") == "arrastrar" && TipoDeEvento("drop") == "soltar"
