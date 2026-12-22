@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.14")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.14")]
+[assembly: System.Reflection.AssemblyVersion("2.9.15")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.15")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7716,6 +7716,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         }
 
         // Mueve y deja en detalle lo que hay que anadir a la linea del evento.
+        // Mover el puntero SIN esperar a que llegue. Es lo que necesita el dedo en la vista en
+        // vivo: MoverConDetalle se queda hasta 150 ms mirando donde quedo el cursor, y con eso
+        // cada movimiento cuesta mas que el siguiente y la flecha salta en vez de seguir el dedo.
+        internal static int MoverRapido(int x, int y)
+        {
+            if (VncParaLaEntrada())
+            {
+                try
+                {
+                    string pw = AsegurarPasswordVnc();
+                    List<byte[]> ev = new List<byte[]>();
+                    // La mascara lleva los botones que estan apretados: si se esta arrastrando,
+                    // el movimiento tiene que ir con el izquierdo puesto.
+                    ev.Add(Vnc.EventoPuntero(x, y, mascaraVnc));
+                    string error = Vnc.Sesion.Mandar(pw, Vnc.PuertoPorDefecto, ev);
+                    if (error.Length == 0) return 0;
+                }
+                catch { }
+            }
+            try { if (SetCursorPos(x, y)) return 0; } catch { }
+            return -1;
+        }
+
         internal static int MoverConDetalle(int x, int y, ref string detalle)
         {
             POINT antes;
@@ -8066,6 +8089,26 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
         }
 
+        // Contadores del movimiento de la vista en vivo (se vacian cada 5 s al apuntarlos).
+        static long movRecibidos = 0, movAplicados = 0, movDescartados = 0, movEsperaMs = 0, movMuestras = 0;
+        static int movUltimoMs = 0;
+        static long movUltimoAviso = 0;
+
+        // El indice del ULTIMO movimiento del lote, o -1 si no hay ninguno. Es la regla de
+        // agrupacion, aparte y con prueba: del lote solo se aplica la posicion mas reciente.
+        internal static int IndiceDelUltimoMover(object[] lista)
+        {
+            if (lista == null) return -1;
+            int ultimo = -1;
+            for (int i = 0; i < lista.Length; i++)
+            {
+                Dictionary<string, object> ev = lista[i] as Dictionary<string, object>;
+                if (ev == null) continue;
+                if (TipoDeEvento(Str(ev, "tipo")) == "mover") ultimo = i;
+            }
+            return ultimo;
+        }
+
         // Un evento del portal se convierte en raton o teclado de verdad.
         // Las coordenadas llegan normalizadas (0 a 1) sobre la pantalla virtual.
         // Un evento puede llegar con el nombre en ingles o en espanol. Se pasa a un nombre
@@ -8180,7 +8223,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     int nx2, ny2;
                     PuntoRelativo(actual.X, actual.Y, pdx, pdy, vv.Left, vv.Top, vv.Right, vv.Bottom, out nx2, out ny2);
                     string pasosRel;
-                    string viaRel = MoverComprobado(nx2, ny2, out codigo, out pasosRel);
+                    codigo = MoverRapido(nx2, ny2);
+                    string viaRel = "vnc-rapido";
                     POINT despues;
                     bool seMovio = GetCursorPos(out despues) && (despues.X != actual.X || despues.Y != actual.Y);
                     if (!seMovio && pdx == 0 && pdy == 0) seMovio = true;   // no habia nada que mover
@@ -8196,7 +8240,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "mover")
             {
-                if (hay) codigo = MoverConDetalle(px, py, ref detalle);
+                // Camino rapido: se manda y ya. Aqui no se comprueba donde quedo el cursor:
+                // comprobarlo cuesta hasta 150 ms por evento y es lo que hacia que la flecha
+                // fuera a saltos detras del dedo.
+                if (hay) codigo = MoverRapido(px, py);
                 else codigo = -1;
             }
             else if (tipo == "abajo")
@@ -8473,6 +8520,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             bool okTg2 = tg2.Length == 2 && tg2[0] == "v2.9.9" && tg2[1] == "2.9.9";
             sb.AppendLine((okTg2 ? "ok   " : "FALLO") + "  con la v puesta no se duplica: " + string.Join(" y ", tg2));
             if (!okTg2) fallos++;
+
+            // La agrupacion del movimiento: del lote solo vale la ultima posicion. Sin esto, el
+            // dedo manda 40 eventos, se aplican los 40 y el cursor va detras y a saltos.
+            object[] lote = new object[]
+            {
+                new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.10 }, { "y", 0.10 } },
+                new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.20 }, { "y", 0.20 } },
+                new Dictionary<string, object> { { "tipo", "clic" }, { "x", 0.20 }, { "y", 0.20 } },
+                new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.30 }, { "y", 0.30 } },
+                new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.40 }, { "y", 0.40 } }
+            };
+            int ultM = IndiceDelUltimoMover(lote);
+            sb.AppendLine((ultM == 4 ? "ok   " : "FALLO") + "  del lote de movimientos solo se aplica el ultimo (indice " + ultM + " de 5)");
+            if (ultM != 4) fallos++;
+            bool okSinMover = IndiceDelUltimoMover(new object[] { new Dictionary<string, object> { { "tipo", "clic" } } }) == -1;
+            sb.AppendLine((okSinMover ? "ok   " : "FALLO") + "  un lote sin movimientos no tiene ultimo movimiento");
+            if (!okSinMover) fallos++;
 
             bool okAlias = TipoDeEvento("click") == "abajo_arriba" && TipoDeEvento("down") == "abajo" && TipoDeEvento("up") == "arriba"
                 && TipoDeEvento("double") == "doble" && TipoDeEvento("drag") == "arrastrar" && TipoDeEvento("drop") == "soltar"
@@ -9061,12 +9125,44 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         if (dE != null && dE.TryGetValue("eventos", out evs) && evs is object[])
                         {
                             object[] lista = (object[])evs;
-                            for (int i = 0; i < lista.Length; i++)
+                            // Agrupacion: de todos los movimientos del lote solo vale el ULTIMO
+                            // (la posicion mas reciente). Los de en medio se tiran, no se
+                            // encolan: si se aplican todos, el cursor va detras del dedo y salta.
+                            int ultimoMover = IndiceDelUltimoMover(lista);
+                            for (int k = 0; k < lista.Length; k++)
                             {
-                                Dictionary<string, object> ev = lista[i] as Dictionary<string, object>;
+                                Dictionary<string, object> ek = lista[k] as Dictionary<string, object>;
+                                if (ek != null && TipoDeEvento(Str(ek, "tipo")) == "mover") movRecibidos++;
+                            }
+                            for (int k = 0; k < lista.Length; k++)
+                            {
+                                Dictionary<string, object> ev = lista[k] as Dictionary<string, object>;
                                 if (ev == null) continue;
-                                try { VivoAplicar(ev); }
+                                bool esMover = TipoDeEvento(Str(ev, "tipo")) == "mover";
+                                if (esMover && k != ultimoMover) { movDescartados++; continue; }
+                                if (esMover)
+                                {
+                                    // Tope de tasa: como mucho un movimiento cada 16 ms (60 por
+                                    // segundo). Mas rapido no se nota y atasca la cola.
+                                    int desde = Environment.TickCount - movUltimoMs;
+                                    if (desde >= 0 && desde < 16) { Thread.Sleep(16 - desde); movEsperaMs += (16 - desde); movMuestras++; }
+                                    movUltimoMs = Environment.TickCount;
+                                }
+                                try { VivoAplicar(ev); if (esMover) movAplicados++; }
                                 catch (Exception eEv) { Anotar("vivo: evento fallo: " + eEv.Message); }
+                            }
+                            // Cada 5 s queda en la bitacora cuantos movimientos llegan, cuantos se
+                            // aplican y cuanta espera mete el tope de tasa. Es la medida que dice
+                            // si sobra cola o si falta tasa.
+                            long ahoraM = Environment.TickCount;
+                            if (ahoraM - movUltimoAviso >= 5000 && (movRecibidos > 0 || movAplicados > 0))
+                            {
+                                movUltimoAviso = ahoraM;
+                                long media = movMuestras > 0 ? (movEsperaMs / movMuestras) : 0;
+                                string lineaM = "vivo movimiento: " + movRecibidos + " recibidos, " + movAplicados
+                                    + " aplicados, " + movDescartados + " descartados por agrupar, espera media del tope " + media + " ms en 5 s";
+                                try { AnotarRemoto(lineaM); } catch { }
+                                movRecibidos = 0; movAplicados = 0; movDescartados = 0; movEsperaMs = 0; movMuestras = 0;
                             }
                         }
                     }
