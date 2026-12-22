@@ -1141,7 +1141,13 @@ jobs:
             if (!$agente -or !(Test-Path $agente)) { throw "no encuentro el VisorAgente.exe instalado (acceso directo ni registro)" }
             Write-Host "arrancando $agente"
             Start-Process -FilePath $agente
-            Start-Sleep -Seconds 3
+            # El instalador ya arranca el agente en silencio, asi que aqui puede haber 1 o 2
+            # procesos un momento (el segundo se cierra solo por el mutex). Se espera con tope
+            # corto y reintentos, sin esperas abiertas.
+            for ($i = 0; $i -lt 10; $i++) {
+              if (@(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count -ge 1) { break }
+              Start-Sleep -Seconds 2
+            }
             $rutaViva = (Get-Process -Name VisorAgente -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
             Write-Host "ruta del proceso vivo: $rutaViva"
             # El portal guarda con consistencia eventual: se le da hasta un minuto,
@@ -1167,7 +1173,12 @@ jobs:
             "### terna del agente instalado" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             "arranque=$arranque" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             "conectado=$(if ($conectado) { $conectado } else { 'no se prueba aqui' })" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
+            $vivos = 0
+            for ($i = 0; $i -lt 8; $i++) {
+              $vivos = @(Get-Process -Name VisorAgente -ErrorAction SilentlyContinue).Count
+              if ($vivos -eq 1) { break }
+              Start-Sleep -Seconds 2
+            }
             Write-Host "instancias vivas: $vivos"
             if ($vivos -ne 1) { throw "hay $vivos instancias del agente; deberia haber exactamente 1" }
           } catch {
