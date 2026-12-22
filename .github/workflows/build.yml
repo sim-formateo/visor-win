@@ -866,7 +866,7 @@ jobs:
             if ($sha -ne 'e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a') { throw "portal.js quedo con $sha" }
             if (!(Test-Path (Join-Path $raiz 'portal.js.bak'))) { throw "no quedo respaldo portal.js.bak" }
             if ($texto -notmatch 'portal actualizado: 2.7.11') { throw "la linea no dice 'portal actualizado: 2.7.11': $($texto -replace '\r?\n',' | ')" }
-            if ($texto -notmatch 'el portal contestando') { throw "no confirmo que el portal quedo contestando" }
+            if ($texto -notmatch 'version servida confirmada') { throw "no confirmo la version servida" }
             if ($p.ExitCode -ne 0) { throw "la prueba salio con codigo $($p.ExitCode)" }
             Write-Host "PRUEBA DEL PORTAL: OK"
           }

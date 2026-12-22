@@ -122,6 +122,134 @@ namespace Visor
             return c.Trim();
         }
 
+        // El puerto del portal sale de su config.json (por defecto 8789).
+        internal static int PuertoDelPortal(string carpeta)
+        {
+            try
+            {
+                string cfg = Path.Combine(carpeta, "config.json");
+                if (File.Exists(cfg))
+                {
+                    Dictionary<string, object> d = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(File.ReadAllText(cfg)) as Dictionary<string, object>;
+                    object v;
+                    if (d != null && d.TryGetValue("puerto", out v) && v != null)
+                    {
+                        int p = 0;
+                        if (int.TryParse(Convert.ToString(v), out p) && p > 0 && p < 65536) return p;
+                    }
+                }
+            }
+            catch { }
+            return 8789;
+        }
+
+        // El PID que ESCUCHA en ese puerto, segun netstat. Vacio si no hay nadie.
+        // Matar por dueno del puerto es lo unico que garantiza que el proceso viejo se va: el
+        // nombre del proceso puede ser otro, y el node puede haberse quedado con el puerto.
+        internal static string PidQueEscucha(int puerto)
+        {
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo("netstat.exe", "-ano");
+                si.UseShellExecute = false;
+                si.RedirectStandardOutput = true;
+                si.CreateNoWindow = true;
+                using (Process p = Process.Start(si))
+                {
+                    string todo = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(15000);
+                    string marca = ":" + puerto + " ";
+                    foreach (string linea in todo.Split('\n'))
+                    {
+                        if (linea.IndexOf("LISTENING", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (linea.IndexOf(marca, StringComparison.Ordinal) < 0) continue;
+                        string[] campos = linea.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (campos.Length >= 5) return campos[campos.Length - 1].Trim();
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        internal static bool PuertoLibre(int puerto) { return PidQueEscucha(puerto).Length == 0; }
+
+        // Mata el proceso que escucha en el puerto, y comprueba que el puerto quedo libre.
+        internal static string MatarElPortalPorPuerto(int puerto)
+        {
+            string pid = PidQueEscucha(puerto);
+            if (pid.Length == 0) return "nadie escuchaba en el puerto " + puerto;
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo("taskkill.exe", "/PID " + pid + " /T /F");
+                si.UseShellExecute = false;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                si.CreateNoWindow = true;
+                using (Process p = Process.Start(si)) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(15000); }
+            }
+            catch (Exception e) { return "no pude matar el proceso " + pid + " (" + Corto(e.Message) + ")"; }
+            for (int i = 0; i < 20; i++)
+            {
+                if (PuertoLibre(puerto)) return "mate el proceso " + pid + " y el puerto " + puerto + " quedo libre";
+                System.Threading.Thread.Sleep(500);
+            }
+            return "mate el proceso " + pid + " pero el puerto " + puerto + " SIGUE ocupado";
+        }
+
+        // Cuando arranco el proceso que escucha (para saber si es el viejo).
+        internal static string ArranqueDelQueEscucha(int puerto)
+        {
+            string pid = PidQueEscucha(puerto);
+            if (pid.Length == 0) return "";
+            try
+            {
+                Process p = Process.GetProcessById(int.Parse(pid));
+                return "pid " + pid + " arrancado a las " + p.StartTime.ToString("HH:mm:ss");
+            }
+            catch { return "pid " + pid; }
+        }
+
+        // La version que el portal esta SIRVIENDO, leida de su propia pagina. "Contesta" no es
+        // criterio: hoy contestaba el proceso viejo y se dio por bueno.
+        internal static string VersionServida(int puerto, out string detalle)
+        {
+            detalle = "";
+            string[] rutas = new string[] { "/", "/visor/" };
+            for (int r = 0; r < rutas.Length; r++)
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + puerto + rutas[r]);
+                    req.Method = "GET";
+                    req.Timeout = 5000;
+                    req.ReadWriteTimeout = 5000;
+                    req.UserAgent = "Visor/" + Version;
+                    try { req.Proxy = null; } catch { }
+                    try { req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate; } catch { }
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        string html = sr.ReadToEnd();
+                        detalle = rutas[r] + " contesto " + (int)resp.StatusCode + " (" + html.Length + " bytes)";
+                        if (html.IndexOf(VersionPortalEsperada, StringComparison.Ordinal) >= 0) return VersionPortalEsperada;
+                        // Cualquier otra version con forma x.y.z, para poder decir QUE sirve.
+                        System.Text.RegularExpressions.MatchCollection ms =
+                            System.Text.RegularExpressions.Regex.Matches(html, @"\b\d+\.\d+\.\d+\b");
+                        for (int i = 0; i < ms.Count; i++)
+                        {
+                            string v = ms[i].Value;
+                            if (v == Version) continue;
+                            return v;
+                        }
+                        return "";
+                    }
+                }
+                catch (Exception e) { detalle = rutas[r] + ": " + Corto(e.Message); }
+            }
+            return "";
+        }
+
         // Mata SOLO el node que corre servidor.mjs: hay otros node en la maquina.
         static void MatarNodeDelPortal()
         {
@@ -167,7 +295,7 @@ namespace Visor
                 {
                     string salida = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
                     p.WaitForExit(15000);
-                    if (p.ExitCode == 0) return "";
+                    if (p.ExitCode == 0) return "arranque por la tarea " + TareaDelPortal + " (carpeta " + carpeta + ")";
                     porTarea = "la tarea " + TareaDelPortal + " no arranco (codigo " + p.ExitCode + ")";
                 }
             }
@@ -183,8 +311,8 @@ namespace Visor
                     si2.WorkingDirectory = carpeta;
                     si2.UseShellExecute = false;
                     si2.CreateNoWindow = true;
-                    Process.Start(si2);
-                    return porTarea + "; arranque node a mano";
+                    Process nuevo = Process.Start(si2);
+                    return porTarea + "; arranque node a mano (pid " + (nuevo != null ? nuevo.Id.ToString() : "?") + ") en " + carpeta;
                 }
                 catch { }
             }
@@ -346,21 +474,24 @@ namespace Visor
             try { problema = RevisarLaCarpetaDelPortal(out carpeta); }
             catch (Exception e) { problema = "no pude mirar la carpeta del portal (" + Corto(e.Message) + ")"; }
             if (problema.Length > 0) return "portal NO PUDE (" + problema + ")";
-            MatarNodeDelPortal();
-            System.Threading.Thread.Sleep(1200);
+            int puertoPortal = PuertoDelPortal(carpeta);
+            string matado = MatarElPortalPorPuerto(puertoPortal);
+            try { AnotarConsola("portal: " + matado); } catch { }
+            if (!PuertoLibre(puertoPortal)) return "portal NO PUDE (" + matado + ")";
             string arranque = ArrancarElPortal(carpeta);
-            bool contesta = false;
+            if (arranque.Length > 0) { try { AnotarConsola("portal: " + arranque); } catch { } }
+            string detalle = "";
+            string servida = "";
             for (int i = 0; i < 25; i++)
             {
-                contesta = ElPortalContesta();
-                if (contesta) break;
+                servida = VersionServida(puertoPortal, out detalle);
+                if (servida.Length > 0) break;
                 System.Threading.Thread.Sleep(1000);
             }
-            string version = "";
-            try { version = VersionDelPortalLocal(); } catch { }
-            if (!contesta) return "portal NO PUDE (no volvio a arrancar" + (arranque.Length > 0 ? ": " + arranque : "") + ")";
-            return "portal reiniciado: contesta" + (version.Length > 0 ? (" y dice " + version) : " (no dio version)")
-                + (arranque.Length > 0 ? ("; " + arranque) : "");
+            string quien = ArranqueDelQueEscucha(puertoPortal);
+            if (servida.Length == 0) return "portal NO PUDE (no sirve ninguna version reconocible; " + (quien.Length > 0 ? quien : "nadie escucha") + "; " + detalle + ")";
+            return "portal reiniciado: sirve la " + servida + (servida == VersionPortalEsperada ? " (la buena)" : " (NO es la esperada " + VersionPortalEsperada + ")")
+                + "; " + (quien.Length > 0 ? quien : "nadie escucha") + (arranque.Length > 0 ? ("; " + arranque) : "");
         }
 
         // Actualiza el portal local. Devuelve la linea de la bitacora. Nunca lanza.
@@ -437,8 +568,20 @@ namespace Visor
                 return TextoDelPortal(false, false, e2, false, version, false);
             }
 
-            MatarNodeDelPortal();
-            System.Threading.Thread.Sleep(1200);
+            // Se mata por DUENO DEL PUERTO, no por nombre: el proceso viejo puede llamarse de
+            // otra forma y quedarse con el puerto, y entonces el nuevo no arranca y el portal
+            // sigue sirviendo la version anterior.
+            int puertoPortal = PuertoDelPortal(carpeta);
+            string quienEscuchaba = ArranqueDelQueEscucha(puertoPortal);
+            string matado = MatarElPortalPorPuerto(puertoPortal);
+            try { AnotarConsola("portal: " + matado + (quienEscuchaba.Length > 0 ? " (antes escuchaba: " + quienEscuchaba + ")" : "")); } catch { }
+            if (!PuertoLibre(puertoPortal))
+            {
+                string ocupado = "el puerto " + puertoPortal + " sigue ocupado despues de matar (" + ArranqueDelQueEscucha(puertoPortal) + "); no arranco nada";
+                try { AnotarConsola("portal: " + ocupado); } catch { }
+                return "portal NO PUDE (" + ocupado + ")";
+            }
+            DateTime momentoDeEscribir = DateTime.Now;
             string arranque = ArrancarElPortal(carpeta);
             if (arranque.Length > 0) { try { AnotarConsola("portal: " + arranque); } catch { } }
 
@@ -470,21 +613,40 @@ namespace Visor
             // Y ademas el portal tiene que estar SIRVIENDO: con los archivos buenos pero el
             // proceso viejo en memoria, el portal sigue en la version anterior (le paso a el:
             // disco en 2.7.10 y /api/motor en 2.7.6).
-            bool contesta = false;
+            // Lo que manda es la VERSION SERVIDA, leida de la pagina del portal. Que "conteste"
+            // no vale: hoy contestaba el proceso viejo y se dio por bueno.
+            string detalleServida = "";
+            string servida = "";
             for (int i = 0; i < 20; i++)
             {
-                contesta = ElPortalContesta();
-                if (contesta) break;
+                servida = VersionServida(puertoPortal, out detalleServida);
+                if (servida == VersionPortalEsperada) break;
                 System.Threading.Thread.Sleep(1000);
             }
-            if (archivosBien && contesta)
+            if (archivosBien && servida == VersionPortalEsperada)
             {
                 return "portal actualizado: " + VersionPortalEsperada
-                    + " (archivos en disco con el hash bueno y el portal contestando"
-                    + (nueva.Length > 0 ? "; /api/motor dice " + nueva : "; /api/motor no dio version") + ")";
+                    + " (version servida confirmada en la pagina; " + ArranqueDelQueEscucha(puertoPortal) + ")";
             }
-            if (archivosBien && !contesta)
-                return "portal NO PUDE (los archivos quedaron bien pero el portal no volvio a arrancar; revisa la tarea " + TareaDelPortal + ")";
+            if (archivosBien)
+            {
+                string dice = servida.Length > 0 ? servida : "nada reconocible";
+                string antesDe = "";
+                try
+                {
+                    string pid = PidQueEscucha(puertoPortal);
+                    if (pid.Length > 0)
+                    {
+                        Process p = Process.GetProcessById(int.Parse(pid));
+                        if (p.StartTime < momentoDeEscribir)
+                            antesDe = "; el proceso que escucha arranco ANTES de escribir los archivos: el reinicio NO ocurrio";
+                    }
+                }
+                catch { }
+                return "portal NO PUDE (los archivos quedaron bien pero el portal sirve " + dice
+                    + "; " + (ArranqueDelQueEscucha(puertoPortal).Length > 0 ? ArranqueDelQueEscucha(puertoPortal) : "nadie escucha")
+                    + "; " + detalleServida + antesDe + ")";
+            }
 
             // No quedo: los archivos en disco no son los buenos. Se devuelve todo a como estaba
             // y se arranca otra vez. Esto solo pasa si la escritura fallo, no porque el portal
@@ -497,8 +659,7 @@ namespace Visor
                 if (File.Exists(b2)) File.Copy(b2, Path.Combine(carpeta, "servidor.mjs"), true);
             }
             catch { }
-            MatarNodeDelPortal();
-            System.Threading.Thread.Sleep(1200);
+            try { MatarElPortalPorPuerto(PuertoDelPortal(carpeta)); } catch { }
             ArrancarElPortal(carpeta);
             return TextoDelPortal(false, false, "los archivos en disco no quedaron con el sha256 bueno despues de escribirlos", false, nueva, true);
         }
