@@ -577,9 +577,9 @@ namespace Visor
             try { AnotarConsola("portal: " + matado + (quienEscuchaba.Length > 0 ? " (antes escuchaba: " + quienEscuchaba + ")" : "")); } catch { }
             if (!PuertoLibre(puertoPortal))
             {
-                string ocupado = "el puerto " + puertoPortal + " sigue ocupado despues de matar (" + ArranqueDelQueEscucha(puertoPortal) + "); no arranco nada";
-                try { AnotarConsola("portal: " + ocupado); } catch { }
-                return "portal NO PUDE (" + ocupado + ")";
+                string puertoOcupado = "el puerto " + puertoPortal + " sigue ocupado despues de matar (" + ArranqueDelQueEscucha(puertoPortal) + "); no arranco nada";
+                try { AnotarConsola("portal: " + puertoOcupado); } catch { }
+                return "portal NO PUDE (" + puertoOcupado + ")";
             }
             DateTime momentoDeEscribir = DateTime.Now;
             string arranque = ArrancarElPortal(carpeta);
