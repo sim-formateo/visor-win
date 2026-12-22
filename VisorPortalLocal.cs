@@ -24,8 +24,8 @@ namespace Visor
     static partial class Programa
     {
         // La version del portal que trae este Visor, y los hashes de sus dos archivos.
-        internal const string VersionPortalEsperada = "2.7.14";
-        internal const string ShaPortalJs = "3ff3d50cf98cb502cdefdcca831ada38d6a6cfdfc9add954fc057f4a57890c92";
+        internal const string VersionPortalEsperada = "2.7.15";
+        internal const string ShaPortalJs = "4d34c7ec6705e8f8480a7a1e96c75c06abc2b90aca440705dba83423c32ae0b5";
         // Las versiones del portal que este Visor CONOCE como mas viejas. Solo desde una de
         // estas se actualiza: si en disco hay otra cosa (por ejemplo una 2.7.10 mas nueva que
         // este Visor), no se toca, para no bajarle el portal a nadie.
@@ -35,7 +35,8 @@ namespace Visor
             "5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92",  // 2.7.10
             "e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a",  // 2.7.11
             "e3200c01fc09355c8e29439f62ffe0a0b917b347fd7c9e1d9f203851a8d1a4d7",  // 2.7.12
-            "f8fbdfdcdcc2e7bbca61a82dd7e6f76eb6b518c809716260b73ed3ecfe4c518e"   // 2.7.13
+            "f8fbdfdcdcc2e7bbca61a82dd7e6f76eb6b518c809716260b73ed3ecfe4c518e",  // 2.7.13
+            "3ff3d50cf98cb502cdefdcca831ada38d6a6cfdfc9add954fc057f4a57890c92"   // 2.7.14
         };
         internal const string ShaServidorMjs = "e08137b76cd8a2f7b80803aaa2609b9841913ec385043aefa6dc6a6a38ce6e33";
         internal const string CarpetaPortalPorDefecto = @"C:\BLUE\public\Visor\Portal Visor";

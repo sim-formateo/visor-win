@@ -883,7 +883,14 @@ function vivoCSS(){
   '#vivoCapa .vv-solo{display:none;position:absolute;left:8px;right:8px;top:8px;z-index:7;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;padding:10px 12px;border-radius:12px;background:rgba(120,20,20,.92);color:#fff;font-size:13px;line-height:1.3;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.45)}'+
   '#vivoCapa .vv-solo b{font-size:14px}'+
   '#vivoCapa.vv-solo-on .vv-solo{display:flex}'+
-  '#vivoCapa.vv-solo-on .vv-lienzo{box-shadow:0 0 0 3px rgba(220,70,70,.9) inset}';
+  '#vivoCapa.vv-solo-on .vv-lienzo{box-shadow:0 0 0 3px rgba(220,70,70,.9) inset}'+
+  // Safari: con el dedo sostenido para el clic derecho sacaba su seleccion azul y su lupa
+  // por encima de la vista. Nada de dentro de la vista se puede seleccionar ni saca menu.
+  '#vivoCapa,#vivoCapa *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important}'+
+  '#vivoCapa input,#vivoCapa textarea{user-select:text!important;-webkit-user-select:text!important}'+
+  '#vivoCapa .vv-lienzo,#vivoCapa .vv-lienzo *{touch-action:none!important;-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}'+
+  '#vivoCapa .vv-lienzo{outline:none!important}'+
+  '#vivoCapa .vv-marca,#vivoCapa .vv-dedo,#vivoCapa .vv-punta{pointer-events:none!important;user-select:none!important;-webkit-user-select:none!important}';
   document.head.appendChild(s);
 }
 function vivoCapa(){
@@ -912,6 +919,33 @@ function vivoCapa(){
   vv('vvFull').onclick=vivoFull;
   var sac=vv('vvSacar');if(sac)sac.onclick=function(e){e.stopPropagation();vivoPiP()};
   var lz=vv('vvLienzo');
+  // El dedo sostenido (clic derecho) hacia que Safari seleccionara texto y pasara la seleccion
+  // del equipo al navegador. Aqui se apaga: ni seleccion, ni lupa, ni menu de iOS. Los botones
+  // que viven dentro de la vista (Reabrir) se dejan en paz para que sigan respondiendo.
+  (function(){
+    var capa=vv('vivoCapa');
+    var esBoton=function(t){
+      try{return !!(t&&t.closest&&t.closest('button,input,select,textarea,a,label'))}catch(e){return false}
+    };
+    var apagar=function(e){
+      if(esBoton(e.target))return;
+      try{e.preventDefault()}catch(x){}
+      try{e.stopPropagation()}catch(x){}
+    };
+    var soloMenu=function(e){
+      try{e.preventDefault()}catch(x){}
+      try{e.stopPropagation()}catch(x){}
+    };
+    var tactiles=['touchstart','touchmove','touchend','touchcancel'];
+    for(var i=0;i<tactiles.length;i++)lz.addEventListener(tactiles[i],apagar,{passive:false});
+    lz.addEventListener('contextmenu',apagar,{passive:false});
+    lz.addEventListener('selectstart',soloMenu,{passive:false});
+    if(capa){
+      capa.addEventListener('contextmenu',soloMenu,{passive:false});
+      capa.addEventListener('selectstart',soloMenu,{passive:false});
+      capa.addEventListener('gesturestart',soloMenu,{passive:false});
+    }
+  })();
   vv('vvZoom').onclick=function(e){e.stopPropagation();vivoReset()};
   vv('vvReset').onclick=function(e){e.stopPropagation();vivoReset()};
   vv('vvCtrl').onclick=function(e){
@@ -6727,7 +6761,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.14";
+const PORTAL_VER = "2.7.15";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,
