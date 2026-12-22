@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.13")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.13")]
+[assembly: System.Reflection.AssemblyVersion("2.9.14")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.14")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -426,7 +426,10 @@ namespace Visor
                 // Estas dos van aparte y con su propio try: si alguna fallara, no puede
                 // llevarse por delante la linea de arranque, que es la que dice la version.
                 try { AnotarConsola("cursor del equipo: " + DiagnosticoDeCursor()); } catch { }
-                try { AnotarConsola(PruebaDeMovimiento()); } catch { }
+                // La prueba de movimiento NO se corre sola NUNCA: mueve el cursor del dueno.
+                // Solo con una orden explicita (verbo prueba_movimiento). Antes se corria en cada
+                // arranque y en cada sesion en vivo, y una actualizacion le movia el raton.
+                try { AnotarConsola("prueba de movimiento: no la corro sola (solo si una orden la pide)"); } catch { }
                 // Como dejo la escucha libre la ultima vez: se recuerda entre arranques.
                 try { LeerEscuchaLibre(); } catch { }
                 // El informe del instalador (nivel de la tarea, codigos) va al portal y se
