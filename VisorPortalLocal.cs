@@ -24,15 +24,16 @@ namespace Visor
     static partial class Programa
     {
         // La version del portal que trae este Visor, y los hashes de sus dos archivos.
-        internal const string VersionPortalEsperada = "2.7.11";
-        internal const string ShaPortalJs = "e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a";
+        internal const string VersionPortalEsperada = "2.7.12";
+        internal const string ShaPortalJs = "e3200c01fc09355c8e29439f62ffe0a0b917b347fd7c9e1d9f203851a8d1a4d7";
         // Las versiones del portal que este Visor CONOCE como mas viejas. Solo desde una de
         // estas se actualiza: si en disco hay otra cosa (por ejemplo una 2.7.10 mas nueva que
         // este Visor), no se toca, para no bajarle el portal a nadie.
         internal static readonly string[] ShaPortalJsViejos = new string[] {
             "ee50087dd0b0ee802ca2592e60860f5886b35b14b371d41d6db29e28d664d6cc",  // 2.7.6
             "b71fb7054c338ab2e37ac0fb73e83b384454ff68666b0452558a134b92801cee",  // 2.7.9
-            "5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92"   // 2.7.10
+            "5b4755d1f31bfee4b8ebd680adf67de3084ae11fd955a9082f0fe128bd55df92",  // 2.7.10
+            "e7d47e6e563c7f530b5e09cbc544f79e8dc271ad7ef0ccd4f71dfeb2a56d2e3a"   // 2.7.11
         };
         internal const string ShaServidorMjs = "636953082ddd252522b7fe82804bd7698e1b619d4401558c56afff9fc22255b3";
         internal const string CarpetaPortalPorDefecto = @"C:\BLUE\public\Visor\Portal Visor";
@@ -544,8 +545,24 @@ namespace Visor
                 string visto = UltimaRespuestaDelPortal.Length > 0 ? UltimaRespuestaDelPortal : "no contesto";
                 try { AnotarConsola("portal: /api/motor no dio la version (" + visto + ")"); } catch { }
             }
+            // Los archivos buenos NO son la actualizacion: lo que manda es lo que el portal
+            // SIRVE. Antes se paraba aqui con "ya estaba", y justo el caso que importa (archivos
+            // al dia pero el proceso viejo en memoria sirviendo lo de antes) se quedaba sin
+            // reiniciar. Si sirve la version buena, si es "ya estaba"; si no, se reinicia igual.
             if (yaSonLosBuenos)
-                return TextoDelPortal(true, false, "", false, (version.Length > 0 ? version : VersionPortalEsperada), false);
+            {
+                int puertoYa = PuertoDelPortal(carpeta);
+                string detalleYa = "";
+                string servidaYa = VersionServida(puertoYa, out detalleYa);
+                if (servidaYa == VersionPortalEsperada)
+                    return TextoDelPortal(true, false, "", false, VersionPortalEsperada, false);
+                try
+                {
+                    AnotarConsola("portal: los archivos ya son la " + VersionPortalEsperada + " pero el portal sirve "
+                        + (servidaYa.Length > 0 ? servidaYa : "nada reconocible") + " (" + detalleYa + "); reinicio igual");
+                }
+                catch { }
+            }
 
             // Ni con la vista en vivo abierta ni con una orden corriendo: reiniciar el portal
             // en medio de una orden deja al usuario mirando una pantalla muerta.
@@ -553,6 +570,8 @@ namespace Visor
             try { ocupado = VivoAbierto() || Ocupado; } catch { }
             if (ocupado) return TextoDelPortal(false, true, "", false, version, false);
 
+            if (!yaSonLosBuenos)
+            {
             string e1 = BajarVerificado("portal.js", ShaPortalJs, Path.Combine(carpeta, "portal.js"));
             if (e1.Length > 0) return TextoDelPortal(false, false, e1, false, version, false);
             string e2 = BajarVerificado("servidor.mjs", ShaServidorMjs, Path.Combine(carpeta, "servidor.mjs"));
@@ -566,6 +585,7 @@ namespace Visor
                 }
                 catch { }
                 return TextoDelPortal(false, false, e2, false, version, false);
+            }
             }
 
             // Se mata por DUENO DEL PUERTO, no por nombre: el proceso viejo puede llamarse de
@@ -585,10 +605,9 @@ namespace Visor
             string arranque = ArrancarElPortal(carpeta);
             if (arranque.Length > 0) { try { AnotarConsola("portal: " + arranque); } catch { } }
 
-            // La verificacion NO pregunta al portal. /api/motor exige cookie de sesion de panel
-            // y el Visor no la tiene: devuelve 401 sin version, y antes eso se tomaba como
-            // "no quedo" y se deshacia una actualizacion que si estaba bien. Lo que manda es
-            // el disco: si los dos archivos son los buenos, la actualizacion esta hecha.
+            // Se comprueban las dos cosas: que los archivos en disco sean los buenos y que el
+            // portal SIRVA la version esperada en su pagina. Lo segundo es lo que se le muestra
+            // al usuario. /api/motor no vale para esto: exige cookie de panel y contesta 401.
             bool archivosBien = false;
             try
             {

@@ -702,7 +702,7 @@ function vozAviso(t){
   mic.addEventListener('pointerleave',function(e){if(GRAB.ptr!==null&&e.pointerId===GRAB.ptr&&!e.buttons)pararGrabacion()});
 })();
 /* ---------------- vista en vivo ---------------- */
-var VIVO={sala:null,seq:0,timer:null,maquina:null,presion:false,ultimoMover:0,ultimoPunto:null,offset:56,full:false,kb:false,z:1,tx:0,ty:0,ctrl:false,modo:'',pts:{},pinza:null,arrastre:null,tap:0,tapx:0,tapy:0,cx:.5,cy:.5,sens:1,dedo:null,toque:'directo',ultimoMs:0};
+var VIVO={sala:null,seq:0,timer:null,maquina:null,presion:false,ultimoMover:0,ultimoPunto:null,offset:56,full:false,kb:false,z:1,tx:0,ty:0,ctrl:false,modo:'',pts:{},pinza:null,arrastre:null,tap:0,tapx:0,tapy:0,cx:.5,cy:.5,sens:1,dedo:null,toque:'directo',ultimoMs:0,largo:false,largoT:null,dos:null,postPinza:false};
 // El control va activo desde que abre la vista y el toque es ABSOLUTO: el clic cae donde
 // pone el dedo, como en AnyDesk. El modo touchpad (el dedo mueve el puntero y el clic va
 // donde quedo el cursor) sigue disponible, pero ya no es el de fabrica: hacia que tocara
@@ -931,14 +931,27 @@ function vivoCapa(){
     try{lz.setPointerCapture(e.pointerId)}catch(x){}
     var ids=Object.keys(VIVO.pts);
     if(ids.length>=2){
-      VIVO.modo='pinza';VIVO.arrastre=null;VIVO.pinza=vivoPinzaDatos();
+      VIVO.modo='pinza';VIVO.arrastre=null;clearTimeout(VIVO.largoT);VIVO.largo=false;
+      VIVO.dos={t:Date.now(),d0:vivoPinzaDatos().d,mov:false};
+      VIVO.pinza=vivoPinzaDatos();
       VIVO.pinza.d0=VIVO.pinza.d;VIVO.pinza.z0=VIVO.z;VIVO.pinza.tx0=VIVO.tx;VIVO.pinza.ty0=VIVO.ty;VIVO.pinza.m0={x:VIVO.pinza.m.x,y:VIVO.pinza.m.y};
       VIVO.dedo=null;vivoDedo(null);
       return;
     }
     VIVO.modo='duda';
+    VIVO.largo=false;
+    VIVO.postPinza=false;
     VIVO.arrastre={x:e.clientX,y:e.clientY,lx:e.clientX,ly:e.clientY,t:Date.now()};
     vivoDedo(e);
+    // Pulsacion larga (500 ms sin mover) = clic derecho, como AnyDesk. Se avisa con el anillo
+    // ANTES de disparar: el clic no sale hasta que levanta el dedo.
+    clearTimeout(VIVO.largoT);
+    VIVO.largoT=setTimeout(function(){
+      if(VIVO.modo!=='duda'||!VIVO.sala||!VIVO.ctrl)return;
+      VIVO.largo=true;
+      vivoPintaCursor();
+      try{if(navigator.vibrate)navigator.vibrate(12)}catch(x){}
+    },500);
   });
   lz.addEventListener('pointermove',function(e){
     if(!VIVO.sala)return;
@@ -948,6 +961,7 @@ function vivoCapa(){
       if(VIVO.pinza&&VIVO.pinza.d0>8){
         if(!(VIVO.pinza.z0>0))VIVO.pinza.z0=1;
         var z=Math.max(1,Math.min(5,VIVO.pinza.z0*(d.d/VIVO.pinza.d0)));
+        if(VIVO.dos&&Math.abs(d.d/(VIVO.dos.d0||1)-1)>0.05)VIVO.dos.mov=true;
         var c=vivoCentro();
         var ux=VIVO.pinza.m0.x-c.x-VIVO.pinza.tx0, uy=VIVO.pinza.m0.y-c.y-VIVO.pinza.ty0;
         vivoFijar(z, d.m.x-c.x-(z/VIVO.pinza.z0)*ux, d.m.y-c.y-(z/VIVO.pinza.z0)*uy);
@@ -960,6 +974,7 @@ function vivoCapa(){
       // se tomaba como arrastre y el clic se perdia. Ahora se aguantan 12 px siempre.
       var umbral=12;
       if(Math.abs(ax)+Math.abs(ay)<=umbral)return;
+      clearTimeout(VIVO.largoT);VIVO.largo=false;vivoPintaCursor();
       // Con la imagen ampliada, un dedo recorre la imagen (no manda nada a la maquina).
       // Sin ampliar, se comporta como touchpad, igual que antes.
       if(VIVO.z>1.02){
@@ -989,16 +1004,44 @@ function vivoCapa(){
     var quedan=Object.keys(VIVO.pts).length;
     if(VIVO.modo==='pinza'){
       VIVO.pinza=null;
+      var dosP=VIVO.dos||{};
+      var tapDos=!dosP.mov&&Date.now()-Number(dosP.t||0)<450;
+      if(tapDos){
+        // Dos dedos quietos y rapidos = clic derecho, como AnyDesk. Se dispara al levantar el
+        // primero; el dedo que quede ya no manda clic izquierdo.
+        vivoDer();
+        VIVO.dos=null;VIVO.postPinza=true;
+        VIVO.modo=quedan===1?'duda':'';
+        if(quedan===1){
+          var idd=Object.keys(VIVO.pts)[0];
+          VIVO.arrastre={x:VIVO.pts[idd].x,y:VIVO.pts[idd].y,lx:VIVO.pts[idd].x,ly:VIVO.pts[idd].y,t:Date.now()};
+        }
+        VIVO.dedo=null;vivoDedo(null);
+        return;
+      }
       if(quedan===1){
         var id=Object.keys(VIVO.pts)[0];
         VIVO.modo='duda';
         VIVO.arrastre={x:VIVO.pts[id].x,y:VIVO.pts[id].y,lx:VIVO.pts[id].x,ly:VIVO.pts[id].y,t:Date.now()};
-      }else{VIVO.modo='';VIVO.dedo=null;vivoDedo(null)}
+      }else{VIVO.dos=null;VIVO.modo='';VIVO.dedo=null;vivoDedo(null)}
       return;
     }
     if(VIVO.modo==='duda'){
+      if(VIVO.postPinza){
+        VIVO.postPinza=false;VIVO.modo='';clearTimeout(VIVO.largoT);
+        VIVO.dedo=null;vivoDedo(null);
+        return;
+      }
       var dur=Date.now()-VIVO.arrastre.t;
       VIVO.modo='';
+      clearTimeout(VIVO.largoT);
+      if(VIVO.largo){
+        // Se aguanto el dedo: clic derecho y nada mas. No se manda clic izquierdo.
+        VIVO.largo=false;
+        vivoDer();
+        VIVO.dedo=null;vivoDedo(null);
+        return;
+      }
       if(dur<420){
         var dob=(Date.now()-Number(VIVO.tap||0))<330;
         VIVO.tap=Date.now();
@@ -1330,14 +1373,28 @@ function vivoReset(){
   vivoAplicar();vivoPintaCursor();
 }
 function vivoPintaCursor(){
-  // Aqui el portal pintaba una flecha y un circulo encima de la imagen que parecian el
-  // puntero del equipo y no lo eran: se veia un cursor que daba la impresion de controlar
-  // cuando el clic caia en otro lado. Ahora no se dibuja nada. Cuando el control entre de
-  // verdad, el cursor que se vea tiene que ser el del equipo, dentro del cuadro.
-  var m=vv('vvMarca'),p=vv('vvPunta'),d=vv('vvDedo');
-  if(m)m.className='vv-marca';
-  if(p)p.className='vv-punta';
+  // El puntero se dibuja EN EL PUNTO DEL PUNTERO (VIVO.cx, VIVO.cy), no donde esta el dedo:
+  // asi se ve al instante, sin esperar el cuadro, y no miente sobre donde va a caer el clic.
+  // Antes habia una flecha pegada al dedo y por eso parecia que el clic caia en otro lado.
+  var p=vv('vvPunta'),m=vv('vvMarca'),d=vv('vvDedo');
+  var lz=vv('vvLienzo'),c=vivoCaja(),r=c?c.r:null;
   if(d)d.className='vv-dedo';
+  if(!lz||!r||!r.width||!r.height){if(p)p.className='vv-punta';if(m)m.className='vv-marca';return}
+  var lr=lz.getBoundingClientRect();
+  var x=r.left-lr.left+Number(VIVO.cx||0)*r.width;
+  var y=r.top-lr.top+Number(VIVO.cy||0)*r.height;
+  var ver=!!VIVO.sala&&VIVO.ctrl!==false;
+  if(p){p.style.left=x+'px';p.style.top=y+'px';p.className='vv-punta'+(ver?' ver':'')}
+  if(m){m.style.left=x+'px';m.style.top=y+'px';m.className='vv-marca'+((ver&&VIVO.largo)?' ver':'')}
+}
+function vivoDer(){
+  // Clic derecho. Va como tipo clic_der, que es el que el Visor ya inyecta con el boton 3
+  // por VNC (es el mismo que usa el boton de la barra de teclas). El anillo avisa que se
+  // disparo: primero se pone grande y luego vuelve.
+  if(!VIVO.sala)return;
+  vivoEnviar({tipo:'clic_der',x:VIVO.cx,y:VIVO.cy});
+  var m=vv('vvMarca');
+  if(m){m.className='vv-marca ver golpe';setTimeout(function(){m.className='vv-marca'+(VIVO.largo?' ver':'')},320)}
 }
 function vivoVigila(){
   clearTimeout(VIVO.vigilaT);
@@ -1362,9 +1419,13 @@ function vivoMueve(dx,dy){
   var ahoraMs=Date.now();
   var dt=ahoraMs-Number(VIVO.ultimoMs||0);if(dt<=0||dt>400)dt=16;
   VIVO.ultimoMs=ahoraMs;
-  var vel=Math.sqrt(dx*dx+dy*dy)/dt;
-  var acel=Math.max(0,Math.min(1,vel/1.1));
-  var gan=VIVO.sens*(0.85+1.15*acel);
+  // Con el toque absoluto el puntero sigue al dedo 1:1. La ganancia por velocidad hacia que
+  // el cursor se adelantara al dedo y se sintiera "raro"; se queda solo para el touchpad.
+  var gan=1;
+  if(VIVO.toque==='touchpad'){
+    var vel=Math.sqrt(dx*dx+dy*dy)/dt;
+    gan=VIVO.sens*(0.85+1.15*Math.max(0,Math.min(1,vel/1.1)));
+  }
   VIVO.cx=Math.max(0,Math.min(1,VIVO.cx+(dx/r.width)*gan));
   VIVO.cy=Math.max(0,Math.min(1,VIVO.cy+(dy/r.height)*gan));
   vivoPintaCursor();
@@ -6544,7 +6605,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.11";
+const PORTAL_VER = "2.7.12";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,

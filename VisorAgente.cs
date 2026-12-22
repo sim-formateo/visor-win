@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.7")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.7")]
+[assembly: System.Reflection.AssemblyVersion("2.9.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.8")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -7700,6 +7700,34 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch { return false; }
         }
 
+        // Que mascara RFB deja el raton despues de una bandera de Windows. Es puro y tiene
+        // prueba: asi "clic_der" no puede volver a salir con el boton izquierdo sin que la
+        // prueba lo diga. Mascara RFB: 1 izquierdo, 2 medio, 4 derecho, 8 y 16 la rueda.
+        internal static int MascaraVncDeBandera(uint banderas, int actual)
+        {
+            if (banderas == 0x0002) return actual | 1;
+            if (banderas == 0x0004) return actual & ~1;
+            if (banderas == 0x0008) return actual | 4;
+            if (banderas == 0x0010) return actual & ~4;
+            if (banderas == 0x0020) return actual | 2;
+            if (banderas == 0x0040) return actual & ~2;
+            return actual;
+        }
+
+        // Las banderas de raton, en orden, que manda cada evento del portal. Un solo sitio donde
+        // se decide, para que la prueba pueda comprobar cual boton se aprieta de verdad.
+        internal static uint[] MascarasDeBoton(string tipo)
+        {
+            if (tipo == "clic_der") return new uint[] { 0x0008, 0x0010 };
+            if (tipo == "abajo") return new uint[] { 0x0002 };
+            if (tipo == "arriba") return new uint[] { 0x0004 };
+            if (tipo == "abajo_arriba") return new uint[] { 0x0002, 0x0004 };
+            if (tipo == "doble") return new uint[] { 0x0002, 0x0004, 0x0002, 0x0004 };
+            if (tipo == "arrastrar") return new uint[] { 0x0002 };
+            if (tipo == "soltar") return new uint[] { 0x0004 };
+            return new uint[0];
+        }
+
         // Un boton del raton. Con el VNC local disponible va por RFB, que es la unica via que
         // inyecta de verdad en esta maquina; si no, por SendInput como siempre.
         internal static int Boton(uint banderas, uint datos)
@@ -7725,13 +7753,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 else
                 {
-                    int m = mascaraVnc;
-                    if (banderas == 0x0002) m |= 1;
-                    else if (banderas == 0x0008) m |= 4;
-                    else if (banderas == 0x0020) m |= 2;
-                    else if (banderas == 0x0004) m &= ~1;
-                    else if (banderas == 0x0010) m &= ~4;
-                    else if (banderas == 0x0040) m &= ~2;
+                    int m = MascaraVncDeBandera(banderas, mascaraVnc);
                     ev.Add(Vnc.EventoPuntero(x, y, m));
                     string error = Vnc.Sesion.Mandar(pw, Vnc.PuertoPorDefecto, ev);
                     if (error.Length == 0) { mascaraVnc = m; return 0; }
@@ -8001,21 +8023,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             else if (tipo == "abajo")
             {
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
-                codigo = Boton(0x0002, 0);
+                codigo = Boton(MascarasDeBoton("abajo")[0], 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "arriba")
             {
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
-                codigo = Boton(0x0004, 0);
+                codigo = Boton(MascarasDeBoton("arriba")[0], 0);
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "clic_der")
             {
+                // Pulsacion larga y dos dedos del portal llegan aqui: boton DERECHO (3 en RFB),
+                // abajo y arriba. Con el izquierdo no hay menu contextual.
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(25); }
-                codigo = Boton(0x0008, 0);
+                uint[] mDer = MascarasDeBoton("clic_der");
+                codigo = Boton(mDer[0], 0);
                 Thread.Sleep(25);
-                int r2 = Boton(0x0010, 0);
+                int r2 = Boton(mDer[1], 0);
                 if (codigo == 0) codigo = r2;
                 if (codigo == 0) codigo = rm;
             }
@@ -8023,11 +8048,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             {
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(30); }
                 codigo = rm;
-                for (int i = 0; i < 2; i++)
+                uint[] mDoble = MascarasDeBoton("doble");
+                for (int i = 0; i + 1 < mDoble.Length; i += 2)
                 {
-                    int r1 = Boton(0x0002, 0);
+                    int r1 = Boton(mDoble[i], 0);
                     Thread.Sleep(20);
-                    int r2 = Boton(0x0004, 0);
+                    int r2 = Boton(mDoble[i + 1], 0);
                     if (codigo == 0) codigo = r1 != 0 ? r1 : r2;
                     Thread.Sleep(60);
                 }
@@ -8046,7 +8072,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     // Vino con destino de verdad: arrastre completo de una vez.
                     codigo = MoverConDetalle(px, py, ref detalle);
                     Thread.Sleep(40);
-                    int rb = Boton(0x0002, 0);
+                    int rb = Boton(MascarasDeBoton("arrastrar")[0], 0);
                     if (codigo == 0) codigo = rb;
                     Thread.Sleep(60);
                     for (int i = 1; i <= 12; i++)
@@ -8056,7 +8082,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         Thread.Sleep(15);
                     }
                     Thread.Sleep(60);
-                    int rs = Boton(0x0004, 0);
+                    int rs = Boton(MascarasDeBoton("soltar")[0], 0);
                     if (codigo == 0) codigo = rs;
                     detalle = detalle + " hasta " + px2 + "," + py2 + " (" + comoDestino + ")";
                 }
@@ -8065,7 +8091,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                     // Es el arranque del gesto: se aprieta aqui y se suelta con el "soltar".
                     codigo = MoverConDetalle(px, py, ref detalle);
                     Thread.Sleep(20);
-                    int rb = Boton(0x0002, 0);
+                    int rb = Boton(MascarasDeBoton("arrastrar")[0], 0);
                     if (codigo == 0) codigo = rb;
                     arrastrando = true;
                     detalle = detalle + " aprieto en " + px + "," + py + " y espero los mover y el soltar";
@@ -8075,16 +8101,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             else if (tipo == "abajo_arriba")
             {
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(20); }
-                codigo = Boton(0x0002, 0);
+                uint[] mClic = MascarasDeBoton("abajo_arriba");
+                codigo = Boton(mClic[0], 0);
                 Thread.Sleep(30);
-                int r2 = Boton(0x0004, 0);
+                int r2 = Boton(mClic[1], 0);
                 if (codigo == 0) codigo = r2;
                 if (codigo == 0) codigo = rm;
             }
             else if (tipo == "soltar")
             {
                 if (hay) { rm = MoverConDetalle(px, py, ref detalle); Thread.Sleep(15); }
-                codigo = Boton(0x0004, 0);
+                codigo = Boton(MascarasDeBoton("soltar")[0], 0);
                 if (codigo == 0) codigo = rm;
                 if (arrastrando)
                 {
@@ -8230,6 +8257,29 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && TipoDeEvento("text") == "texto" && TipoDeEvento("abajo") == "abajo" && TipoDeEvento("inventado") == "inventado";
             sb.AppendLine((okAlias ? "ok   " : "FALLO") + "  los nombres de evento en ingles y en espanol caen en el mismo caso");
             if (!okAlias) fallos++;
+
+            // El boton que se aprieta de verdad en cada gesto. Sin esto, "clic_der" podia
+            // quedarse en el izquierdo (o en nada) sin que nadie se enterara.
+            uint[] mDer = MascarasDeBoton("clic_der");
+            bool okDer = mDer.Length == 2 && MascaraVncDeBandera(mDer[0], 0) == 4 && MascaraVncDeBandera(mDer[1], 4) == 0;
+            sb.AppendLine((okDer ? "ok   " : "FALLO") + "  clic_der aprieta el boton DERECHO (mascara 4) y lo suelta: "
+                + (mDer.Length >= 2 ? (MascaraVncDeBandera(mDer[0], 0) + " y luego " + MascaraVncDeBandera(mDer[1], 4)) : "faltan banderas"));
+            if (!okDer) fallos++;
+            uint[] mClic1 = MascarasDeBoton("abajo_arriba");
+            bool okClic1 = mClic1.Length == 2 && MascaraVncDeBandera(mClic1[0], 0) == 1 && MascaraVncDeBandera(mClic1[1], 1) == 0;
+            sb.AppendLine((okClic1 ? "ok   " : "FALLO") + "  el clic normal sigue siendo el IZQUIERDO (mascara 1)");
+            if (!okClic1) fallos++;
+            uint[] mArr = MascarasDeBoton("arrastrar");
+            uint[] mSol = MascarasDeBoton("soltar");
+            int conArrastre = MascaraVncDeBandera(mArr[0], 0);
+            bool okArr = mArr.Length == 1 && mSol.Length == 1 && conArrastre == 1 && MascaraVncDeBandera(mSol[0], conArrastre) == 0;
+            sb.AppendLine((okArr ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado (mascara "
+                + conArrastre + "), y soltar lo suelta (mascara 0)");
+            if (!okArr) fallos++;
+            uint[] mDob = MascarasDeBoton("doble");
+            bool okDob = mDob.Length == 4 && MascaraVncDeBandera(mDob[0], 0) == 1 && MascaraVncDeBandera(mDob[1], 1) == 0;
+            sb.AppendLine((okDob ? "ok   " : "FALLO") + "  el doble clic son dos aprieta-suelta del izquierdo (" + mDob.Length + " banderas)");
+            if (!okDob) fallos++;
 
             int rx, ry;
             PuntoRelativo(500, 400, 40, -25, 0, 0, 1920, 1080, out rx, out ry);
