@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.18")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.18")]
+[assembly: System.Reflection.AssemblyVersion("2.9.19")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.19")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5653,17 +5653,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
                 CursorVisible = true;
-                int x = ci.ptScreenPos.X - pantalla.Left;
-                int y = ci.ptScreenPos.Y - pantalla.Top;
-                IntPtr dc = g.GetHdc();
-                bool dibujo = false;
-                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
-                finally { g.ReleaseHdc(dc); }
-                // Se dibuja el cursor DE VERDAD (la flecha, la mano, el I del texto) y se dice en
-                // la direccion del cuadro con cur=1 para que el portal NO pinte el suyo. Un solo
-                // cursor, y es el real. Si DrawIconEx no dibuja, cur va en 0 y el portal pinta el
-                // suyo como respaldo: nunca dos.
-                CursorDibujado = dibujo;
+                // Se deja de dibujar el cursor dentro del cuadro: es lo que rompio la vista en
+                // vivo en la 2.9.18 (salas que morian sin un solo cuadro). Primero vuelve la
+                // vista; el cursor real se reintenta despues, solo, y con su propia prueba.
+                CursorDibujado = false;
             }
             catch { }
         }
@@ -9194,11 +9187,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         }
                     }
                     catch { }
-                    // Si el ultimo lote traia algo, se vuelve a preguntar de inmediato: mientras
-                    // el dedo se mueve, cada vuelta cuesta una ida y vuelta al portal (~150 ms en
-                    // su enlace) y dormir 60 ms mas solo suma retraso. Dormir solo cuando no
-                    // habia nada: eso sube los aplicados por segundo sin encolar nada.
-                    if (huboEventos) Thread.Sleep(8); else Thread.Sleep(60);
+                    // 60 ms fijos entre consultas. Se probo a preguntar de inmediato cuando el
+                    // lote traia algo y fue peor: son hasta 125 peticiones por segundo, cada una
+                    // una lectura de D1, y el portal se ahogo (las salas morian sin un cuadro).
+                    // El techo real lo pone la ida y vuelta, no la espera.
+                    Thread.Sleep(60);
                 }
             });
             oyente.IsBackground = true;
