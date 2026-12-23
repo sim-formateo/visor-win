@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.19")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.19")]
+[assembly: System.Reflection.AssemblyVersion("2.9.20")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.20")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5653,10 +5653,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
                 CursorVisible = true;
-                // Se deja de dibujar el cursor dentro del cuadro: es lo que rompio la vista en
-                // vivo en la 2.9.18 (salas que morian sin un solo cuadro). Primero vuelve la
-                // vista; el cursor real se reintenta despues, solo, y con su propia prueba.
-                CursorDibujado = false;
+                // El cursor REAL se dibuja dentro del cuadro y se avisa con cur=1 para que el
+                // portal 2.7.17 no pinte el suyo: un solo cursor, y es el de la maquina. Si
+                // DrawIconEx no dibuja, cur va en 0 y el portal pinta el suyo de respaldo: nunca
+                // dos. Va SOLO esto encima de la 2.9.19, sin tocar el sondeo de eventos.
+                int x = ci.ptScreenPos.X - pantalla.Left;
+                int y = ci.ptScreenPos.Y - pantalla.Top;
+                IntPtr dc = g.GetHdc();
+                bool dibujo = false;
+                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
+                finally { g.ReleaseHdc(dc); }
+                CursorDibujado = dibujo;
             }
             catch { }
         }
