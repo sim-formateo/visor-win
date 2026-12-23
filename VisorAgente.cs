@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.17")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.17")]
+[assembly: System.Reflection.AssemblyVersion("2.9.18")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.18")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5653,8 +5653,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
                 CursorVisible = true;
-                // A proposito no se dibuja: el unico cursor que se ve es el del portal.
-                CursorDibujado = false;
+                int x = ci.ptScreenPos.X - pantalla.Left;
+                int y = ci.ptScreenPos.Y - pantalla.Top;
+                IntPtr dc = g.GetHdc();
+                bool dibujo = false;
+                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
+                finally { g.ReleaseHdc(dc); }
+                // Se dibuja el cursor DE VERDAD (la flecha, la mano, el I del texto) y se dice en
+                // la direccion del cuadro con cur=1 para que el portal NO pinte el suyo. Un solo
+                // cursor, y es el real. Si DrawIconEx no dibuja, cur va en 0 y el portal pinta el
+                // suyo como respaldo: nunca dos.
+                CursorDibujado = dibujo;
             }
             catch { }
         }

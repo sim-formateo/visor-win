@@ -1418,7 +1418,10 @@ function vivoPintaCursor(){
   var x=r.left-lr.left+Number(VIVO.cx||0)*r.width;
   var y=r.top-lr.top+Number(VIVO.cy||0)*r.height;
   var ver=!!VIVO.sala&&VIVO.ctrl!==false;
-  if(p){p.style.left=x+'px';p.style.top=y+'px';p.className='vv-punta'+(ver?' ver':'')}
+  // Si la maquina ya mando el cursor dibujado dentro del cuadro (x-cur=1), aqui NO se pinta
+  // la flecha del portal: se verian dos. La del portal queda solo como respaldo para cuando
+  // la maquina no puede dibujar el suyo.
+  if(p){p.style.left=x+'px';p.style.top=y+'px';p.className='vv-punta'+(ver?' ver':'');p.style.display=VIVO.rcur?'none':''}
   if(m){m.style.left=x+'px';m.style.top=y+'px';m.className='vv-marca'+((ver&&VIVO.largo)?' ver':'')}
 }
 function vivoDer(){
@@ -6771,7 +6774,7 @@ async function manejarHistorial(req, env, auth) {
   return json({ ok: true, desde, hasta, total, ejecuciones: filas });
 }
 
-const PORTAL_VER = "2.7.16";
+const PORTAL_VER = "2.7.17";
 // Su servidor publica el portal dentro de /visor/, pero las paginas piden /api/... con
 // barra inicial, y eso se va a la RAIZ del dominio, donde no hay portal: el panel entero
 // contestaba "sin conexion" y el boton de ejecutar no llegaba a nada. Este pedazo hace que,
