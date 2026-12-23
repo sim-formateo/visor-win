@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.16")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.16")]
+[assembly: System.Reflection.AssemblyVersion("2.9.17")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.17")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5638,6 +5638,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // apuntaria a una esquina.
         internal static bool CursorVisible = false;
 
+        // El cursor NO se dibuja dentro del cuadro: la flecha la pone el portal con la posicion
+        // real (cx/cy). Antes se dibujaba aqui Y el portal ponia la suya, y en el telefono se
+        // veian dos cursores. Aqui solo se mira si hay cursor visible y donde esta.
         internal static void DibujarCursor(Graphics g, Rectangle pantalla)
         {
             CursorDibujado = false;
@@ -5650,16 +5653,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
                 CursorVisible = true;
-                int x = ci.ptScreenPos.X - pantalla.Left;
-                int y = ci.ptScreenPos.Y - pantalla.Top;
-                IntPtr dc = g.GetHdc();
-                bool dibujo = false;
-                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
-                finally { g.ReleaseHdc(dc); }
-                // Solo se dice que el cursor va en el cuadro si DrawIconEx lo dibujo de verdad.
-                // Si mintieramos, el portal borraria su flecha y la persona se quedaria sin
-                // ninguna senal de donde esta el puntero.
-                CursorDibujado = dibujo;
+                // A proposito no se dibuja: el unico cursor que se ve es el del portal.
+                CursorDibujado = false;
             }
             catch { }
         }
@@ -7719,6 +7714,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // Mover el puntero SIN esperar a que llegue. Es lo que necesita el dedo en la vista en
         // vivo: MoverConDetalle se queda hasta 150 ms mirando donde quedo el cursor, y con eso
         // cada movimiento cuesta mas que el siguiente y la flecha salta en vez de seguir el dedo.
+        // La mascara con la que se manda un movimiento. Regla: mover NUNCA lleva botones
+        // apretados salvo que haya un arrastre declarado ("arrastrar" del portal). Sin esto,
+        // el dedo del telefono movia con el izquierdo puesto y en la maquina se seleccionaba y
+        // se arrastraba todo lo que tocaba.
+        internal static int MascaraParaMover(int actual, bool arrastrando)
+        {
+            if (arrastrando) return actual | 1;
+            return 0;
+        }
+
         internal static int MoverRapido(int x, int y)
         {
             if (VncParaLaEntrada())
@@ -7727,9 +7732,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 {
                     string pw = AsegurarPasswordVnc();
                     List<byte[]> ev = new List<byte[]>();
-                    // La mascara lleva los botones que estan apretados: si se esta arrastrando,
-                    // el movimiento tiene que ir con el izquierdo puesto.
-                    ev.Add(Vnc.EventoPuntero(x, y, mascaraVnc));
+                    // La mascara lleva los botones que quedan apretados DESPUES del evento: un
+                    // movimiento sin arrastre los suelta todos.
+                    int mascara = MascaraParaMover(mascaraVnc, arrastrando);
+                    ev.Add(Vnc.EventoPuntero(x, y, mascara));
+                    mascaraVnc = mascara;
                     string error = Vnc.Sesion.Mandar(pw, Vnc.PuertoPorDefecto, ev);
                     if (error.Length == 0) return 0;
                 }
@@ -8532,6 +8539,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.30 }, { "y", 0.30 } },
                 new Dictionary<string, object> { { "tipo", "mover" }, { "x", 0.40 }, { "y", 0.40 } }
             };
+            // Mover no arrastra: la mascara va sin botones salvo arrastre declarado. Sin esto,
+            // cada movimiento del dedo seleccionaba cosas en la maquina.
+            bool okMascara = MascaraParaMover(1, false) == 0 && MascaraParaMover(1, true) == 1 && MascaraParaMover(0, true) == 1 && MascaraParaMover(0, false) == 0;
+            sb.AppendLine((okMascara ? "ok   " : "FALLO") + "  un movimiento sin arrastre no lleva botones apretados (mascara "
+                + MascaraParaMover(1, false) + "), y con arrastre si (" + MascaraParaMover(1, true) + ")");
+            if (!okMascara) fallos++;
+
             int ultM = IndiceDelUltimoMover(lote);
             sb.AppendLine((ultM == 4 ? "ok   " : "FALLO") + "  del lote de movimientos solo se aplica el ultimo (indice " + ultM + " de 5)");
             if (ultM != 4) fallos++;
