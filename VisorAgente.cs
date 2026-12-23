@@ -9127,6 +9127,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             subidores[kSub] = subidor;
             }
 
+            bool huboEventos = false;
             Thread oyente = new Thread(delegate()
             {
                 while (!parar)
@@ -9137,9 +9138,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         string respE = VivoGet(urlE, 8000);
                         Dictionary<string, object> dE = Json(respE);
                         object evs;
+                        huboEventos = false;
                         if (dE != null && dE.TryGetValue("eventos", out evs) && evs is object[])
                         {
                             object[] lista = (object[])evs;
+                            huboEventos = lista.Length > 0;
                             // Agrupacion: de todos los movimientos del lote solo vale el ULTIMO
                             // (la posicion mas reciente). Los de en medio se tiran, no se
                             // encolan: si se aplican todos, el cursor va detras del dedo y salta.
@@ -9182,7 +9185,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         }
                     }
                     catch { }
-                    Thread.Sleep(60);
+                    // Si el ultimo lote traia algo, se vuelve a preguntar de inmediato: mientras
+                    // el dedo se mueve, cada vuelta cuesta una ida y vuelta al portal (~150 ms en
+                    // su enlace) y dormir 60 ms mas solo suma retraso. Dormir solo cuando no
+                    // habia nada: eso sube los aplicados por segundo sin encolar nada.
+                    if (huboEventos) Thread.Sleep(8); else Thread.Sleep(60);
                 }
             });
             oyente.IsBackground = true;
