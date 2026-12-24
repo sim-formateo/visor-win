@@ -856,7 +856,11 @@ namespace Visor
             }
             catch (Exception e)
             {
-                try { AnotarRemoto("whisper: no pude encenderlo: " + Corto(e.Message)); } catch { }
+                VozActiva = false;
+                string linea = "VOZ deshabilitada: " + LineaDeCaida(e, "arranque de whisper");
+                try { AnotarConsola(linea); } catch { }
+                try { AnotarRemoto(linea); } catch { }
+                try { EscribirVoz(linea); } catch { }
                 return false;
             }
         }
@@ -864,6 +868,25 @@ namespace Visor
         // El bucle que reemplaza a SAPI cuando whisper esta listo: corta frases por nivel (o por
         // el atajo) y las manda a transcribir.
         internal static void BucleEscuchaLocal()
+        {
+            // Todo el cuerpo va dentro de un try: si algo revienta (aqui o al preparar la frase),
+            // una excepcion sin atrapar en este hilo mata el PROCESO entero. La voz se apaga y el
+            // programa sigue vivo, que es lo que hace falta cuando la voz es lo que esta fallando.
+            try
+            {
+            BucleEscuchaLocalDeVerdad();
+            }
+            catch (Exception e)
+            {
+                VozActiva = false;
+                string linea = "VOZ deshabilitada: " + LineaDeCaida(e, "bucle de whisper");
+                try { AnotarConsola(linea); } catch { }
+                try { AnotarRemoto(linea); } catch { }
+                try { EscribirVoz(linea); } catch { }
+            }
+        }
+
+        static void BucleEscuchaLocalDeVerdad()
         {
             MemoryStream frase = new MemoryStream();
             bool hablando = false;

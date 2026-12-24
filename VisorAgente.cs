@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.33")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.33")]
+[assembly: System.Reflection.AssemblyVersion("2.9.34")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.34")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -240,7 +240,7 @@ namespace Visor
                 // La pila COMPLETA al portal: la bitacora corta cada linea a 200 caracteres, asi
                 // que se sube caidas.txt por el mismo camino que la subida de archivos. Asi la
                 // caida se puede leer desde fuera sin depender del disco de la maquina.
-                try { SubirElArchivoDeCaidas(); } catch { }
+                try { SubirElArchivoDeCaidasConTope(5000); } catch { }
                 // Que el hilo que sube la bitacora alcance a mandarla antes de que el proceso caiga.
                 try { Thread.Sleep(1500); } catch { }
             }
@@ -248,6 +248,22 @@ namespace Visor
 
         // Sube caidas.txt al portal (127.0.0.1, token de la maquina) para no depender del disco
         // de la maquina ni del corte de 200 caracteres de la bitacora.
+        // La subida con tope: se lanza y se espera como maximo esos milisegundos. Un manejador de
+        // caida no puede quedarse colgado subiendo un archivo mientras el proceso se muere.
+        internal static string SubirElArchivoDeCaidasConTope(int ms)
+        {
+            string resultado = "sin tiempo";
+            try
+            {
+                Thread h = new Thread(delegate() { try { resultado = SubirElArchivoDeCaidas(); } catch { } });
+                h.IsBackground = true;
+                h.Start();
+                if (!h.Join(ms)) return "no dio tiempo en " + (ms / 1000) + " s";
+                return resultado;
+            }
+            catch (Exception e) { return "fallo: " + e.Message; }
+        }
+
         internal static string SubirElArchivoDeCaidas()
         {
             string resultado = "no lo intente";

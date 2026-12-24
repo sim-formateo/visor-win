@@ -91,6 +91,25 @@ namespace Visor
 
         internal static void IniciarVoz()
         {
+            // Toda la puesta en marcha de la voz va blindada: si algo falla aqui (rutas, modelo,
+            // proceso, hilos), la voz se apaga, se dice por que y el programa SIGUE VIVO. La voz
+            // no puede ser la que mate al Visor.
+            try
+            {
+                IniciarVozDeVerdad();
+            }
+            catch (Exception e)
+            {
+                VozActiva = false;
+                string linea = "VOZ deshabilitada: " + LineaDeCaida(e, "arranque de la voz");
+                try { AnotarConsola(linea); } catch { }
+                try { AnotarRemoto(linea); } catch { }
+                try { EscribirVoz(linea); } catch { }
+            }
+        }
+
+        static void IniciarVozDeVerdad()
+        {
             LeerPalabraClave();
             // PRIMERO el motor local: si el modelo esta, las ordenes van por whisper. SAPI queda
             // de respaldo cuando falta el modelo o no se puede abrir el microfono.
