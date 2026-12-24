@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.31")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.31")]
+[assembly: System.Reflection.AssemblyVersion("2.9.32")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.32")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -192,10 +192,36 @@ namespace Visor
             string hilo = "sin nombre";
             try { hilo = Thread.CurrentThread.Name; } catch { }
             if (hilo == null || hilo.Length == 0) hilo = "sin nombre";
-            if (pila == null) pila = "";
-            pila = pila.Replace("\r", "").Replace("\n", " | ");
-            return "CAIDA (" + donde + "): " + tipo + ": " + mensaje + " ver=" + Version + " hilo=" + hilo
-                + (pila.Length > 0 ? (" pila=" + pila) : "");
+            // El marco va PRIMERO y el mensaje despues: el portal corta a 200 caracteres, y con el
+            // mensaje en espanol de Windows delante lo que se perdia era justo el metodo.
+            string tipoCorto = tipo;
+            int punto = tipo.LastIndexOf('.');
+            if (punto >= 0 && punto + 1 < tipo.Length) tipoCorto = tipo.Substring(punto + 1);
+            return "CAIDA (" + donde + "): " + tipoCorto + " en " + PrimeroDeLaPila(pila, 2)
+                + " | " + mensaje + " ver=" + Version + " hilo=" + hilo;
+        }
+
+        // Los primeros marcos de la pila, en corto: "Visor.Programa.ActivarWhisper() <- ...".
+        internal static string PrimeroDeLaPila(string pila, int cuantos)
+        {
+            if (string.IsNullOrEmpty(pila)) return "sin pila";
+            string[] lineas = pila.Replace("\r", "").Split('\n');
+            StringBuilder sb = new StringBuilder();
+            int puestos = 0;
+            for (int i = 0; i < lineas.Length && puestos < cuantos; i++)
+            {
+                string l = (lineas[i] ?? "").Trim();
+                if (l.Length == 0) continue;
+                if (l.StartsWith("at ")) l = l.Substring(3);
+                else if (l.StartsWith("en ")) l = l.Substring(3);
+                int corte = l.IndexOf(" en ");
+                if (corte > 0) l = l.Substring(0, corte);
+                if (l.Length > 60) l = l.Substring(0, 60);
+                if (puestos > 0) sb.Append(" <- ");
+                sb.Append(l);
+                puestos++;
+            }
+            return puestos > 0 ? sb.ToString() : "sin pila";
         }
 
         internal static void AnotarUnaCaida(Exception e, string donde)
@@ -238,6 +264,15 @@ namespace Visor
         // ---------- volver a levantarse ----------
         // El vigia espera al proceso principal y lo relanza si se callo sin cerrar limpio. Tope de
         // tres relanzamientos en media hora: si falla el arranque, no se puede quedar en bucle.
+        // El vigia no relanza de golpe: 10 s, 30 s y 60 s. El 24 dic, con un fallo al arrancar,
+        // hizo cuatro arranques en 90 s y cada uno fue otra caida.
+        internal static int EsperaAntesDeRelanzar(int relanzamientosRecientes)
+        {
+            if (relanzamientosRecientes <= 0) return 10;
+            if (relanzamientosRecientes == 1) return 30;
+            return 60;
+        }
+
         internal static bool DebeRelanzar(bool cierreLimpio, int relanzamientosRecientes)
         {
             return !cierreLimpio && relanzamientosRecientes < 3;
@@ -323,9 +358,11 @@ namespace Visor
                         + ", relanzamientos en la ultima media hora=" + recientes + ")");
                     return 0;
                 }
+                int espera = EsperaAntesDeRelanzar(recientes);
+                AnotarEnElArchivoDeCaidas("vigia: el proceso " + pid + " se callo sin cerrar limpio; lo relanzo en "
+                    + espera + " s (van " + (recientes + 1) + " en la ultima media hora)");
+                Thread.Sleep(espera * 1000);
                 AnotarRelanzamiento();
-                AnotarEnElArchivoDeCaidas("vigia: el proceso " + pid + " se callo sin cerrar limpio; lo relanzo (van "
-                    + (recientes + 1) + " en la ultima media hora)");
                 System.Diagnostics.Process nueva = new System.Diagnostics.Process();
                 nueva.StartInfo.FileName = Application.ExecutablePath;
                 nueva.StartInfo.UseShellExecute = false;
@@ -8859,13 +8896,19 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             string linea = LineaDeCaida(e, "proceso");
             sb.AppendLine("     " + (linea.Length > 180 ? linea.Substring(0, 180) : linea));
             bool okTipo = linea.IndexOf("CAIDA (proceso)") == 0 && linea.IndexOf("InvalidOperationException") > 0
-                && linea.IndexOf("prueba de caida") > 0 && linea.IndexOf("pila=") > 0;
-            sb.AppendLine((okTipo ? "ok   " : "FALLO") + "  la linea de la caida lleva donde, el tipo, el mensaje y la pila");
+                && linea.IndexOf("prueba de caida") > 0;
+            sb.AppendLine((okTipo ? "ok   " : "FALLO") + "  la linea de la caida lleva donde, el tipo y el mensaje");
             if (!okTipo) fallos++;
-            // El portal corta a 200 caracteres: el tipo y el mensaje tienen que ir al principio.
-            bool okPrincipio = linea.Length > 60 && linea.Substring(0, 120).IndexOf("InvalidOperationException") > 0;
-            sb.AppendLine((okPrincipio ? "ok   " : "FALLO") + "  el tipo y el mensaje van en los primeros 120 caracteres (el portal corta a 200)");
-            if (!okPrincipio) fallos++;
+            // El portal corta a 200 caracteres: el METODO exacto tiene que ir al principio.
+            string cabeza = linea.Length > 160 ? linea.Substring(0, 160) : linea;
+            bool okMarco = cabeza.IndexOf("PruebaDeCaidas") > 0;
+            sb.AppendLine((okMarco ? "ok   " : "FALLO") + "  el metodo donde cayo sale en los primeros 160 caracteres: " + cabeza);
+            if (!okMarco) fallos++;
+            // El vigia espera antes de relanzar: 10, 30 y 60 s.
+            bool okEspera = EsperaAntesDeRelanzar(0) == 10 && EsperaAntesDeRelanzar(1) == 30
+                && EsperaAntesDeRelanzar(2) == 60 && EsperaAntesDeRelanzar(9) == 60;
+            sb.AppendLine((okEspera ? "ok   " : "FALLO") + "  el vigia espera 10, 30 y 60 s antes de relanzar");
+            if (!okEspera) fallos++;
             bool okRelanzar = DebeRelanzar(false, 0) && DebeRelanzar(false, 2) && !DebeRelanzar(false, 3)
                 && !DebeRelanzar(true, 0) && !DebeRelanzar(true, 2);
             sb.AppendLine((okRelanzar ? "ok   " : "FALLO") + "  relanza si no cerro limpio, hasta tres veces; con cierre limpio nunca");

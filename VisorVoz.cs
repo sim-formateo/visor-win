@@ -597,7 +597,12 @@ namespace Visor
                         AnotarRemoto(linea);
                         EscribirVoz(linea);
                     }
-                    catch { }
+                    catch (Exception e)
+                    {
+                        // Si el diagnostico falla, se dice: tragarselo dejaba la linea sin salir y
+                        // sin decir por que, que es peor que no tenerla.
+                        try { AnotarRemoto("VOZ entrada: no pude leerla: " + e.GetType().Name + ": " + Corto(e.Message)); } catch { }
+                    }
                 });
                 h.IsBackground = true;
                 h.Start();

@@ -912,6 +912,27 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de caidas fallo (codigo $($p.ExitCode))" }
 
+      # Arrancar el programa de verdad y ver si se cae: si se cae, caidas.txt trae el marco
+      # completo (sin el corte de 200 caracteres del portal). No bloquea: depende del runner.
+      - name: Arrancar el programa y ver si se cae (marco completo en caidas.txt)
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $caidas = Join-Path $env:LOCALAPPDATA 'Visor\caidas.txt'
+          if (Test-Path $caidas) { Remove-Item $caidas -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -PassThru
+          Start-Sleep -Seconds 25
+          $vivo = -not $p.HasExited
+          if ($vivo) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          if (Test-Path $caidas) {
+            "### Caidas al arrancar" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content $caidas | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content $caidas
+            throw "el programa se cayo al arrancar: el marco esta en caidas.txt"
+          }
+          "no se cayo al arrancar en el runner (siguio vivo=$vivo a los 25 s)"
+
       # Los resultados de las pruebas quedan como artefacto: asi, cuando una se pone roja, se
       # puede leer QUE comprobacion fallo. Primero se juntan (unas van a %TEMP% y otras a
       # %LOCALAPPDATA%\Visor) y luego se sube la carpeta.
