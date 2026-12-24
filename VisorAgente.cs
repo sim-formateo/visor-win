@@ -254,17 +254,25 @@ namespace Visor
             try
             {
                 string ruta = Path.Combine(CarpetaDeDatos(), "caidas.txt");
-                if (!File.Exists(ruta)) return "no hay caidas.txt";
-                int puerto = PuertoDelPortal(CarpetaDeDatos());
-                if (puerto <= 0) return "sin portal local (no hay puerto)";
-                RegistrarLaMaquina(puerto);
-                bool porPartes = false;
-                string nombre = "caidas-" + Environment.MachineName + ".txt";
-                resultado = SubirUnArchivo(ruta, nombre, puerto, out porPartes);
-                AnotarEnElArchivoDeCaidas("caidas.txt al portal: " + resultado);
-                try { AnotarRemoto("CAIDA: caidas.txt al portal: " + resultado); } catch { }
+                if (!File.Exists(ruta)) resultado = "no hay caidas.txt";
+                else
+                {
+                    int puerto = PuertoDelPortal(CarpetaDeDatos());
+                    if (puerto <= 0) resultado = "sin portal local (no hay puerto)";
+                    else
+                    {
+                        RegistrarLaMaquina(puerto);
+                        bool porPartes = false;
+                        string nombre = "caidas-" + Environment.MachineName + ".txt";
+                        resultado = SubirUnArchivo(ruta, nombre, puerto, out porPartes);
+                    }
+                }
             }
             catch (Exception e) { resultado = "fallo: " + e.Message; }
+            // Se deja rastro SIEMPRE, tambien cuando no se pudo: en una caida, saber que se
+            // intento y por que no salio es la mitad del dato.
+            AnotarEnElArchivoDeCaidas("caidas.txt al portal: " + resultado);
+            try { AnotarRemoto("CAIDA: caidas.txt al portal: " + resultado); } catch { }
             return resultado;
         }
 
@@ -8958,8 +8966,10 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try
             {
                 string subida = SubirElArchivoDeCaidas();
-                bool okSubida = subida != null && subida.Length > 0
-                    && (subida.IndexOf("portal") >= 0 || subida.IndexOf("no hay") >= 0 || subida.IndexOf("200") >= 0);
+                string archivoCaidas = "";
+                try { archivoCaidas = File.ReadAllText(Path.Combine(CarpetaDeDatos(), "caidas.txt")); } catch { }
+                bool okSubida = subida != null && subida.Length > 0 && subida != "no lo intente"
+                    && archivoCaidas.IndexOf("caidas.txt al portal") >= 0;
                 sb.AppendLine((okSubida ? "ok   " : "FALLO") + "  la subida de caidas.txt al portal no revienta y dice que paso: " + subida);
                 if (!okSubida) fallos++;
             }
