@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.28")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.28")]
+[assembly: System.Reflection.AssemblyVersion("2.9.29")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.29")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -8570,13 +8570,24 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine((ok[i] ? "ok   " : "FALLO") + "  una frase que no vale se tira diciendo por que (" + esperado[i] + ")");
                 if (!ok[i]) fallos++;
             }
-            string linea = ResumenDeVoz();
-            sb.AppendLine("     " + linea);
-            bool okResumen = linea.Contains("audio 30 s:") && linea.Contains("trozos=") && linea.Contains("pico=")
-                && linea.Contains("ultimo hace") && linea.Contains("micro=") && linea.Contains("cola=")
-                && linea.Contains("ultima tirada:") && linea.Contains("transcripcionEnCurso=");
-            sb.AppendLine((okResumen ? "ok   " : "FALLO") + "  el resumen de 30 s dice cuanto audio llego, de cuando, si el micro sigue abierto y cual fue la ultima tirada");
+            string l1 = ResumenDeVoz();
+            string l2 = ResumenDeAudio();
+            string l3 = ResumenDeLaUltimaTirada();
+            ReiniciarLaVentanaDeVoz();
+            sb.AppendLine("     " + l1);
+            sb.AppendLine("     " + l2);
+            sb.AppendLine("     " + l3);
+            bool okResumen = l1.Contains("frases=") && l1.Contains("transcripcionEnCurso=")
+                && l2.Contains("trozos=") && l2.Contains("pico=") && l2.Contains("ultimo hace")
+                && l2.Contains("micro=") && l2.Contains("cola=")
+                && l3.Contains("ultima tirada:");
+            sb.AppendLine((okResumen ? "ok   " : "FALLO") + "  los tres renglones dicen cuantas frases, cuanto audio llego, de cuando, si el micro sigue abierto y cual fue la ultima tirada");
             if (!okResumen) fallos++;
+            // El portal corta cada linea a 200 caracteres: si un renglon no cabe, se pierde la
+            // cola, que es justo lo que decide entre "micro cerrado" y "casi silencio".
+            bool okLargo = l1.Length <= 200 && l2.Length <= 200 && l3.Length <= 200;
+            sb.AppendLine((okLargo ? "ok   " : "FALLO") + "  cada renglon cabe en los 200 caracteres del portal (" + l1.Length + ", " + l2.Length + ", " + l3.Length + ")");
+            if (!okLargo) fallos++;
             sb.AppendLine("PRUEBA RESUMEN VOZ " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-resumen-voz.txt"), sb.ToString()); } catch { }

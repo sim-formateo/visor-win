@@ -848,6 +848,9 @@ namespace Visor
                 AnotarConsola(linea);
                 AnotarRemoto(linea);
                 EscribirVoz(linea);
+                // El diagnostico de la entrada se decia solo en el arranque de SAPI, y en su
+                // maquina el motor que arranca es whisper: por eso no salia la linea.
+                AnotarDiagnosticoDeEntrada();
                 try { AvisoPoner(EstadoDeEscucha()); } catch { }
                 return true;
             }
@@ -890,6 +893,9 @@ namespace Visor
                     {
                         ultimoResumen = DateTime.Now;
                         AnotarRemoto(ResumenDeVoz());
+                        AnotarRemoto(ResumenDeAudio());
+                        AnotarRemoto(ResumenDeLaUltimaTirada());
+                        ReiniciarLaVentanaDeVoz();
                     }
                     byte[] trozo = SacarAudio(250);
                     if (trozo == null || trozo.Length == 0)
@@ -1039,24 +1045,41 @@ namespace Visor
         internal static string ResumenDeVoz()
         {
             double prom = frasesCortadas > 0 ? picoSuma / frasesCortadas : 0;
-            string linea = "VOZ resumen 30 s: frases=" + frasesCortadas + " transcritas=" + frasesTranscritas
+            return "VOZ resumen 30 s: frases=" + frasesCortadas + " transcritas=" + frasesTranscritas
                 + " tiradas=" + frasesTiradas + " pico min/prom/max="
                 + (frasesCortadas > 0 ? picoMin.ToString("0.00") + "/" + prom.ToString("0.00") + "/" + picoMax.ToString("0.00") : "-")
                 + " escucha=" + (EscuchaLibre ? "libre" : (EscuchaSiempre ? "palabra" : "apagada"))
                 + " transcripcionEnCurso=" + (transcripcionEnCurso != 0
-                    ? ("si, hace " + (int)Math.Max(0, (DateTime.Now - transcripcionDesde).TotalSeconds) + " s") : "no")
-                + " | audio 30 s: trozos=" + trozosVentana + " (" + (bytesVentana / 1024) + " KB)"
+                    ? ("si, hace " + (int)Math.Max(0, (DateTime.Now - transcripcionDesde).TotalSeconds) + " s") : "no");
+        }
+
+        // El audio de la ventana, aparte y corto: el portal corta cada linea a 200 caracteres y
+        // en un solo renglon se perdia justo la cola (micro y cola de audio), que es lo que
+        // decide entre "el micro se cerro" y "llega casi silencio".
+        internal static string ResumenDeAudio()
+        {
+            return "VOZ audio 30 s: trozos=" + trozosVentana + " (" + (bytesVentana / 1024) + " KB)"
                 + " pico=" + picoVentana.ToString("0.00")
                 + " ultimo hace " + (int)Math.Max(0, (DateTime.Now - ultimoTrozo).TotalSeconds) + " s"
                 + " micro=" + (hMicro != IntPtr.Zero ? "abierto" : "cerrado")
-                + " cola=" + ColaDeAudio()
-                + " | ultima tirada: " + (ultimaTirada.Length > 0
-                    ? (ultimaTirada + " (hace " + (int)Math.Max(0, (DateTime.Now - ultimaTiradaCuando).TotalSeconds) + " s)") : "ninguna");
+                + " cola=" + ColaDeAudio();
+        }
+
+        internal static string ResumenDeLaUltimaTirada()
+        {
+            return "VOZ ultima tirada: " + (ultimaTirada.Length > 0
+                ? (ultimaTirada + " (hace " + (int)Math.Max(0, (DateTime.Now - ultimaTiradaCuando).TotalSeconds) + " s)")
+                : "ninguna");
+        }
+
+        // Se reinicia la ventana una vez, despues de armar los tres renglones. La ultima tirada
+        // NO se borra: dice cuanto hace de la ultima, y eso sirve entre ventanas.
+        internal static void ReiniciarLaVentanaDeVoz()
+        {
             frasesCortadas = 0; frasesTiradas = 0; frasesTranscritas = 0;
             picoMin = 9; picoMax = 0; picoSuma = 0;
             trozosVentana = 0; bytesVentana = 0; picoVentana = 0;
             tiradaAnotada = false;
-            return linea;
         }
 
         // Cuantas subidas y bajadas de nivel tiene el audio: la voz tiene silabas (varios

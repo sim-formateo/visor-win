@@ -862,6 +862,10 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
+          # El diagnostico tiene que salir por los DOS caminos de arranque (SAPI y whisper): en
+          # su maquina arranca whisper y por eso no salia la linea.
+          if (-not (Select-String -Path VisorWhisper.cs -Pattern 'AnotarDiagnosticoDeEntrada\(\);' -Quiet)) { throw "el arranque de whisper no dice el diagnostico de la entrada" }
+          if (-not (Select-String -Path VisorVoz.cs -Pattern 'AnotarDiagnosticoDeEntrada\(\);' -Quiet)) { throw "el arranque de sapi no dice el diagnostico de la entrada" }
           $f = Join-Path $env:TEMP 'prueba-voz-entrada.txt'
           if (Test-Path $f) { Remove-Item $f -Force }
           $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-voz-entrada' -PassThru -Wait -NoNewWindow
