@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.22")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.22")]
+[assembly: System.Reflection.AssemblyVersion("2.9.25")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.25")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -199,6 +199,7 @@ namespace Visor
             bool pruebaTarea = false;
             bool pruebaBotones = false;
             bool pruebaSubir = false;
+            bool pruebaArrastre = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
@@ -275,6 +276,7 @@ namespace Visor
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
                     if (args[i] == "--prueba-tarea") { pruebaTarea = true; }
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
+                    if (args[i] == "--prueba-arrastre") { pruebaArrastre = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
@@ -371,6 +373,7 @@ namespace Visor
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
                 if (pruebaTarea) { Environment.Exit(PruebaDeLaTareaDelPortal()); return; }
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
+                if (pruebaArrastre) { Environment.Exit(PruebaDeArrastre()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
@@ -8163,6 +8166,13 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // luego los "mover" normales y al final "soltar". Antes se intentaba un arrastre de
         // longitud cero y salia en FALLO. Ahora se aprieta y se queda apretado hasta el soltar.
         internal static bool arrastrando = false;
+
+        // Si hay que soltar el boton sin que haya llegado el "soltar". Solo por perdida de
+        // sesion: con la sesion viva el boton se queda apretado aunque el portal tarde.
+        internal static bool HayQueSoltarElBoton(bool botonApretado, bool sesionViva)
+        {
+            return botonApretado && !sesionViva;
+        }
         static long ultimoEventoVivo = 0;
         static long ultimoAvisoMovimiento = 0;
         static long ultimoResumenMovimiento = 0;
@@ -8495,6 +8505,35 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine("PRUEBA BOTONES " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-botones.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // El arrastre: el boton no se suelta por tiempo. Se prueba la decision, que es la que
+        // estaba mal (a los 5 s sin noticias se soltaba y cortaba el arrastre).
+        internal static int PruebaDeArrastre()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            bool okVivo = !HayQueSoltarElBoton(true, true);
+            sb.AppendLine((okVivo ? "ok   " : "FALLO") + "  con el boton apretado y la sesion viva NO se suelta por tiempo (un arrastre puede durar minutos)");
+            if (!okVivo) fallos++;
+            bool okFin = HayQueSoltarElBoton(true, false);
+            sb.AppendLine((okFin ? "ok   " : "FALLO") + "  si se acaba la sesion con el boton apretado, si se suelta");
+            if (!okFin) fallos++;
+            bool okNada = !HayQueSoltarElBoton(false, false) && !HayQueSoltarElBoton(false, true);
+            sb.AppendLine((okNada ? "ok   " : "FALLO") + "  sin boton apretado no se suelta nada");
+            if (!okNada) fallos++;
+            uint[] mSol = MascarasDeBoton("soltar");
+            bool okSoltar = mSol.Length == 1 && MascaraVncDeBandera(mSol[0], 1) == 0;
+            sb.AppendLine((okSoltar ? "ok   " : "FALLO") + "  el evento soltar del portal suelta el boton izquierdo (mascara 0)");
+            if (!okSoltar) fallos++;
+            uint[] mArr = MascarasDeBoton("arrastrar");
+            bool okAprieta = mArr.Length == 1 && MascaraVncDeBandera(mArr[0], 0) == 1;
+            sb.AppendLine((okAprieta ? "ok   " : "FALLO") + "  arrastrar aprieta el izquierdo y lo deja apretado");
+            if (!okAprieta) fallos++;
+            sb.AppendLine("PRUEBA ARRASTRE " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-arrastre.txt"), sb.ToString()); } catch { }
             return fallos == 0 ? 0 : 1;
         }
 
@@ -9300,15 +9339,11 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                         Anotar("vivo: el portal no acepta el camino rapido; sigo con el de antes");
                     }
                 }
-                // Un arrastre no puede quedarse con el boton apretado si el soltar no llega:
-                // se suelta a los 5 s y se dice en el registro.
-                if (arrastrando && (Environment.TickCount - ultimoEventoVivo) > 5000)
-                {
-                    int rLib = Boton(0x0004, 0);
-                    arrastrando = false;
-                    AnotarConsola("vivo: el arrastre llevaba 5 s sin noticias; solte el boton (codigo " + rLib + ")");
-                    AnotarRemoto("vivo evento arrastrar sin soltar: solte el boton a los 5 s, codigo=" + rLib);
-                }
+                // Aqui estaba el soltar a los 5 s sin noticias. Se quito: un arrastre de verdad
+                // puede tardar minutos y el portal puede pasar segundos sin mandar nada, asi que
+                // cortaba arrastres buenos (24 dic 11:16, dos seguidos). Mientras la sesion viva
+                // el boton se queda apretado y solo lo suelta el evento "soltar"; al cerrarse la
+                // sesion se suelta abajo, al salir del bucle, y se dice en el registro.
                 // Ajuste del cuadro siguiente con lo que acaba de tardar este.
                 long dt = Environment.TickCount - tCuadro;
                 sumaMs += dt; sumaBytes += jpg.Length; medidos++;
@@ -9324,6 +9359,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 }
                 int espera = (int)(objetivoMs - dt);
                 if (espera > 0) Thread.Sleep(espera);
+            }
+            // Se acabo la sesion (se cerro la sala, la paro el portal o se acabo el tiempo). Si
+            // el boton quedo apretado, se suelta aqui: dejarlo apretado al cerrar dejaria el raton
+            // de la maquina con el boton pegado.
+            if (HayQueSoltarElBoton(arrastrando, false))
+            {
+                int rFin = Boton(MascarasDeBoton("soltar")[0], 0);
+                arrastrando = false;
+                AnotarConsola("vivo: se acabo la sesion con el boton apretado; lo solte (codigo " + rFin + ")");
+                AnotarRemoto("vivo: se acabo la sesion con el boton apretado; lo solte, codigo=" + rFin);
             }
             parar = true;
             Anotar("vivo: " + (rapido ? "camino rapido" : "camino de antes") + "; " + subidas + " subidas, "
