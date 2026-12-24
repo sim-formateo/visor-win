@@ -182,8 +182,12 @@ namespace Visor
             }
         }
 
-        // Reintentos del arranque de la voz: hasta 5, cada 20 segundos. Si el microfono aparece
-        // despues de entrar (lo normal en una sesion remota o recien iniciada), la voz entra sola.
+        // Reintentos del arranque de la voz. Antes eran 5 cada 20 s (80 s en total) y despues se
+        // rendia: si el microfono no estaba listo en ese minuto (sesion remota, auricular que se
+        // conecta despues, Windows que tarda en montar el dispositivo), el Visor se quedaba sin
+        // microfono TODA la sesion. Ahora se reintenta de verdad: cada 15 s el primer minuto,
+        // luego cada minuto, luego cada 5, y despues cada 15 minutos sin limite dentro de la
+        // sesion. La primera vez queda escrito; los intentos siguientes solo cuando cambian algo.
         static int reintentosVozActivo = 0;
 
         static void ReintentarVoz(string motivo)
@@ -194,23 +198,52 @@ namespace Visor
             {
                 try
                 {
-                for (int intento = 1; intento <= 5; intento++)
-                {
-                    Thread.Sleep(20000);
-                    try
+                    string ultimoFallo = motivo;
+                    int intento = 0;
+                    while (true)
                     {
-                        AnotarConsola("VOZ reintento " + intento + " de 5 (el anterior: " + motivo + ")");
-                        IniciarVoz();
-                        if (VozActiva) { AnotarConsola("VOZ arranco en el reintento " + intento); return; }
+                        int espera = EsperaDeReintentoVoz(intento);
+                        Thread.Sleep(espera * 1000);
+                        intento++;
+                        try
+                        {
+                            if (intento <= 10 || intento % 8 == 0)
+                                AnotarConsola("VOZ reintento " + intento + " (espera " + espera + " s; el anterior: " + ultimoFallo + ")");
+                            IniciarVoz();
+                            if (VozActiva)
+                            {
+                                AnotarConsola("VOZ arranco en el reintento " + intento);
+                                try { AnotarRemoto("VOZ arranco en el reintento " + intento + " (antes: " + ultimoFallo + ")"); } catch { }
+                                return;
+                            }
+                            ultimoFallo = VozMotivo.Length > 0 ? VozMotivo : "no arranco";
+                        }
+                        catch (Exception e)
+                        {
+                            ultimoFallo = Corto(e.Message);
+                            if (intento <= 10 || intento % 8 == 0) AnotarConsola("VOZ reintento " + intento + " fallo: " + ultimoFallo);
+                        }
+                        // Ya no se rinde: si el microfono aparece una hora despues, la voz entra.
+                        if (intento == 10)
+                        {
+                            try { AnotarRemoto("VOZ: sigue sin microfono tras 10 intentos (" + ultimoFallo + "); sigo reintentando cada 15 min"); } catch { }
+                        }
                     }
-                    catch (Exception e) { AnotarConsola("VOZ reintento " + intento + " fallo: " + Corto(e.Message)); }
-                }
-                AnotarConsola("VOZ: no arranco despues de 5 reintentos; queda SAPI sin microfono");
                 }
                 finally { reintentosVozActivo = 0; }
             });
             h.IsBackground = true;
             h.Start();
+        }
+
+        // Cuanto esperar antes del reintento numero "intento" (0 = el primero). Puro y con
+        // prueba: 15 s tres veces, luego 30, 60 tres veces, 300 dos y de ahi 900 (15 minutos)
+        // para siempre. Antes eran 5 x 20 s y se rendia.
+        internal static int EsperaDeReintentoVoz(int intento)
+        {
+            int[] esperas = new int[] { 15, 15, 15, 30, 60, 60, 60, 300, 300, 900 };
+            if (intento < 0) intento = 0;
+            return esperas[Math.Min(intento, esperas.Length - 1)];
         }
 
         // Elige el motor de voz: primero uno en espanol; si solo hay de otro idioma se
@@ -1421,6 +1454,14 @@ namespace Visor
             StringBuilder sb = new StringBuilder();
             int fallos = 0;
             sb.AppendLine("PRUEBA VOZ " + DateTime.Now.ToString("s"));
+            // La cadencia de reintentos del microfono: antes se rendia a los 80 s y la sesion
+            // entera se quedaba sin voz. Ahora empieza rapido y sigue espaciandose, sin rendirse.
+            bool okEsperas = EsperaDeReintentoVoz(0) == 15 && EsperaDeReintentoVoz(2) == 15
+                && EsperaDeReintentoVoz(4) == 60 && EsperaDeReintentoVoz(9) == 900
+                && EsperaDeReintentoVoz(50) == 900 && EsperaDeReintentoVoz(-3) == 15;
+            sb.AppendLine((okEsperas ? "ok   " : "FALLO") + "  el microfono se reintenta sin rendirse: 15 s al principio y luego cada 15 min ("
+                + EsperaDeReintentoVoz(0) + ", " + EsperaDeReintentoVoz(4) + ", " + EsperaDeReintentoVoz(9) + ", " + EsperaDeReintentoVoz(50) + " s)");
+            if (!okEsperas) fallos++;
             // Como venia el modo escucha de fabrica, antes de que la prueba lo toque.
             bool escuchaDeFabrica = EscuchaSiempre;
             try

@@ -771,6 +771,50 @@ namespace Visor
             return m;
         }
 
+        // Si el microfono no se pudo abrir para whisper, se prueba otra vez cada 2 minutos
+        // durante media hora: el dispositivo puede aparecer despues (auricular conectado
+        // luego, sesion remota que monta el audio tarde). Antes se quedaba en SAPI para
+        // siempre con un solo aviso.
+        static int reintentoWhisperActivo = 0;
+
+        internal static void ReintentarWhisperMasTarde()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref reintentoWhisperActivo, 1, 0) != 0) return;
+            Thread h = new Thread(delegate()
+            {
+                try
+                {
+                    for (int i = 1; i <= 15; i++)
+                    {
+                        Thread.Sleep(120000);
+                        try
+                        {
+                            if (motorActual == "whisper" && hMicro != IntPtr.Zero) return;
+                            if (!WhisperListo()) return;
+                            string err;
+                            if (AbrirMicroContinuo(out err))
+                            {
+                                motorActual = "whisper";
+                                VozActiva = true;
+                                VozMotivo = "";
+                                AnotarConsola("whisper: el microfono abrio en el reintento " + i);
+                                try { AnotarRemoto("whisper: el microfono abrio en el reintento " + i + "; la voz pasa a whisper"); } catch { }
+                                try { Thread nivel = new Thread(VigilarNivel); nivel.IsBackground = true; nivel.Start(); } catch { }
+                                Thread hilo = new Thread(BucleEscuchaLocal);
+                                hilo.IsBackground = true;
+                                hilo.Start();
+                                return;
+                            }
+                        }
+                        catch (Exception e) { AnotarConsola("whisper: reintento " + i + " fallo: " + Corto(e.Message)); }
+                    }
+                }
+                finally { reintentoWhisperActivo = 0; }
+            });
+            h.IsBackground = true;
+            h.Start();
+        }
+
         // Enciende whisper sin reiniciar el programa: lo usa la descarga cuando termina.
         internal static bool ActivarWhisper()
         {
@@ -781,8 +825,9 @@ namespace Visor
                 string errorMicro;
                 if (!AbrirMicroContinuo(out errorMicro))
                 {
-                    AnotarConsola("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi");
-                    AnotarRemoto("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi");
+                    AnotarConsola("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi y lo reintento despues");
+                    AnotarRemoto("whisper: no pude abrir el microfono (" + errorMicro + "); sigo con sapi y lo reintento despues");
+                    ReintentarWhisperMasTarde();
                     return false;
                 }
                 motorActual = "whisper";
