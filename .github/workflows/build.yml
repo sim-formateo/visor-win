@@ -881,6 +881,20 @@ jobs:
           "### Resumen de voz" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba del resumen de voz fallo (codigo $($p.ExitCode))" }
+      - name: Probar que el arrastre no se suelta por tiempo
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          # Si alguien vuelve a poner el soltar por tiempo, esto se pone rojo aunque la prueba
+          # del programa siga verde: el defecto fue justo ese, cortar el arrastre a los 5 s.
+          if (Select-String -Path VisorAgente.cs -Pattern 'sin noticias; solte el boton' -Quiet) { throw "volvio el soltar del arrastre por tiempo" }
+          $f = Join-Path $env:TEMP 'prueba-arrastre.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-arrastre' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-arrastre.txt" }
+          "### Arrastre" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del arrastre fallo (codigo $($p.ExitCode))" }
 
       # Los resultados de las pruebas quedan como artefacto: asi, cuando una se pone roja, se
       # puede leer QUE comprobacion fallo. Primero se juntan (unas van a %TEMP% y otras a
@@ -1102,6 +1116,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC fallo con codigo $LASTEXITCODE" }
           Get-ChildItem dist
           if (!(Get-ChildItem "dist/VisorSetup-*.exe")) { throw "no se genero el instalador" }
+
+      - name: Decir el nombre, el tamano y el sha256 del instalador compilado
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem 'dist/VisorSetup-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw "no hay instalador que medir" }
+          $h = (Get-FileHash -Algorithm SHA256 -Path $exe.FullName).Hash.ToLower()
+          $linea = "instalador " + $exe.Name + " " + $exe.Length + " bytes sha256=" + $h
+          Write-Host $linea
+          # Como anotacion, para que el hash quede en la corrida y se pueda leer sin bajar el
+          # artefacto. Es el mismo hash que va despues en el cuerpo del release.
+          Write-Host ("::warning::" + $linea)
 
       - name: Como quedaba la tarea del agente antes y como queda ahora
         # En un Windows de verdad, no de memoria: se crean las dos versiones de la tarea
