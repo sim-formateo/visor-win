@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.30")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.30")]
+[assembly: System.Reflection.AssemblyVersion("2.9.31")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.31")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -158,8 +158,201 @@ namespace Visor
             return r.StartsWith("objetivo cumplido") ? 0 : 1;
         }
 
+        // ---------- no morir callado ----------
+        // Un manejador global: lo que se escape se escribe en la bitacora con su tipo, su mensaje
+        // y la primera linea de la pila ANTES de que el proceso caiga. El 24 dic el agente dejo de
+        // latir y de escribir en el mismo segundo, en plena vista en vivo, y no quedo una sola
+        // linea que dijera por que: eso es lo que esto arregla.
+        internal static void EngancharElAvisoDeCaidas()
+        {
+            try
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+                {
+                    AnotarUnaCaida(e.Exception, "hilo de la ventana");
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+                {
+                    AnotarUnaCaida(e.ExceptionObject as Exception, "proceso");
+                };
+            }
+            catch { }
+        }
+
+        // La linea de la caida, aparte para poder probarla sin provocar una caida de verdad.
+        // El tipo y el mensaje van primero: el portal corta la linea a 200 caracteres y lo que
+        // hay que leer es el principio.
+        internal static string LineaDeCaida(Exception e, string donde)
+        {
+            string tipo = "?", mensaje = "", pila = "";
+            try { tipo = e == null ? "?" : e.GetType().FullName; } catch { }
+            try { mensaje = e == null ? "" : e.Message; } catch { }
+            try { pila = e == null ? "" : e.StackTrace; } catch { }
+            string hilo = "sin nombre";
+            try { hilo = Thread.CurrentThread.Name; } catch { }
+            if (hilo == null || hilo.Length == 0) hilo = "sin nombre";
+            if (pila == null) pila = "";
+            pila = pila.Replace("\r", "").Replace("\n", " | ");
+            return "CAIDA (" + donde + "): " + tipo + ": " + mensaje + " ver=" + Version + " hilo=" + hilo
+                + (pila.Length > 0 ? (" pila=" + pila) : "");
+        }
+
+        internal static void AnotarUnaCaida(Exception e, string donde)
+        {
+            AnotarUnaCaida(e, donde, true);
+        }
+
+        internal static void AnotarUnaCaida(Exception e, string donde, bool avisarAlPortal)
+        {
+            string linea = LineaDeCaida(e, donde);
+            AnotarEnElArchivoDeCaidas(linea);
+            try { AnotarConsola(linea); } catch { }
+            if (avisarAlPortal)
+            {
+                try { AnotarRemoto(linea); } catch { }
+                // Que el hilo que sube la bitacora alcance a mandarla antes de que el proceso caiga.
+                try { Thread.Sleep(1500); } catch { }
+            }
+        }
+
+        internal static string CarpetaDeDatos()
+        {
+            string c = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Visor");
+            try { Directory.CreateDirectory(c); } catch { }
+            return c;
+        }
+
+        internal static void AnotarEnElArchivoDeCaidas(string linea)
+        {
+            try
+            {
+                string f = Path.Combine(CarpetaDeDatos(), "caidas.txt");
+                FileInfo fi = new FileInfo(f);
+                if (fi.Exists && fi.Length > 300000) File.Delete(f);
+                File.AppendAllText(f, DateTime.Now.ToString("s") + "  " + Enmascarar(linea) + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // ---------- volver a levantarse ----------
+        // El vigia espera al proceso principal y lo relanza si se callo sin cerrar limpio. Tope de
+        // tres relanzamientos en media hora: si falla el arranque, no se puede quedar en bucle.
+        internal static bool DebeRelanzar(bool cierreLimpio, int relanzamientosRecientes)
+        {
+            return !cierreLimpio && relanzamientosRecientes < 3;
+        }
+
+        internal static void EscribirElCierreLimpio()
+        {
+            try { File.WriteAllText(Path.Combine(CarpetaDeDatos(), "cierre-limpio.txt"), DateTime.Now.ToString("s")); } catch { }
+        }
+
+        internal static void LanzarElVigia(int pid)
+        {
+            try
+            {
+                System.Diagnostics.Process v = new System.Diagnostics.Process();
+                v.StartInfo.FileName = Application.ExecutablePath;
+                v.StartInfo.Arguments = "--vigia " + pid;
+                v.StartInfo.UseShellExecute = false;
+                v.StartInfo.CreateNoWindow = true;
+                v.Start();
+            }
+            catch { }
+        }
+
+        static int ContarRelanzamientosRecientes()
+        {
+            try
+            {
+                string f = Path.Combine(CarpetaDeDatos(), "relanzamientos.txt");
+                if (!File.Exists(f)) return 0;
+                string[] lineas = File.ReadAllLines(f);
+                int n = 0;
+                for (int i = 0; i < lineas.Length; i++)
+                {
+                    DateTime t;
+                    if (DateTime.TryParse((lineas[i] ?? "").Trim(), out t) && (DateTime.Now - t).TotalMinutes < 30) n++;
+                }
+                return n;
+            }
+            catch { return 0; }
+        }
+
+        static void AnotarRelanzamiento()
+        {
+            try
+            {
+                string f = Path.Combine(CarpetaDeDatos(), "relanzamientos.txt");
+                FileInfo fi = new FileInfo(f);
+                if (fi.Exists && fi.Length > 20000) File.Delete(f);
+                File.AppendAllText(f, DateTime.Now.ToString("s") + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        internal static int CorrerElVigia(int pid)
+        {
+            try
+            {
+                try
+                {
+                    using (System.Diagnostics.Process p = System.Diagnostics.Process.GetProcessById(pid))
+                    {
+                        p.WaitForExit();
+                    }
+                }
+                catch { }
+                bool limpio = false;
+                try
+                {
+                    string marca = Path.Combine(CarpetaDeDatos(), "cierre-limpio.txt");
+                    if (File.Exists(marca))
+                    {
+                        DateTime cuando;
+                        if (DateTime.TryParse(File.ReadAllText(marca).Trim(), out cuando)
+                            && (DateTime.Now - cuando).TotalSeconds < 180) limpio = true;
+                    }
+                }
+                catch { }
+                int recientes = ContarRelanzamientosRecientes();
+                if (!DebeRelanzar(limpio, recientes))
+                {
+                    AnotarEnElArchivoDeCaidas("vigia: no relanzo (cierre_limpio=" + (limpio ? "si" : "no")
+                        + ", relanzamientos en la ultima media hora=" + recientes + ")");
+                    return 0;
+                }
+                AnotarRelanzamiento();
+                AnotarEnElArchivoDeCaidas("vigia: el proceso " + pid + " se callo sin cerrar limpio; lo relanzo (van "
+                    + (recientes + 1) + " en la ultima media hora)");
+                System.Diagnostics.Process nueva = new System.Diagnostics.Process();
+                nueva.StartInfo.FileName = Application.ExecutablePath;
+                nueva.StartInfo.UseShellExecute = false;
+                nueva.Start();
+            }
+            catch (Exception e)
+            {
+                AnotarEnElArchivoDeCaidas("vigia: fallo: " + e.Message);
+            }
+            return 0;
+        }
+
         static void Main(string[] args)
         {
+            // El vigia es el mismo exe con --vigia <pid>: solo espera a que el proceso principal
+            // termine y lo relanza si no se cerro limpio. Va antes que todo lo demas, y nunca
+            // lanza otro vigia (sale aqui).
+            if (args.Length >= 2 && args[0] == "--vigia")
+            {
+                int pidVigia = 0;
+                int.TryParse(args[1], out pidVigia);
+                Environment.Exit(CorrerElVigia(pidVigia));
+                return;
+            }
+            // Cualquier excepcion que se escape queda escrita con su tipo y su pila antes de que
+            // el proceso caiga. Sin esto, una caida se ve igual que "se colgo".
+            EngancharElAvisoDeCaidas();
             bool selftest = false;
             bool limpiar = false;
             bool instalar = false;
@@ -201,6 +394,7 @@ namespace Visor
             bool pruebaSubir = false;
             bool pruebaVozEntrada = false;
             bool pruebaResumenVoz = false;
+            bool pruebaCaidas = false;
             bool pruebaArrastre = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
@@ -280,6 +474,7 @@ namespace Visor
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
                     if (args[i] == "--prueba-voz-entrada") { pruebaVozEntrada = true; }
                     if (args[i] == "--prueba-resumen-voz") { pruebaResumenVoz = true; }
+                    if (args[i] == "--prueba-caidas") { pruebaCaidas = true; }
                     if (args[i] == "--prueba-arrastre") { pruebaArrastre = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
@@ -379,6 +574,7 @@ namespace Visor
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
                 if (pruebaVozEntrada) { Environment.Exit(PruebaDeLaEntradaDeVoz()); return; }
                 if (pruebaResumenVoz) { Environment.Exit(PruebaDelResumenDeVoz()); return; }
+                if (pruebaCaidas) { Environment.Exit(PruebaDeCaidas()); return; }
                 if (pruebaArrastre) { Environment.Exit(PruebaDeArrastre()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
@@ -588,6 +784,12 @@ namespace Visor
                 catch { }
                 // La ventana del token ya no se ata al arranque: la pide la ventana cada vez
                 // que aparece, si no hay token válido (ver Ventana.OnShown).
+                Application.ApplicationExit += delegate { EscribirElCierreLimpio(); };
+                // En el CI no se lanza el vigia: los pasos que abren el programa de verdad lo
+                // cierran a la fuerza, y un vigia lo relanzaria en medio de la corrida.
+                if (Environment.GetEnvironmentVariable("CI") == null
+                    && Environment.GetEnvironmentVariable("VISOR_SIN_VIGIA") == null)
+                    LanzarElVigia(System.Diagnostics.Process.GetCurrentProcess().Id);
                 if (ArrancaEnBandeja()) Application.Run();
                 else Application.Run(W);
             }
@@ -728,6 +930,9 @@ namespace Visor
                         if (res == "listo_exe")
                         {
                             AnotarConsola("actualizacion automatica: " + detalle + ". Reemplazo el exe y reinicio.");
+                            // Cierre a proposito: que el vigia no lo tome por una caida y lo relance
+                            // justo mientras el instalador esta reemplazando el exe.
+                            EscribirElCierreLimpio();
                             Environment.Exit(0);
                         }
                         else if (res == "listo")
@@ -4249,6 +4454,8 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             try
             {
                 AnotarConsola("actualizacion: " + detalle + ". Pido permiso de administrador para instalar.");
+                // Igual que arriba: el instalador cierra el programa a proposito, no es una caida.
+                EscribirElCierreLimpio();
                 Estado("pidiendo permiso de administrador para instalar");
                 System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(instalador, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS");
                 psi.UseShellExecute = true;
@@ -8637,6 +8844,49 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine("PRUEBA ARRASTRE " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-arrastre.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Que una caida no se vea igual que "se colgo": la linea con el tipo, el mensaje y la
+        // pila, y la decision de relanzar con su tope.
+        internal static int PruebaDeCaidas()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            Exception e = null;
+            try { throw new InvalidOperationException("prueba de caida"); }
+            catch (Exception atrapada) { e = atrapada; }
+            string linea = LineaDeCaida(e, "proceso");
+            sb.AppendLine("     " + (linea.Length > 180 ? linea.Substring(0, 180) : linea));
+            bool okTipo = linea.IndexOf("CAIDA (proceso)") == 0 && linea.IndexOf("InvalidOperationException") > 0
+                && linea.IndexOf("prueba de caida") > 0 && linea.IndexOf("pila=") > 0;
+            sb.AppendLine((okTipo ? "ok   " : "FALLO") + "  la linea de la caida lleva donde, el tipo, el mensaje y la pila");
+            if (!okTipo) fallos++;
+            // El portal corta a 200 caracteres: el tipo y el mensaje tienen que ir al principio.
+            bool okPrincipio = linea.Length > 60 && linea.Substring(0, 120).IndexOf("InvalidOperationException") > 0;
+            sb.AppendLine((okPrincipio ? "ok   " : "FALLO") + "  el tipo y el mensaje van en los primeros 120 caracteres (el portal corta a 200)");
+            if (!okPrincipio) fallos++;
+            bool okRelanzar = DebeRelanzar(false, 0) && DebeRelanzar(false, 2) && !DebeRelanzar(false, 3)
+                && !DebeRelanzar(true, 0) && !DebeRelanzar(true, 2);
+            sb.AppendLine((okRelanzar ? "ok   " : "FALLO") + "  relanza si no cerro limpio, hasta tres veces; con cierre limpio nunca");
+            if (!okRelanzar) fallos++;
+            // Escribir la caida en el archivo no puede reventar, y la deja.
+            try
+            {
+                AnotarUnaCaida(e, "prueba", false);
+                string f = Path.Combine(CarpetaDeDatos(), "caidas.txt");
+                bool okArchivo = File.Exists(f) && File.ReadAllText(f).IndexOf("prueba de caida") >= 0;
+                sb.AppendLine((okArchivo ? "ok   " : "FALLO") + "  la caida queda escrita en caidas.txt de la carpeta del Visor");
+                if (!okArchivo) fallos++;
+            }
+            catch (Exception ef)
+            {
+                sb.AppendLine("FALLO  anotar la caida revento: " + ef.Message);
+                fallos++;
+            }
+            sb.AppendLine("PRUEBA CAIDAS " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-caidas.txt"), sb.ToString()); } catch { }
             return fallos == 0 ? 0 : 1;
         }
 
