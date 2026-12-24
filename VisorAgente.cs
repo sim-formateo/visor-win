@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.32")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.32")]
+[assembly: System.Reflection.AssemblyVersion("2.9.33")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.33")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -237,9 +237,35 @@ namespace Visor
             if (avisarAlPortal)
             {
                 try { AnotarRemoto(linea); } catch { }
+                // La pila COMPLETA al portal: la bitacora corta cada linea a 200 caracteres, asi
+                // que se sube caidas.txt por el mismo camino que la subida de archivos. Asi la
+                // caida se puede leer desde fuera sin depender del disco de la maquina.
+                try { SubirElArchivoDeCaidas(); } catch { }
                 // Que el hilo que sube la bitacora alcance a mandarla antes de que el proceso caiga.
                 try { Thread.Sleep(1500); } catch { }
             }
+        }
+
+        // Sube caidas.txt al portal (127.0.0.1, token de la maquina) para no depender del disco
+        // de la maquina ni del corte de 200 caracteres de la bitacora.
+        internal static string SubirElArchivoDeCaidas()
+        {
+            string resultado = "no lo intente";
+            try
+            {
+                string ruta = Path.Combine(CarpetaDeDatos(), "caidas.txt");
+                if (!File.Exists(ruta)) return "no hay caidas.txt";
+                int puerto = PuertoDelPortal(CarpetaDeDatos());
+                if (puerto <= 0) return "sin portal local (no hay puerto)";
+                RegistrarLaMaquina(puerto);
+                bool porPartes = false;
+                string nombre = "caidas-" + Environment.MachineName + ".txt";
+                resultado = SubirUnArchivo(ruta, nombre, puerto, out porPartes);
+                AnotarEnElArchivoDeCaidas("caidas.txt al portal: " + resultado);
+                try { AnotarRemoto("CAIDA: caidas.txt al portal: " + resultado); } catch { }
+            }
+            catch (Exception e) { resultado = "fallo: " + e.Message; }
+            return resultado;
         }
 
         internal static string CarpetaDeDatos()
@@ -8925,6 +8951,21 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             catch (Exception ef)
             {
                 sb.AppendLine("FALLO  anotar la caida revento: " + ef.Message);
+                fallos++;
+            }
+            // Y el intento de subir la pila completa al portal: aqui no hay portal, asi que lo que
+            // se prueba es que no reviente y que diga por que no pudo.
+            try
+            {
+                string subida = SubirElArchivoDeCaidas();
+                bool okSubida = subida != null && subida.Length > 0
+                    && (subida.IndexOf("portal") >= 0 || subida.IndexOf("no hay") >= 0 || subida.IndexOf("200") >= 0);
+                sb.AppendLine((okSubida ? "ok   " : "FALLO") + "  la subida de caidas.txt al portal no revienta y dice que paso: " + subida);
+                if (!okSubida) fallos++;
+            }
+            catch (Exception es)
+            {
+                sb.AppendLine("FALLO  subir caidas.txt revento: " + es.Message);
                 fallos++;
             }
             sb.AppendLine("PRUEBA CAIDAS " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
