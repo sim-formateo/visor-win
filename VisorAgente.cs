@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.26")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.26")]
+[assembly: System.Reflection.AssemblyVersion("2.9.27")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.27")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -200,6 +200,7 @@ namespace Visor
             bool pruebaBotones = false;
             bool pruebaSubir = false;
             bool pruebaVozEntrada = false;
+            bool pruebaResumenVoz = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
@@ -277,6 +278,7 @@ namespace Visor
                     if (args[i] == "--prueba-tarea") { pruebaTarea = true; }
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
                     if (args[i] == "--prueba-voz-entrada") { pruebaVozEntrada = true; }
+                    if (args[i] == "--prueba-resumen-voz") { pruebaResumenVoz = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
@@ -374,6 +376,7 @@ namespace Visor
                 if (pruebaTarea) { Environment.Exit(PruebaDeLaTareaDelPortal()); return; }
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
                 if (pruebaVozEntrada) { Environment.Exit(PruebaDeLaEntradaDeVoz()); return; }
+                if (pruebaResumenVoz) { Environment.Exit(PruebaDelResumenDeVoz()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
@@ -8532,6 +8535,41 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine("PRUEBA VOZ ENTRADA " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-voz-entrada.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // Por que una frase CON audio se tira sin transcribir, y que dice el resumen de 30 s del
+        // audio: las dos cosas que la bitacora no decia y mandaban a adivinar.
+        internal static int PruebaDelResumenDeVoz()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            string motivo = "";
+            bool conBoton = ValeTranscribirLaFrase(true, 0.01, 100, 0, out motivo);
+            sb.AppendLine((conBoton ? "ok   " : "FALLO") + "  con el boton apretado la frase siempre vale, aunque venga bajita");
+            if (!conBoton) fallos++;
+            string[] esperado = new string[] { "muy corta", "muy larga", "sin silabas", "pico" };
+            bool[] ok = new bool[4];
+            ok[0] = !ValeTranscribirLaFrase(false, 0.50, 300, 5, out motivo) && motivo.IndexOf("muy corta") >= 0;
+            ok[1] = !ValeTranscribirLaFrase(false, 0.50, 9000, 5, out motivo) && motivo.IndexOf("muy larga") >= 0;
+            ok[2] = !ValeTranscribirLaFrase(false, 0.50, 1200, 1, out motivo) && motivo.IndexOf("sin silabas") >= 0;
+            // Este es su caso: la frase llego con audio, pico 0.09 y sin el boton.
+            ok[3] = !ValeTranscribirLaFrase(false, 0.09, 1200, 5, out motivo) && motivo.IndexOf("pico 0.09") >= 0;
+            for (int i = 0; i < 4; i++)
+            {
+                sb.AppendLine((ok[i] ? "ok   " : "FALLO") + "  una frase que no vale se tira diciendo por que (" + esperado[i] + ")");
+                if (!ok[i]) fallos++;
+            }
+            string linea = ResumenDeVoz();
+            sb.AppendLine("     " + linea);
+            bool okResumen = linea.Contains("audio 30 s:") && linea.Contains("trozos=") && linea.Contains("pico=")
+                && linea.Contains("ultimo hace") && linea.Contains("micro=") && linea.Contains("cola=")
+                && linea.Contains("ultima tirada:") && linea.Contains("transcripcionEnCurso=");
+            sb.AppendLine((okResumen ? "ok   " : "FALLO") + "  el resumen de 30 s dice cuanto audio llego, de cuando, si el micro sigue abierto y cual fue la ultima tirada");
+            if (!okResumen) fallos++;
+            sb.AppendLine("PRUEBA RESUMEN VOZ " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-resumen-voz.txt"), sb.ToString()); } catch { }
             return fallos == 0 ? 0 : 1;
         }
 

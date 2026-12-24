@@ -870,6 +870,18 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de la entrada de voz fallo (codigo $($p.ExitCode))" }
 
+      - name: Probar el resumen de voz (que audio llego y por que se tiro una frase)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:TEMP 'prueba-resumen-voz.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-resumen-voz' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-resumen-voz.txt" }
+          "### Resumen de voz" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del resumen de voz fallo (codigo $($p.ExitCode))" }
+
       # Los resultados de las pruebas quedan como artefacto: asi, cuando una se pone roja, se
       # puede leer QUE comprobacion fallo. Primero se juntan (unas van a %TEMP% y otras a
       # %LOCALAPPDATA%\Visor) y luego se sube la carpeta.

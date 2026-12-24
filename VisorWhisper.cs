@@ -921,6 +921,10 @@ namespace Visor
                     double pico = PicoDe(trozo);
                     NivelVoz = pico;
                     ultimoNivel = DateTime.Now;
+                    trozosVentana++;
+                    bytesVentana += trozo.Length;
+                    if (pico > picoVentana) picoVentana = pico;
+                    ultimoTrozo = DateTime.Now;
                     bool atajo = Empujando(pttApretado, TeclasDelAtajoApretadas());
                     bool fuerte = EsVoz(pico) || atajo;
                     if (fuerte)
@@ -945,6 +949,15 @@ namespace Visor
                         hablando = false;
                         byte[] datos = frase.ToArray();
                         frase.SetLength(0);
+                        if (datos.Length <= 3200)
+                        {
+                            // Se corto una frase pero no llega ni a 200 ms de audio: no se manda y
+                            // se cuenta, que antes desaparecia sin dejar rastro.
+                            frasesTiradas++;
+                            ultimaTirada = "muy corta para mandarla (" + datos.Length + " bytes, "
+                                + (int)((DateTime.Now - inicio).TotalMilliseconds) + " ms)";
+                            ultimaTiradaCuando = DateTime.Now;
+                        }
                         if (datos.Length > 3200)
                         {
                             DateTime finFrase = DateTime.Now;
@@ -963,7 +976,21 @@ namespace Visor
                                 // propio hilo, con prioridad baja, y una sola a la vez.
                                 LanzarTranscripcion(datos, inicio, finFrase);
                             }
-                            else frasesTiradas++;
+                            else
+                            {
+                                frasesTiradas++;
+                                ultimaTirada = "pico " + picoFrase.ToString("0.00") + ", " + (int)duro + " ms, " + porQue;
+                                ultimaTiradaCuando = DateTime.Now;
+                                // La primera de cada ventana se dice al momento: es justo el dato que
+                                // faltaba para saber por que una frase CON audio no se transcribio.
+                                if (!tiradaAnotada)
+                                {
+                                    tiradaAnotada = true;
+                                    string l = "VOZ frase tirada sin transcribir: " + ultimaTirada;
+                                    AnotarConsola(l);
+                                    AnotarRemoto(l);
+                                }
+                            }
                         }
                     }
                 }
@@ -984,6 +1011,16 @@ namespace Visor
 
         // Contadores de la ventana de 30 s, para el resumen.
         static long frasesCortadas = 0, frasesTiradas = 0, frasesTranscritas = 0;
+        // Salud del audio de la ventana. Sin esto, "pico=-" se lee como "no hay nivel" cuando en
+        // realidad solo dice que no se corto ninguna frase: el microfono puede estar entregando
+        // audio bajito, o no estar entregando nada, y las dos cosas se veian igual.
+        static long trozosVentana = 0, bytesVentana = 0;
+        static double picoVentana = 0;
+        static DateTime ultimoTrozo = DateTime.Now;
+        static string ultimaTirada = "";
+        static DateTime ultimaTiradaCuando = DateTime.MinValue;
+        static bool tiradaAnotada = false;
+        static DateTime transcripcionDesde = DateTime.MinValue;
         static double picoMin = 9, picoMax = 0, picoSuma = 0;
 
         internal static void CuentaFrase(double pico, double durMs)
@@ -1006,9 +1043,19 @@ namespace Visor
                 + " tiradas=" + frasesTiradas + " pico min/prom/max="
                 + (frasesCortadas > 0 ? picoMin.ToString("0.00") + "/" + prom.ToString("0.00") + "/" + picoMax.ToString("0.00") : "-")
                 + " escucha=" + (EscuchaLibre ? "libre" : (EscuchaSiempre ? "palabra" : "apagada"))
-                + " transcripcionEnCurso=" + (transcripcionEnCurso != 0 ? "si" : "no");
+                + " transcripcionEnCurso=" + (transcripcionEnCurso != 0
+                    ? ("si, hace " + (int)Math.Max(0, (DateTime.Now - transcripcionDesde).TotalSeconds) + " s") : "no")
+                + " | audio 30 s: trozos=" + trozosVentana + " (" + (bytesVentana / 1024) + " KB)"
+                + " pico=" + picoVentana.ToString("0.00")
+                + " ultimo hace " + (int)Math.Max(0, (DateTime.Now - ultimoTrozo).TotalSeconds) + " s"
+                + " micro=" + (hMicro != IntPtr.Zero ? "abierto" : "cerrado")
+                + " cola=" + ColaDeAudio()
+                + " | ultima tirada: " + (ultimaTirada.Length > 0
+                    ? (ultimaTirada + " (hace " + (int)Math.Max(0, (DateTime.Now - ultimaTiradaCuando).TotalSeconds) + " s)") : "ninguna");
             frasesCortadas = 0; frasesTiradas = 0; frasesTranscritas = 0;
             picoMin = 9; picoMax = 0; picoSuma = 0;
+            trozosVentana = 0; bytesVentana = 0; picoVentana = 0;
+            tiradaAnotada = false;
             return linea;
         }
 
@@ -1100,6 +1147,7 @@ namespace Visor
                 AnotarRemoto("whisper: ya hay una transcripcion en curso, esta frase se tira (" + pcm.Length + " bytes)");
                 return;
             }
+            transcripcionDesde = DateTime.Now;
             Thread h = new Thread(delegate()
             {
                 try { TranscribirFraseLocal(pcm, capturaIni, capturaFin); }
