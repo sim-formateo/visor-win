@@ -858,6 +858,34 @@ jobs:
           if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "la prueba de botones fallo (codigo $($p.ExitCode))" }
 
+      - name: Probar la marca del cursor y la posicion que se manda al portal
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:TEMP 'prueba-cursor.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-cursor' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-cursor.txt" }
+          "### Cursor" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del cursor fallo (codigo $($p.ExitCode))" }
+
+      # Depende del escritorio del runner (mueve el raton de verdad): no bloquea hasta que salga
+      # verde dos veces seguidas. Deja el cuadro en prueba-cursor.jpg para poder mirarlo.
+      - name: Probar que la vista en vivo sigue al raton real y que el clic cae donde se ve
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:TEMP 'prueba-cursor-real.txt'
+          if (Test-Path $f) { Remove-Item $f -Force }
+          $p = Start-Process -FilePath .\VisorAgente.exe -ArgumentList '--prueba-cursor-real' -PassThru -Wait -NoNewWindow
+          if (Test-Path $f) { Get-Content $f } else { throw "no se escribio prueba-cursor-real.txt" }
+          Copy-Item (Join-Path $env:LOCALAPPDATA 'Visor\prueba-cursor.jpg') . -ErrorAction SilentlyContinue
+          "### Cursor real" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $f) { Get-Content $f | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "la prueba del cursor real fallo (codigo $($p.ExitCode))" }
+
       # Los resultados de las pruebas quedan como artefacto: asi, cuando una se pone roja, se
       # puede leer QUE comprobacion fallo. Primero se juntan (unas van a %TEMP% y otras a
       # %LOCALAPPDATA%\Visor) y luego se sube la carpeta.

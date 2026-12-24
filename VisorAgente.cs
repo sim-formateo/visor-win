@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.22")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.22")]
+[assembly: System.Reflection.AssemblyVersion("2.9.24")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.24")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -199,6 +199,8 @@ namespace Visor
             bool pruebaTarea = false;
             bool pruebaBotones = false;
             bool pruebaSubir = false;
+            bool pruebaCursor = false;
+            bool pruebaCursorReal = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
@@ -275,6 +277,8 @@ namespace Visor
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
                     if (args[i] == "--prueba-tarea") { pruebaTarea = true; }
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
+                    if (args[i] == "--prueba-cursor") { pruebaCursor = true; }
+                    if (args[i] == "--prueba-cursor-real") { pruebaCursorReal = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
@@ -371,6 +375,8 @@ namespace Visor
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
                 if (pruebaTarea) { Environment.Exit(PruebaDeLaTareaDelPortal()); return; }
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
+                if (pruebaCursor) { Environment.Exit(PruebaDeCursor()); return; }
+                if (pruebaCursorReal) { Environment.Exit(PruebaDeCursorReal()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
@@ -5638,9 +5644,38 @@ static string UiaEscribir2(string texto, string campo, string ventana)
         // apuntaria a una esquina.
         internal static bool CursorVisible = false;
 
-        // El cursor NO se dibuja dentro del cuadro: la flecha la pone el portal con la posicion
-        // real (cx/cy). Antes se dibujaba aqui Y el portal ponia la suya, y en el telefono se
-        // veian dos cursores. Aqui solo se mira si hay cursor visible y donde esta.
+        // La marca del cursor que va dentro del cuadro. La ponen los DOS caminos que meten el
+        // cursor real en el jpg (el dibujo por GDI y el cuadro por VNC): si uno lo dibuja y no
+        // lo dice, el portal pinta su flecha encima y se ven dos; y si no lo dice nadie, se ve
+        // solo la del portal, que es lo que reporto el: "pinta el sobrepuesto y no el real".
+        internal static void MarcarElCursorDelCuadro(bool dibujado, bool conPosicion)
+        {
+            CursorDibujado = dibujado;
+            CursorVisible = conPosicion || dibujado;
+        }
+
+        // La posicion del cursor del equipo en la escala del cuadro. Se saca aparte para poder
+        // probarla con numeros fijos, sin depender del raton de la maquina que corre la prueba.
+        internal static void EscalaDeCursor(int px, int py, int w, int h, Rectangle pantalla, out int cx, out int cy)
+        {
+            cx = (int)Math.Round((px - pantalla.Left) * (double)w / Math.Max(1, pantalla.Width));
+            cy = (int)Math.Round((py - pantalla.Top) * (double)h / Math.Max(1, pantalla.Height));
+        }
+
+        // Lo que se le manda al portal de cada cuadro: donde esta el cursor de la maquina, en
+        // pixeles del cuadro, y si ya va dibujado dentro (cur=1). Una sola funcion para el
+        // bucle de la vista en vivo y para la prueba: asi lo que se prueba es lo que corre.
+        internal static void PosicionDelCursorParaElCuadro(int w, int h, out int cx, out int cy, out bool cur)
+        {
+            cx = -1; cy = -1;
+            cur = CursorDibujado;
+            POINT pcur;
+            if ((CursorVisible || CursorDibujado) && GetCursorPos(out pcur))
+                EscalaDeCursor(pcur.X, pcur.Y, w, h, SystemInformation.VirtualScreen, out cx, out cy);
+        }
+
+        // El cursor del equipo dentro del cuadro, dibujado aqui. La captura GDI no lo incluye,
+        // y por eso el portal pintaba su propia flecha encima del video.
         internal static void DibujarCursor(Graphics g, Rectangle pantalla)
         {
             CursorDibujado = false;
@@ -5663,7 +5698,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 bool dibujo = false;
                 try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
                 finally { g.ReleaseHdc(dc); }
-                CursorDibujado = dibujo;
+                MarcarElCursorDelCuadro(dibujo, true);
             }
             catch { }
         }
@@ -8498,6 +8533,156 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             return fallos == 0 ? 0 : 1;
         }
 
+        // La marca del cursor y la posicion que se le manda al portal, con numeros fijos: sin
+        // capturar la pantalla y sin mover el raton de nadie.
+        internal static int PruebaDeCursor()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            bool guardadoDibujado = CursorDibujado, guardadoVisible = CursorVisible;
+            try
+            {
+                // La cuenta de la posicion, con un escritorio fijo de 1920x1080.
+                Rectangle vs = new Rectangle(0, 0, 1920, 1080);
+                int ex, ey;
+                EscalaDeCursor(960, 540, 800, 450, vs, out ex, out ey);
+                bool okCentro = ex == 400 && ey == 225;
+                sb.AppendLine((okCentro ? "ok   " : "FALLO") + "  el centro de un escritorio de 1920x1080 cae en el centro del cuadro de 800x450: " + ex + "," + ey);
+                if (!okCentro) fallos++;
+                EscalaDeCursor(0, 0, 800, 450, vs, out ex, out ey);
+                bool okEsquina = ex == 0 && ey == 0;
+                sb.AppendLine((okEsquina ? "ok   " : "FALLO") + "  la esquina del escritorio cae en la esquina del cuadro: " + ex + "," + ey);
+                if (!okEsquina) fallos++;
+                EscalaDeCursor(-1920, 0, 3840, 1080, new Rectangle(-1920, 0, 3840, 1080), out ex, out ey);
+                bool okIzquierda = ex == 0 && ey == 0;
+                sb.AppendLine((okIzquierda ? "ok   " : "FALLO") + "  con un monitor a la izquierda, su esquina es el 0 del cuadro y no un numero negativo: " + ex + "," + ey);
+                if (!okIzquierda) fallos++;
+
+                // Con el cursor dibujado dentro del cuadro: cur=1 y su posicion.
+                MarcarElCursorDelCuadro(true, true);
+                int cx, cy; bool cur;
+                PosicionDelCursorParaElCuadro(800, 450, out cx, out cy, out cur);
+                string u = UrlDeCuadro("sala-1", 5, 800, 450, true, cx, cy, cur);
+                bool okDib = cur && u.Contains("&cur=1");
+                sb.AppendLine((okDib ? "ok   " : "FALLO") + "  con el cursor dibujado se manda cur=1 (el portal esconde su flecha): " + u);
+                if (!okDib) fallos++;
+
+                // Sin dibujar pero sabiendo donde esta: sin cur=1, y con la posicion real para
+                // que la flecha del portal caiga donde esta el cursor de la maquina.
+                MarcarElCursorDelCuadro(false, true);
+                PosicionDelCursorParaElCuadro(800, 450, out cx, out cy, out cur);
+                u = UrlDeCuadro("sala-1", 5, 800, 450, true, cx, cy, cur);
+                bool okSinDib = !cur && !u.Contains("cur=1");
+                sb.AppendLine((okSinDib ? "ok   " : "FALLO") + "  sin cursor dibujado NO se manda cur=1 (el portal pinta la suya): " + u);
+                if (!okSinDib) fallos++;
+                bool hayPos = cx >= 0 && cy >= 0;
+                sb.AppendLine((hayPos ? "ok   " : "aviso") + "  aqui el sistema dice donde esta el cursor y se manda su posicion: cx=" + cx + " cy=" + cy);
+
+                // Sin saber nada: -1 explicito y sin cur, para que el portal no se quede con un
+                // cero suyo que apuntaria a la esquina.
+                MarcarElCursorDelCuadro(false, false);
+                PosicionDelCursorParaElCuadro(800, 450, out cx, out cy, out cur);
+                u = UrlDeCuadro("sala-1", 5, 800, 450, true, cx, cy, cur);
+                bool okNada = !cur && cx == -1 && cy == -1 && u.Contains("&cx=-1&cy=-1") && !u.Contains("cur=1");
+                sb.AppendLine((okNada ? "ok   " : "FALLO") + "  sin cursor conocido se manda cx=-1 cy=-1 y sin cur: " + u);
+                if (!okNada) fallos++;
+
+                // Lo que se ve en un pixel del cuadro tiene que ser el pixel donde cae el clic:
+                // del pixel del cuadro al pixel de la pantalla y de ahi a la coordenada de
+                // SendInput, y de vuelta al pixel. Si se separan, el clic cae en otro lado.
+                Rectangle v = PantallaParaLaEntrada();
+                int px, py;
+                bool okMapa = true;
+                int[][] puntos = new int[][] { new int[] { 0, 0 }, new int[] { 400, 225 }, new int[] { 799, 449 } };
+                for (int i = 0; i < puntos.Length && okMapa; i++)
+                {
+                    if (!PosicionDeEvento(puntos[i][0], puntos[i][1], 800, 450, v, out px, out py)) { okMapa = false; break; }
+                    int ax = AbsolutoDeSendInput(px, v.Left, v.Width);
+                    int vuelta = v.Left + (int)Math.Round(ax * (double)Math.Max(1, v.Width - 1) / 65535.0);
+                    if (Math.Abs(vuelta - px) > 1) okMapa = false;
+                }
+                sb.AppendLine((okMapa ? "ok   " : "FALLO") + "  el pixel del cuadro y el pixel del clic son el mismo (ida y vuelta dentro de 1 px)");
+                if (!okMapa) fallos++;
+            }
+            finally
+            {
+                CursorDibujado = guardadoDibujado;
+                CursorVisible = guardadoVisible;
+            }
+            sb.AppendLine("PRUEBA CURSOR " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-cursor.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // La prueba visual, en el escritorio de la maquina que la corre (el runner): se mueve el
+        // raton de verdad, se captura el cuadro como lo manda la vista en vivo y se comprueba que
+        // el cuadro anuncia el cursor donde esta y que un clic cae donde se ve. Deja el cuadro en
+        // prueba-cursor.jpg para poder mirarlo.
+        internal static int PruebaDeCursorReal()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("PRUEBA CURSOR REAL " + DateTime.Now.ToString("s") + " (maquina " + Environment.MachineName + ")");
+            int fallos = 0;
+            POINT antes;
+            bool hayAntes = GetCursorPos(out antes);
+            try
+            {
+                Rectangle v = PantallaParaLaEntrada();
+                int x = v.Left + v.Width / 2, y = v.Top + v.Height / 2;
+                SetCursorPos(x, y);
+                Thread.Sleep(200);
+                POINT ahora;
+                bool hay = GetCursorPos(out ahora);
+                sb.AppendLine((hay ? "ok   " : "FALLO") + "  el raton real quedo en " + PuntoDe(hay, ahora) + " (se pidio " + x + "," + y + ")");
+                if (!hay) fallos++;
+                int w = 0, h = 0;
+                byte[] jpg = VivoFoto(1280, 60, out w, out h);
+                if (jpg == null)
+                {
+                    sb.AppendLine("FALLO  no pude capturar la pantalla en esta maquina");
+                    fallos++;
+                }
+                else
+                {
+                    string carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Visor");
+                    try { Directory.CreateDirectory(carpeta); File.WriteAllBytes(Path.Combine(carpeta, "prueba-cursor.jpg"), jpg); } catch { }
+                    int cx, cy; bool cur;
+                    PosicionDelCursorParaElCuadro(w, h, out cx, out cy, out cur);
+                    int esperadoX, esperadoY;
+                    EscalaDeCursor(ahora.X, ahora.Y, w, h, SystemInformation.VirtualScreen, out esperadoX, out esperadoY);
+                    bool okSigue = hay && Math.Abs(cx - esperadoX) <= 1 && Math.Abs(cy - esperadoY) <= 1;
+                    sb.AppendLine((okSigue ? "ok   " : "FALLO") + "  el cuadro de " + w + "x" + h + " anuncia el cursor donde esta (cx=" + cx + " cy=" + cy + ", esperado " + esperadoX + "," + esperadoY + ")");
+                    if (!okSigue) fallos++;
+                    sb.AppendLine("     el cursor va dibujado dentro del cuadro (cur=1): " + (cur ? "si" : "no (aqui no se pudo dibujar; el portal pintaria el suyo en la posicion real)"));
+                    int px, py;
+                    if (PosicionDeEvento(cx, cy, w, h, v, out px, out py))
+                    {
+                        Mover(px, py);
+                        Thread.Sleep(200);
+                        POINT despues;
+                        bool hayD = GetCursorPos(out despues);
+                        bool okClic = hayD && Math.Abs(despues.X - px) <= 3 && Math.Abs(despues.Y - py) <= 3;
+                        sb.AppendLine((okClic ? "ok   " : "FALLO") + "  el clic cae donde se ve: cuadro " + cx + "," + cy + " -> pantalla " + px + "," + py + " -> el sistema dice " + PuntoDe(hayD, despues));
+                        if (!okClic) fallos++;
+                    }
+                    else
+                    {
+                        sb.AppendLine("FALLO  no pude pasar el pixel del cuadro a la pantalla");
+                        fallos++;
+                    }
+                }
+            }
+            finally
+            {
+                if (hayAntes) { try { SetCursorPos(antes.X, antes.Y); } catch { } }
+            }
+            sb.AppendLine("PRUEBA CURSOR REAL " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-cursor-real.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
         internal static int VivoMedir(int cuadros)
         {
             StringBuilder sb = new StringBuilder();
@@ -9232,15 +9417,7 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 vivoAltoCuadro = h;
                 n++;
                 // El cursor real, en la escala del cuadro que se acaba de capturar.
-                POINT pcur;
-                if ((CursorVisible || CursorDibujado) && GetCursorPos(out pcur))
-                {
-                    Rectangle vs = SystemInformation.VirtualScreen;
-                    cursorCx = (int)Math.Round((pcur.X - vs.Left) * (double)w / Math.Max(1, vs.Width));
-                    cursorCy = (int)Math.Round((pcur.Y - vs.Top) * (double)h / Math.Max(1, vs.Height));
-                }
-                else { cursorCx = -1; cursorCy = -1; }
-                cursorCur = CursorDibujado;
+                PosicionDelCursorParaElCuadro(w, h, out cursorCx, out cursorCy, out cursorCur);
                 if (!rapido)
                 {
                     // Camino de antes: subir el cuadro y esperar la respuesta, que trae los

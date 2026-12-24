@@ -207,6 +207,7 @@ namespace Visor
                         finally { try { s.ReadTimeout = msMaximo; } catch { } }
                     }
 
+                    bool dibujado = false, conPosicion = false;
                     if (hayCursor && cursor != null)
                     {
                         int cx = 0, cy = 0;
@@ -216,12 +217,19 @@ namespace Visor
                             {
                                 g.DrawImageUnscaled(cursor, cx - cursorX, cy - cursorY);
                             }
+                            dibujado = true;
+                            conPosicion = true;
                             detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=si";
                         }
                         else detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=si (sin posicion del cursor)";
                         cursor.Dispose();
                     }
                     else detalle = "cuadro por vnc " + ancho + "x" + alto + " forma_cursor=no";
+                    // Este cuadro tambien lleva el cursor real dentro, igual que el de GDI: se
+                    // avisa con la misma marca. Si no se avisara, el portal pintaria su flecha
+                    // encima del cursor de verdad y se verian dos.
+                    if (!dibujado) { int cx2 = 0, cy2 = 0; conPosicion = Programa.PosicionDelCursorEnPantalla(out cx2, out cy2); }
+                    Programa.MarcarElCursorDelCuadro(dibujado, conPosicion);
                 }
                 finally { bmp.UnlockBits(datos); }
                 return bmp;
