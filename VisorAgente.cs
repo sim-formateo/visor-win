@@ -8580,6 +8580,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine("PRUEBA RESUMEN VOZ " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-resumen-voz.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
         // El arrastre: el boton no se suelta por tiempo. Se prueba la decision, que es la que
         // estaba mal (a los 5 s sin noticias se soltaba y cortaba el arrastre).
         internal static int PruebaDeArrastre()
