@@ -1146,14 +1146,44 @@ namespace Visor
         // La regla completa para una frase ya cortada: con el boton siempre; sin el boton, tiene
         // que sonar a voz (silabas), durar entre medio segundo y cuatro, pasar el pico y no ser
         // una frase cada menos de 8 s. Es lo que evita transcribir la casa entera.
+        // Un pico alto es voz aunque dure poco y tenga una sola silaba. Una orden corta como
+        // "visor" o "abre" llega fuerte y con una silaba, y con el filtro de silabas se estaba
+        // tirando (24 dic 12:39: pico 0.07, 787 ms, "sin silabas (1)"). Por encima de este pico
+        // no se piden silabas ni medio segundo: solo que no sea una frase larguisima (esa es la
+        // tele) y que no venga otra pegada.
+        internal static double PicoFuerteDeFrase = 0.25;
+
         internal static bool ValeTranscribirLaFrase(bool conBoton, double pico, double durMs, int silabas, out string motivo)
         {
             motivo = "";
             if (conBoton) return true;
-            if (durMs < 500) { motivo = "muy corta (" + (int)durMs + " ms)"; return false; }
+            bool fuerte = pico >= PicoFuerteDeFrase;
+            double minimo = fuerte ? 250 : 500;
+            if (durMs < minimo)
+            {
+                motivo = "muy corta (" + (int)durMs + " ms, el minimo es " + (int)minimo + (fuerte ? " con pico fuerte" : "") + ")";
+                return false;
+            }
             if (durMs > 4000) { motivo = "muy larga (" + (int)(durMs / 1000) + " s): suena a musica o tele"; return false; }
-            if (silabas < 3) { motivo = "sin silabas (" + silabas + "): ruido o musica sostenida"; return false; }
+            if (!fuerte && silabas < 3)
+            {
+                motivo = "sin silabas (" + silabas + ") y pico " + pico.ToString("0.00") + " por debajo de "
+                    + PicoFuerteDeFrase.ToString("0.00") + ": ruido o musica sostenida";
+                return false;
+            }
             double desde = (DateTime.Now - ultimaTranscripcionAmbiente).TotalSeconds;
+            if (fuerte)
+            {
+                // Fuerte: no se le piden las 8 s de espera (eso es contra la tele de fondo, y la
+                // tele no llega a 0.25), pero tampoco dos frases encima una de otra.
+                if (desde < 2)
+                {
+                    motivo = "ya se transcribio una frase hace " + (int)desde + " s";
+                    return false;
+                }
+                ultimaTranscripcionAmbiente = DateTime.Now;
+                return true;
+            }
             if (!ValeTranscribir(pico, false, desde, out motivo)) return false;
             ultimaTranscripcionAmbiente = DateTime.Now;
             return true;

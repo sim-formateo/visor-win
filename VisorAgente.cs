@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.29")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.29")]
+[assembly: System.Reflection.AssemblyVersion("2.9.30")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.30")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -8560,16 +8560,33 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             if (!conBoton) fallos++;
             string[] esperado = new string[] { "muy corta", "muy larga", "sin silabas", "pico" };
             bool[] ok = new bool[4];
-            ok[0] = !ValeTranscribirLaFrase(false, 0.50, 300, 5, out motivo) && motivo.IndexOf("muy corta") >= 0;
+            // Bajita y corta: se tira por corta (el minimo sin pico fuerte son 500 ms).
+            ok[0] = !ValeTranscribirLaFrase(false, 0.10, 300, 5, out motivo) && motivo.IndexOf("muy corta") >= 0;
             ok[1] = !ValeTranscribirLaFrase(false, 0.50, 9000, 5, out motivo) && motivo.IndexOf("muy larga") >= 0;
-            ok[2] = !ValeTranscribirLaFrase(false, 0.50, 1200, 1, out motivo) && motivo.IndexOf("sin silabas") >= 0;
-            // Este es su caso: la frase llego con audio, pico 0.09 y sin el boton.
-            ok[3] = !ValeTranscribirLaFrase(false, 0.09, 1200, 5, out motivo) && motivo.IndexOf("pico 0.09") >= 0;
+            // Su caso de las 12:39: bajita, 787 ms y una silaba. El motivo dice el pico.
+            ok[2] = !ValeTranscribirLaFrase(false, 0.07, 787, 1, out motivo)
+                && motivo.IndexOf("sin silabas") >= 0 && motivo.IndexOf("0.07") >= 0;
+            ok[3] = !ValeTranscribirLaFrase(false, 0.10, 1200, 5, out motivo) && motivo.IndexOf("pico 0.10") >= 0;
             for (int i = 0; i < 4; i++)
             {
                 sb.AppendLine((ok[i] ? "ok   " : "FALLO") + "  una frase que no vale se tira diciendo por que (" + esperado[i] + ")");
                 if (!ok[i]) fallos++;
             }
+            // Una orden corta y fuerte NO se tira por silabas: "abre" son 300 ms y cero silabas
+            // contadas, y antes caia en "muy corta" o en "sin silabas".
+            bool okAbre = ValeTranscribirLaFrase(false, 0.30, 300, 0, out motivo);
+            sb.AppendLine((okAbre ? "ok   " : "FALLO") + "  una frase fuerte y corta (300 ms, 0 silabas, pico 0.30) SI se transcribe: " + (okAbre ? "pasa" : motivo));
+            if (!okAbre) fallos++;
+            // Y dos frases fuertes pegadas: la segunda espera 2 s, no 8.
+            bool okPegada = !ValeTranscribirLaFrase(false, 0.30, 300, 0, out motivo) && motivo.IndexOf("ya se transcribio") >= 0;
+            sb.AppendLine((okPegada ? "ok   " : "FALLO") + "  dos frases fuertes pegadas: la segunda espera (no se cuelan dos)");
+            if (!okPegada) fallos++;
+            // El caso de las 12:39 con senal real: pico 0.53, 787 ms y UNA silaba. Antes se tiraba
+            // por silabas; ahora tiene que transcribirse.
+            Thread.Sleep(2100);
+            bool okFuerte = ValeTranscribirLaFrase(false, 0.53, 787, 1, out motivo);
+            sb.AppendLine((okFuerte ? "ok   " : "FALLO") + "  una frase con pico 0.53, 787 ms y una silaba SI se transcribe: " + (okFuerte ? "pasa" : motivo));
+            if (!okFuerte) fallos++;
             string l1 = ResumenDeVoz();
             string l2 = ResumenDeAudio();
             string l3 = ResumenDeLaUltimaTirada();
