@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.34")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.34")]
+[assembly: System.Reflection.AssemblyVersion("2.9.35")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.35")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -224,6 +224,26 @@ namespace Visor
             return puestos > 0 ? sb.ToString() : "sin pila";
         }
 
+        // La pila completa en trozos de menos de 200 caracteres: la bitacora del portal corta cada
+        // linea a 200, asi que la unica forma de que llegue entera sin tocar el portal es mandarla
+        // en varias lineas cortas. Tope de 12 trozos (~2000 caracteres), que ya es de sobra.
+        internal static int AvisarLaPilaEnTrozos(string pila)
+        {
+            if (string.IsNullOrEmpty(pila)) return 0;
+            string limpia = pila.Replace("\r", "").Replace("\n", " | ");
+            int tam = 170;
+            int total = (limpia.Length + tam - 1) / tam;
+            if (total > 12) total = 12;
+            for (int i = 0; i < total; i++)
+            {
+                int desde = i * tam;
+                int cuanto = Math.Min(tam, limpia.Length - desde);
+                if (cuanto <= 0) break;
+                try { AnotarRemoto("CAIDA pila " + (i + 1) + "/" + total + ": " + limpia.Substring(desde, cuanto)); } catch { }
+            }
+            return total;
+        }
+
         internal static void AnotarUnaCaida(Exception e, string donde)
         {
             AnotarUnaCaida(e, donde, true);
@@ -237,6 +257,7 @@ namespace Visor
             if (avisarAlPortal)
             {
                 try { AnotarRemoto(linea); } catch { }
+                try { AvisarLaPilaEnTrozos(e == null ? "" : e.StackTrace); } catch { }
                 // La pila COMPLETA al portal: la bitacora corta cada linea a 200 caracteres, asi
                 // que se sube caidas.txt por el mismo camino que la subida de archivos. Asi la
                 // caida se puede leer desde fuera sin depender del disco de la maquina.
@@ -281,6 +302,7 @@ namespace Visor
                         bool porPartes = false;
                         string nombre = "caidas-" + Environment.MachineName + ".txt";
                         resultado = SubirUnArchivo(ruta, nombre, puerto, out porPartes);
+                        if (resultado != null && resultado.Length == 0) resultado = "subido, el portal contesto 200";
                     }
                 }
             }
@@ -8977,6 +8999,12 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 sb.AppendLine("FALLO  anotar la caida revento: " + ef.Message);
                 fallos++;
             }
+            // La pila en trozos: cada uno cabe en los 200 del portal y el metodo sale en el primero.
+            string pila = e.StackTrace == null ? "" : e.StackTrace;
+            int trozos = AvisarLaPilaEnTrozos(pila);
+            bool okTrozos = trozos > 0;
+            sb.AppendLine((okTrozos ? "ok   " : "FALLO") + "  la pila se parte en trozos para la bitacora (" + trozos + " de " + (pila.Length) + " caracteres)");
+            if (!okTrozos) fallos++;
             // Y el intento de subir la pila completa al portal: aqui no hay portal, asi que lo que
             // se prueba es que no reviente y que diga por que no pudo.
             try
