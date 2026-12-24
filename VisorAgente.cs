@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.21")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.21")]
+[assembly: System.Reflection.AssemblyVersion("2.9.22")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.22")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -5653,10 +5653,17 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 if ((ci.flags & 0x00000001) == 0) return;   // CURSOR_SHOWING
                 if (ci.hCursor == IntPtr.Zero) return;
                 CursorVisible = true;
-                // Se deja de dibujar el cursor dentro del cuadro: es lo que rompio la vista en
-                // vivo en la 2.9.18 (salas que morian sin un solo cuadro). Primero vuelve la
-                // vista; el cursor real se reintenta despues, solo, y con su propia prueba.
-                CursorDibujado = false;
+                // El cursor REAL se dibuja dentro del cuadro y se avisa con cur=1 para que el
+                // portal 2.7.17 no pinte el suyo: un solo cursor, y es el de la maquina. Si
+                // DrawIconEx no dibuja, cur va en 0 y el portal pinta el suyo de respaldo: nunca
+                // dos. El sondeo de eventos NO se toca: se queda en 60 ms como en la 2.9.19/21.
+                int x = ci.ptScreenPos.X - pantalla.Left;
+                int y = ci.ptScreenPos.Y - pantalla.Top;
+                IntPtr dc = g.GetHdc();
+                bool dibujo = false;
+                try { dibujo = DrawIconEx(dc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003); }   // DI_NORMAL
+                finally { g.ReleaseHdc(dc); }
+                CursorDibujado = dibujo;
             }
             catch { }
         }
@@ -8974,6 +8981,15 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             // La direccion del cuadro lleva donde esta el cursor real y si ya va dibujado.
             string uCur = UrlDeCuadro("sala-1", 5, 800, 450, true, 400, 225, true);
             bool okUCur = uCur.Contains("&cx=400&cy=225") && uCur.Contains("&cur=1");
+            // La marca que hace que el portal esconda SU flecha: solo cuando el Visor dibujo el
+            // cursor real. Sin ella el portal pinta la suya (respaldo) y no se ven dos.
+            string uSinCur = UrlDeCuadro("sala-1", 5, 800, 450, true, 400, 225, false);
+            bool okSinCur = !uSinCur.Contains("cur=1") && uSinCur.Contains("&cx=400&cy=225");
+            sb.AppendLine((okSinCur ? "ok   " : "FALLO") + "  sin cursor dibujado NO se manda cur=1 (el portal pinta el suyo de respaldo): " + uSinCur);
+            if (!okSinCur) fallos++;
+            bool okFlag = uCur.Contains("cur=1") && uSinCur.Contains("cx=400");
+            sb.AppendLine((okFlag ? "ok   " : "FALLO") + "  la marca cur=1 viaja en la direccion del cuadro cuando el cursor va dibujado");
+            if (!okFlag) fallos++;
             sb.AppendLine((okUCur ? "ok   " : "FALLO") + "  la direccion del cuadro lleva el cursor real y cur=1: " + uCur);
             if (!okUCur) fallos++;
             // Sin cursor conocido se manda -1 explicito (no se omite): si se omite, el portal no
