@@ -138,6 +138,7 @@ namespace Visor
                 VozActiva = true;
                 VozMotivo = "";
                 AnotarConsola("VOZ lista: " + elegido.Culture.Name + " / " + elegido.Name);
+                AnotarDiagnosticoDeEntrada();
                 string instalados = "";
                 try { instalados = NombresCulturas(SpeechRecognitionEngine.InstalledRecognizers()); } catch { }
                 AnotarRemoto("VOZ lista: motor=" + elegido.Culture.Name + " / " + elegido.Name + " culturas=[" + instalados + "] palabra=" + PalabraClave + " escucha=" + (EscuchaSiempre ? "prendida" : "apagada") + " umbral=0 ver=" + Version);
@@ -467,6 +468,142 @@ namespace Visor
         [DllImport("winmm.dll")] static extern int waveInStop(IntPtr hwi);
         [DllImport("winmm.dll")] static extern int waveInReset(IntPtr hwi);
         [DllImport("winmm.dll")] static extern int waveInClose(IntPtr hwi);
+
+        // ---------- por que no entra audio ----------
+        // "El motor arranca y el pico esta en 0.00" no dice nada por si solo. Esto si: con que
+        // usuario y en que sesion corre, que dispositivos hay, cual abre Windows por defecto, si
+        // el permiso de microfono esta concedido (el general y el de esta aplicacion) y si el
+        // flujo devuelve muestras de verdad.
+
+        internal static string PermisoDeMicrofono(string valor)
+        {
+            string v = (valor ?? "").Trim().ToLowerInvariant();
+            if (v == "allow") return "concedido";
+            if (v == "deny") return "denegado";
+            if (v == "prompt") return "pregunta";
+            return "no dice";
+        }
+
+        const string ClaveConsent = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+
+        static string ValorDeRegistro(Microsoft.Win32.RegistryKey baseKey, string ruta, string nombre)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = baseKey.OpenSubKey(ruta))
+                {
+                    if (k == null) return null;
+                    object v = k.GetValue(nombre);
+                    return v == null ? null : v.ToString();
+                }
+            }
+            catch { return null; }
+        }
+
+        // El permiso general: "Permitir que las aplicaciones usen mi microfono".
+        internal static string PermisoGlobal()
+        {
+            return PermisoDeMicrofono(ValorDeRegistro(Microsoft.Win32.RegistryKey.CurrentUser, ClaveConsent, "Value"));
+        }
+
+        // El permiso de esta aplicacion en concreto, que es el que Windows pregunta la primera
+        // vez que el programa abre el microfono. Si no esta en la lista, no se ha preguntado.
+        internal static string PermisoDeLaApp()
+        {
+            try
+            {
+                string[] donde = new string[] { ClaveConsent, ClaveConsent + @"\NonPackaged" };
+                for (int d = 0; d < donde.Length; d++)
+                {
+                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.RegistryKey.CurrentUser.OpenSubKey(donde[d]))
+                    {
+                        if (k == null) continue;
+                        string[] subs = k.GetSubKeyNames();
+                        for (int i = 0; i < subs.Length; i++)
+                        {
+                            if (subs[i].ToLowerInvariant().IndexOf("visoragente") < 0) continue;
+                            using (Microsoft.Win32.RegistryKey app = k.OpenSubKey(subs[i]))
+                            {
+                                if (app == null) continue;
+                                object v = app.GetValue("Value");
+                                return PermisoDeMicrofono(v == null ? null : v.ToString());
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "no esta en la lista";
+        }
+
+        // El dispositivo de entrada que Windows usa por defecto, por su nombre.
+        internal static string DispositivoPorDefecto()
+        {
+            string n = ValorDeRegistro(Microsoft.Win32.RegistryKey.CurrentUser, @"Software\Microsoft\Multimedia\Sound Mapper", "Record");
+            return string.IsNullOrEmpty(n) ? "no dice" : n.Trim();
+        }
+
+        // medir=true abre el dispositivo por defecto (WAVE_MAPPER) y dice si devuelve muestras;
+        // eso tarda menos de un segundo. medir=false solo informa, para poder preguntarlo desde
+        // el portal sin colgar la respuesta.
+        internal static string DiagnosticoDeEntrada(bool medir)
+        {
+            StringBuilder sb = new StringBuilder();
+            string usuario = "?";
+            try { usuario = Environment.UserName; } catch { }
+            int sesion = -1;
+            try { sesion = System.Diagnostics.Process.GetCurrentProcess().SessionId; } catch { }
+            sb.Append("usuario=").Append(usuario);
+            sb.Append(" sesion=").Append(sesion);
+            sb.Append(" escritorio=").Append(Environment.UserInteractive ? "interactivo" : "sin escritorio");
+            string error = "";
+            List<string> disp = DispositivosDeEntrada(out error);
+            sb.Append(" dispositivos=").Append(disp.Count);
+            if (disp.Count > 0)
+            {
+                sb.Append(" [");
+                for (int i = 0; i < disp.Count && i < 4; i++) { if (i > 0) sb.Append("; "); sb.Append(disp[i]); }
+                sb.Append("]");
+            }
+            if (error.Length > 0) sb.Append(" (").Append(error).Append(")");
+            sb.Append(" predeterminado=").Append(DispositivoPorDefecto());
+            sb.Append(" permiso_windows=").Append(PermisoGlobal());
+            sb.Append(" permiso_app=").Append(PermisoDeLaApp());
+            sb.Append(" pico_motor=").Append(PicoUltimos(1500).ToString("0.00"));
+            if (medir)
+            {
+                string errDis = "";
+                double pico = NivelDeDispositivo(-1, 900, out errDis);
+                // WAVE_MAPPER es -1: en la bitacora se lee "el predeterminado", no "-1".
+                if (errDis != null) errDis = errDis.Replace("dispositivo -1", "el dispositivo predeterminado");
+                sb.Append(" pico_dispositivo=").Append(pico.ToString("0.00"));
+                if (errDis.Length > 0) sb.Append(" (").Append(errDis).Append(")");
+                sb.Append(pico > 0.0 ? " muestras=si" : " muestras=no");
+            }
+            return sb.ToString();
+        }
+
+        // Al arrancar el motor se deja escrito el diagnostico completo, sin que haya que pedirlo.
+        static void AnotarDiagnosticoDeEntrada()
+        {
+            try
+            {
+                Thread h = new Thread(delegate()
+                {
+                    try
+                    {
+                        string linea = "VOZ entrada: " + DiagnosticoDeEntrada(true);
+                        AnotarConsola(linea);
+                        AnotarRemoto(linea);
+                        EscribirVoz(linea);
+                    }
+                    catch { }
+                });
+                h.IsBackground = true;
+                h.Start();
+            }
+            catch { }
+        }
 
         internal static List<string> DispositivosDeEntrada(out string error)
         {
@@ -1418,11 +1555,15 @@ namespace Visor
                 try { libre = Convert.ToBoolean(vLibre); } catch { hayLibre = false; }
                 if (hayLibre) PonerEscuchaLibre(libre, "lo pidio el portal");
             }
+            double pico = PicoUltimos(1500);
             string linea = "escucha permanente: " + (EscuchaSiempre ? "prendida" : "apagada")
                 + " libre=" + (EscuchaLibre ? "si" : "no")
                 + " motor=" + (VozActiva ? "abierto" : "cerrado")
-                + " pico=" + PicoUltimos(1500).ToString("0.00")
+                + " pico=" + pico.ToString("0.00")
                 + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
+            // Motor abierto y ni una muestra: se dice de donde viene la entrada, que permiso hay
+            // y si el dispositivo entrega algo. Sin esto, "pico=0.00" manda a adivinar.
+            if (VozActiva && pico <= 0.0) linea = linea + " | " + DiagnosticoDeEntrada(true);
             AnotarConsola("VOZ " + linea);
             AnotarRemoto("VOZ " + linea);
             EscribirVoz(linea);

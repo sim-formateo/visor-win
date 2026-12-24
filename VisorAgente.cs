@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.22")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.22")]
+[assembly: System.Reflection.AssemblyVersion("2.9.26")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.26")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -199,6 +199,7 @@ namespace Visor
             bool pruebaTarea = false;
             bool pruebaBotones = false;
             bool pruebaSubir = false;
+            bool pruebaVozEntrada = false;
             bool pruebaToken = false;
             bool pruebaOfficeColor = false;
             bool pruebaResumenPlan = false;
@@ -275,6 +276,7 @@ namespace Visor
                     if (args[i] == "--prueba-vivo") { pruebaVivo = true; }
                     if (args[i] == "--prueba-tarea") { pruebaTarea = true; }
                     if (args[i] == "--prueba-botones") { pruebaBotones = true; }
+                    if (args[i] == "--prueba-voz-entrada") { pruebaVozEntrada = true; }
                     if (args[i] == "--prueba-subir") { pruebaSubir = true; }
                     if (args[i] == "--prueba-portal")
                     {
@@ -371,6 +373,7 @@ namespace Visor
                 if (pruebaVivo) { Environment.Exit(VivoMedir(40)); return; }
                 if (pruebaTarea) { Environment.Exit(PruebaDeLaTareaDelPortal()); return; }
                 if (pruebaBotones) { Environment.Exit(PruebaDeBotones()); return; }
+                if (pruebaVozEntrada) { Environment.Exit(PruebaDeLaEntradaDeVoz()); return; }
                 if (pruebaSubir) { Environment.Exit(PruebaDeSubirArchivos()); return; }
                 if (pruebaPortal) { Environment.Exit(PruebaDeActualizarElPortal()); return; }
                 if (bancoPrueba) { Environment.Exit(BancoDePrueba()); return; }
@@ -8495,6 +8498,40 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             sb.AppendLine("PRUEBA BOTONES " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
             Console.Write(sb.ToString());
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-botones.txt"), sb.ToString()); } catch { }
+            return fallos == 0 ? 0 : 1;
+        }
+
+        // El diagnostico de la entrada de voz: lo que se lee en la bitacora cuando el motor
+        // arranca y no entra audio. La parte del permiso se prueba con valores fijos; el resto
+        // se imprime tal como sale en esta maquina (que puede no tener microfono, y lo dira).
+        internal static int PruebaDeLaEntradaDeVoz()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fallos = 0;
+            bool okPermisos = PermisoDeMicrofono("Allow") == "concedido"
+                && PermisoDeMicrofono("Deny") == "denegado"
+                && PermisoDeMicrofono("Prompt") == "pregunta"
+                && PermisoDeMicrofono("") == "no dice"
+                && PermisoDeMicrofono(null) == "no dice"
+                && PermisoDeMicrofono("lo que sea") == "no dice";
+            sb.AppendLine((okPermisos ? "ok   " : "FALLO") + "  el permiso de microfono se lee como concedido, denegado, pregunta o no dice");
+            if (!okPermisos) fallos++;
+            string corto = DiagnosticoDeEntrada(false);
+            bool okEtiquetas = corto.Contains("usuario=") && corto.Contains("sesion=") && corto.Contains("escritorio=")
+                && corto.Contains("dispositivos=") && corto.Contains("predeterminado=")
+                && corto.Contains("permiso_windows=") && corto.Contains("permiso_app=")
+                && corto.Contains("pico_motor=");
+            sb.AppendLine((okEtiquetas ? "ok   " : "FALLO") + "  el diagnostico trae usuario, sesion, escritorio, dispositivos, predeterminado, permisos y pico");
+            if (!okEtiquetas) fallos++;
+            sb.AppendLine("     " + corto);
+            string largo = DiagnosticoDeEntrada(true);
+            bool okMuestras = largo.Contains("pico_dispositivo=") && largo.Contains("muestras=");
+            sb.AppendLine((okMuestras ? "ok   " : "FALLO") + "  midiendo el dispositivo por defecto dice el pico y si entrega muestras");
+            if (!okMuestras) fallos++;
+            sb.AppendLine("     " + largo);
+            sb.AppendLine("PRUEBA VOZ ENTRADA " + (fallos == 0 ? "OK" : ("FALLO (" + fallos + ")")));
+            Console.Write(sb.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "prueba-voz-entrada.txt"), sb.ToString()); } catch { }
             return fallos == 0 ? 0 : 1;
         }
 
