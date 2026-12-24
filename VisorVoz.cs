@@ -1563,7 +1563,10 @@ namespace Visor
                 + (hayOn ? " (lo pidio el portal)" : " (consulta del portal)");
             // Motor abierto y ni una muestra: se dice de donde viene la entrada, que permiso hay
             // y si el dispositivo entrega algo. Sin esto, "pico=0.00" manda a adivinar.
-            if (VozActiva && pico <= 0.0) linea = linea + " | " + DiagnosticoDeEntrada(true);
+            // Sin abrir el microfono aqui: mientras whisper lo tiene abierto, abrirlo otra vez para
+            // medirlo es una llamada nativa de mas en el camino caliente, y ya no hace falta. Los
+            // trozos de la ventana de 30 s dicen mejor si el dispositivo entrega.
+            if (VozActiva && pico <= 0.0) linea = linea + " | " + DiagnosticoDeEntrada(false);
             AnotarConsola("VOZ " + linea);
             AnotarRemoto("VOZ " + linea);
             EscribirVoz(linea);
