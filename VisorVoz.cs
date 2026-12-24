@@ -503,7 +503,7 @@ namespace Visor
         // El permiso general: "Permitir que las aplicaciones usen mi microfono".
         internal static string PermisoGlobal()
         {
-            return PermisoDeMicrofono(ValorDeRegistro(Microsoft.Win32.RegistryKey.CurrentUser, ClaveConsent, "Value"));
+            return PermisoDeMicrofono(ValorDeRegistro(Microsoft.Win32.Registry.CurrentUser, ClaveConsent, "Value"));
         }
 
         // El permiso de esta aplicacion en concreto, que es el que Windows pregunta la primera
@@ -515,7 +515,7 @@ namespace Visor
                 string[] donde = new string[] { ClaveConsent, ClaveConsent + @"\NonPackaged" };
                 for (int d = 0; d < donde.Length; d++)
                 {
-                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.RegistryKey.CurrentUser.OpenSubKey(donde[d]))
+                    using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(donde[d]))
                     {
                         if (k == null) continue;
                         string[] subs = k.GetSubKeyNames();
@@ -539,7 +539,7 @@ namespace Visor
         // El dispositivo de entrada que Windows usa por defecto, por su nombre.
         internal static string DispositivoPorDefecto()
         {
-            string n = ValorDeRegistro(Microsoft.Win32.RegistryKey.CurrentUser, @"Software\Microsoft\Multimedia\Sound Mapper", "Record");
+            string n = ValorDeRegistro(Microsoft.Win32.Registry.CurrentUser, @"Software\Microsoft\Multimedia\Sound Mapper", "Record");
             return string.IsNullOrEmpty(n) ? "no dice" : n.Trim();
         }
 
