@@ -12,8 +12,8 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
 
-[assembly: System.Reflection.AssemblyVersion("2.9.35")]
-[assembly: System.Reflection.AssemblyFileVersion("2.9.35")]
+[assembly: System.Reflection.AssemblyVersion("2.9.36")]
+[assembly: System.Reflection.AssemblyFileVersion("2.9.36")]
 [assembly: System.Reflection.AssemblyProduct("Visor")]
 
 // Visor 2.0 - agente de vision y accion para Windows.
@@ -1916,16 +1916,42 @@ namespace Visor
             return fallo;
         }
 
+        // Un nombre de tecla llega escrito de muchas formas: el que planea la orden manda a
+        // veces "{ENTER}", y tambien aparecen "Enter", "return", "key enter" o "tecla enter".
+        // Antes cualquier variante con llaves tumbaba el paso con "no conozco la tecla".
+        internal static string NormalizarTecla(string k)
+        {
+            if (k == null) return "";
+            string t = k.Trim().ToLowerInvariant();
+            t = t.Trim('{', '}', '[', ']', '<', '>', '"', '\'', '`', ' ');
+            t = t.Replace('_', ' ').Replace("-", " ").Trim();
+            while (t.IndexOf("  ") >= 0) t = t.Replace("  ", " ");
+            if (t.StartsWith("key ")) t = t.Substring(4).Trim();
+            if (t.StartsWith("tecla ")) t = t.Substring(6).Trim();
+            if (t == "return" || t == "enter key" || t == "numpad enter" || t == "intro") return "enter";
+            if (t == "escape") return "esc";
+            if (t == "delete") return "supr";
+            if (t == "space" || t == "spacebar" || t == "barra espaciadora") return "espacio";
+            if (t == "backspace" || t == "retroceso") return "borrar";
+            if (t == "control") return "ctrl";
+            if (t == "arrow up" || t == "up") return "arriba";
+            if (t == "arrow down" || t == "down") return "abajo";
+            if (t == "arrow left" || t == "left") return "izquierda";
+            if (t == "arrow right" || t == "right") return "derecha";
+            return t;
+        }
+
         static ushort Vk(string k)
         {
-            k = k.Trim().ToLower();
+            k = NormalizarTecla(k);
             if (k == "ctrl" || k == "control") return 0x11;
             if (k == "shift") return 0x10;
             if (k == "alt") return 0x12;
             if (k == "enter" || k == "intro") return 0x0D;
             if (k == "tab") return 0x09;
             if (k == "esc") return 0x1B;
-            if (k == "supr" || k == "del") return 0x2E;
+            if (k == "borrar" || k == "backspace") return 0x08;
+            if (k == "supr" || k == "del" || k == "delete") return 0x2E;
             if (k == "espacio" || k == "space") return 0x20;
             if (k == "win" || k == "windows" || k == "tecla windows") return 0x5B;
             if (k == "f1") return 0x70; if (k == "f2") return 0x71; if (k == "f3") return 0x72;
@@ -2224,6 +2250,46 @@ namespace Visor
         internal static Rectangle PantallaParaLaEntrada()
         {
             return HayEscalado() ? PantallaFisica() : SystemInformation.VirtualScreen;
+        }
+
+        // El espacio en el que hay que pedir el puntero cuando la entrada va por el servidor
+        // VNC: sus eventos de puntero se cuentan en pixeles de SU cuadro, no en los que ve este
+        // proceso. Casi siempre son el mismo numero, pero cuando no (el entra por RDP desde el
+        // iPhone y el servidor reporta 760x1417 mientras el proceso ve 1920x1080) mandar el
+        // pixel del proceso cae corrido, o pegado al borde si se pasa del ancho.
+        static int vncCuadroAncho = 0, vncCuadroAlto = 0;
+        static long vncCuadroMirado = 0;
+
+        internal static Rectangle PantallaDeLaEntrada()
+        {
+            if (VncParaLaEntrada())
+            {
+                long ahora = Environment.TickCount;
+                if (vncCuadroAncho <= 0 || ahora - vncCuadroMirado > 5000 || ahora < vncCuadroMirado)
+                {
+                    vncCuadroMirado = ahora;
+                    int aw = 0, ah = 0;
+                    try
+                    {
+                        if (Vnc.TamanoDelServidor(AsegurarPasswordVnc(), Vnc.PuertoPorDefecto, out aw, out ah) && aw > 0 && ah > 0)
+                        {
+                            vncCuadroAncho = aw; vncCuadroAlto = ah;
+                        }
+                    }
+                    catch { }
+                }
+                if (vncCuadroAncho > 0 && vncCuadroAlto > 0) return new Rectangle(0, 0, vncCuadroAncho, vncCuadroAlto);
+            }
+            return PantallaParaLaEntrada();
+        }
+
+        // Cuantas veces esta encogido el cuadro respecto al espacio de la entrada. 1.50 quiere
+        // decir que el cuadro es dos tercios de la pantalla, que es lo normal con ancho 1280 en
+        // una pantalla de 1920. Va en la bitacora para no tener que adivinarlo.
+        internal static string FactorDeEscala(int delCuadro, int deLaPantalla)
+        {
+            if (delCuadro <= 0 || deLaPantalla <= 0) return "?";
+            return (deLaPantalla / (double)delCuadro).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // Pixel a la coordenada absoluta de SendInput (0..65535).
@@ -2799,7 +2865,20 @@ namespace Visor
                 AutomationElement w = (string.IsNullOrEmpty(ventana) && ultimaVentana != null) ? ultimaVentana : BuscarVentana(ventana);
                 if (w == null) throw new Exception("no encontre la ventana " + ventana);
                 AutomationElement e = BuscarControl(w, nombre);
-                if (e == null) throw new Exception("no encontre un control llamado " + nombre);
+                if (e == null)
+                {
+                    // "Pulsar Enter" no es un control: es una tecla. El que planea la orden lo
+                    // pide asi a veces y el paso moria con "no encontre un control llamado
+                    // Enter" teniendo la tecla a mano.
+                    string tecla = NormalizarTecla(nombre);
+                    if (tecla.Length > 0 && (tecla.Length == 1 || Vk(tecla) != 0))
+                    {
+                        int cod = TeclasCodigo(tecla);
+                        return "no habia un control llamado " + nombre + "; mande la tecla " + tecla
+                            + (cod == 0 ? "" : " (codigo " + cod + ")");
+                    }
+                    throw new Exception("no encontre un control llamado " + nombre);
+                }
                 string comoFondo = "";
                 if (PulsarEnFondo(e, out comoFondo))
                 {
@@ -4905,6 +4984,28 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 && AbsolutoDeSendInput(1919, 0, 1920, true) == 65535);
             Caso("una coordenada fuera de la pantalla se recorta al borde, no se desborda",
                 AbsolutoDeSendInput(5000, 0, 1920, false) == 65535 && AbsolutoDeSendInput(-50, 0, 1920, false) == 0);
+
+            // El cuadro de la vista en vivo llega encogido (1280x720 en una pantalla de
+            // 1920x1080) y la entrada por VNC se cuenta en pixeles del cuadro del servidor.
+            // Aqui queda fijada la cuenta en los dos casos, sin tocar ninguna maquina.
+            Rectangle vPantalla = new Rectangle(0, 0, 1920, 1080);
+            int ex, ey;
+            bool okCuadroChico = PosicionDeEvento(640, 360, 1280, 720, vPantalla, out ex, out ey) && Math.Abs(ex - 960) <= 1 && Math.Abs(ey - 540) <= 1;
+            Caso("el centro de un cuadro de 1280x720 cae en el centro de la pantalla de 1920x1080 (" + ex + "," + ey + ")", okCuadroChico);
+            Rectangle vTelefono = new Rectangle(0, 0, 760, 1417);
+            bool okCuadroTelefono = PosicionDeEvento(0.5, 0.5, 1280, 720, vTelefono, out ex, out ey) && Math.Abs(ex - 380) <= 1 && Math.Abs(ey - 708) <= 1;
+            Caso("con la entrada en 760x1417 la misma fraccion cae en SU centro (" + ex + "," + ey + ")", okCuadroTelefono);
+            Caso("el factor de escala dice cuanto se encogio el cuadro (1280 en 1920 = 1.50, sin cuadro = ?)",
+                FactorDeEscala(1280, 1920) == "1.50" && FactorDeEscala(0, 1920) == "?");
+            // Los nombres de tecla, que llegaban escritos de mil formas y tumbaban el paso.
+            Caso("Enter escrito de cinco formas es la misma tecla y da el mismo codigo",
+                NormalizarTecla("{ENTER}") == "enter" && NormalizarTecla("Enter") == "enter"
+                && NormalizarTecla("return") == "enter" && NormalizarTecla("tecla enter") == "enter"
+                && NormalizarTecla("key_enter") == "enter" && Vk("{ENTER}") == 0x0D && Vk("Enter") == 0x0D);
+            Caso("borrar es 0x08, supr 0x2E y el tab 0x09",
+                Vk("borrar") == 0x08 && Vk("backspace") == 0x08 && Vk("supr") == 0x2E && Vk("tab") == 0x09);
+            Caso("una tecla inventada sigue sin conocerse (no se inventa un codigo)",
+                Vk("tecla que no existe") == 0);
             Escribir("entrada: escalado=" + (HayEscalado() ? "si" : "no") + " formula=" + (HayEscalado() ? "fisica" : "logica(2.3.88)")
                 + " rectangulo=" + PantallaParaLaEntrada());
             Escribir("pantalla de este runner: fisica=" + PantallaFisica() + " logica=" + SystemInformation.VirtualScreen + " dpi=" + DpiDeLaPantalla());
@@ -8540,7 +8641,9 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             int px = 0, py = 0;
             if (hay)
             {
-                Rectangle v = PantallaFisica();
+                // El espacio de la ENTRADA, no el que ve el proceso: por VNC el puntero se
+                // cuenta en pixeles del cuadro del servidor.
+                Rectangle v = PantallaDeLaEntrada();
                 if (!PosicionDeEvento(nx, ny, vivoAnchoCuadro, vivoAltoCuadro, v, out px, out py)) { px = 0; py = 0; hay = false; }
             }
             // Movimiento relativo, tipo touchpad: el dedo avanza y el cursor avanza esa
@@ -8701,17 +8804,16 @@ static string UiaEscribir2(string texto, string campo, string ventana)
             }
             else if (tipo == "tecla")
             {
-                string k = Str(ev, "k").Trim().ToLower();
+                // El nombre se limpia primero: "Enter", "{ENTER}" y "return" son la misma
+                // tecla. Antes solo pasaban las cuatro de la lista y lo demas se perdia mudo.
+                string k = NormalizarTecla(Str(ev, "k"));
                 detalle = "k=" + k;
-                if (k == "borrar") { int r1 = TeclaVirtual(0x08, false); int r2 = TeclaVirtual(0x08, true); codigo = r1 != 0 ? r1 : r2; }
-                else if (k == "win") { int r1 = TeclaVirtual(0x5B, false); int r2 = TeclaVirtual(0x5B, true); codigo = r1 != 0 ? r1 : r2; }
-                else if (k == "enter" || k == "intro" || k == "esc" || k == "tab" || k.IndexOf("+") >= 0)
+                if (k.Length == 1) codigo = TeclearTexto(k);
+                else
                 {
                     try { codigo = TeclasCodigo(k); }
                     catch (Exception ex) { codigo = -1; detalle = "k=" + k + " " + ex.Message; }
                 }
-                else if (k.Length == 1) codigo = TeclearTexto(k);
-                else codigo = -1;
             }
             else if (tipo == "texto")
             {
@@ -9761,6 +9863,23 @@ static string UiaEscribir2(string texto, string campo, string ventana)
                 vivoAnchoCuadro = w;
                 vivoAltoCuadro = h;
                 n++;
+                // Una sola linea por sala, con los dos tamanos y el factor: sin esto, cuando un
+                // clic cae corrido no hay forma de saber si el cuadro y la entrada hablan del
+                // mismo espacio. Va aqui y no en cada evento porque la bitacora se paga por
+                // linea.
+                if (n == 1)
+                {
+                    try
+                    {
+                        Rectangle vpE = PantallaFisica();
+                        Rectangle vnE = PantallaDeLaEntrada();
+                        AnotarRemoto("vivo escala: cuadro " + w + "x" + h
+                            + " pantalla_proceso " + vpE.Width + "x" + vpE.Height
+                            + " pantalla_entrada " + vnE.Width + "x" + vnE.Height
+                            + " factor " + FactorDeEscala(w, vnE.Width) + "x" + FactorDeEscala(h, vnE.Height));
+                    }
+                    catch { }
+                }
                 // El cursor real, en la escala del cuadro que se acaba de capturar.
                 POINT pcur;
                 if ((CursorVisible || CursorDibujado) && GetCursorPos(out pcur))
